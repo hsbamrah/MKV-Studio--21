@@ -1,0 +1,3529 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Bookmark,
+  Check,
+  ChevronDown,
+  Clock,
+  Copy,
+  Database,
+  Download,
+  FileAudio,
+  FileVideo,
+  FolderOpen,
+  History,
+  Image as ImageIcon,
+  Layers,
+  Link2,
+  Loader2,
+  Paperclip,
+  Play,
+  Plus,
+  Scissors,
+  Search,
+  Settings,
+  Sliders,
+  Subtitles,
+  Terminal,
+  Trash2,
+  Upload,
+  X,
+  Zap,
+} from 'lucide-react';
+import {
+  EXPRESSIVE_PALETTES,
+  ExpressiveSeedId,
+  MkvChapter,
+  MkvContainerState,
+  MkvJob,
+  MkvTrack,
+} from '../types/mkv';
+import { ISO_LANGUAGES, createExternalTrackFromFile, formatBytes, formatDuration } from '../data/sampleContainers';
+import {
+  ExtractSelection,
+  HeaderEdits,
+  buildMkvExtractCommand,
+  buildMkvInfoJsonPreview,
+  buildMkvMergeCommand,
+  buildMkvPropEditCommand,
+  codecToExtension,
+} from '../generators/commandBuilder';
+
+export type AndroidTab = 'mux' | 'extract' | 'edit' | 'inspect' | 'jobs';
+
+interface AndroidDevicePreviewProps {
+  appName: string;
+  versionName?: string;
+  versionCode?: number;
+  mkvToolNixVersion?: string;
+  seedTheme: ExpressiveSeedId;
+  darkMode: boolean;
+  activeTab: AndroidTab;
+  onTabChange: (tab: AndroidTab) => void;
+  container: MkvContainerState;
+  onUpdateContainer: (updater: (prev: MkvContainerState) => MkvContainerState) => void;
+  extractSelection: ExtractSelection;
+  onUpdateExtractSelection: (updater: (prev: ExtractSelection) => ExtractSelection) => void;
+  headerEdits: HeaderEdits;
+  onUpdateHeaderEdits: (updater: (prev: HeaderEdits) => HeaderEdits) => void;
+  jobs: MkvJob[];
+  onRunJob: (title: string, tool: MkvJob['tool'], command: string, summary: string) => void;
+  onCancelJob: (jobId: string) => void;
+  onSelectSample: (sampleId: string) => void;
+  sampleOptions: { id: string; fileName: string }[];
+}
+
+const QUICK_LANGS = ['eng', 'jpn', 'hin', 'tam', 'tel', 'spa', 'fre', 'ger', 'kor', 'und'];
+
+const CHANGELOG_ITEMS = [
+  {
+    version: 'v1.5.0',
+    title: 'Complete Material 3 Expressive Edition',
+    bullets: [
+      'Organic geometric shape badges: squircle video, clover audio, diamond subs & SoftBurst completion seal',
+      'Tactile press corner-morphing checkboxes & persisted Tactile Haptics toggle in Settings',
+      'Floating Pill Action Toolbar on Mux with rotating squircle-to-circle + More drawer',
+      'Interactive Chapter Timeline scrubber with floating spring callout & row highlight',
+      'Inspector instant Search Pill with live JSON & EBML match filtering',
+      'Android 16 Tri-Tone Palette Swatches, 28dp sheet drag handles & rotating SoftBurst welcome halo',
+    ],
+  },
+  {
+    version: 'v1.4.0',
+    title: 'Material 3 Expressive Edition',
+    bullets: [
+      'Expressive spring physics & Android Predictive Back support',
+      'Android 16 segmented card stacks (22dp outer / 5dp inner seams)',
+      'Emphasized variable typography with tabular numerals & tight tracking',
+      'Detached floating pill bottom navigation bar with soft bottom scrim',
+      'Expressive SplitButtons on Mux, Headers & Chapters (Overwrite / Save Copy)',
+      'Connected morphing ButtonGroups on Track Filters, Edit tabs, Inspect & Theme',
+      'Animated sinusoidal wavy progress bar & shape-morphing clover/squircle loader',
+      'Dynamic cover-art ambient glow & visual container composition bar',
+    ],
+  },
+  {
+    version: 'v1.3.0',
+    title: 'Modern UI Overhaul & ARM64-Only',
+    bullets: [
+      'Minimal M-Stream logo & scroll-aware top bar with Settings sheet',
+      'Theme Switcher (System, Dark, OLED Pure Black, Light) & 5 accent palettes',
+      'Pinned sticky action bars, collapsible accordions & compact Media Summary strip',
+      'Welcome Canvas with Recent Files + live Cover Art thumbnail previews',
+      'Color-coded track badges, proportion bars, micro-chips & quick ISO language chips',
+      'Jobs overhaul (elapsed time, size delta, Clear Finished & collapsible logs)',
+      'Header dirty badges, visual Chapter timeline & syntax-colored Inspector',
+      'ARM64-v8a-only release builds + Changelog & About inside Settings',
+    ],
+  },
+  {
+    version: 'v1.2.0',
+    title: 'Overwrite Original MKV',
+    bullets: [
+      'One-tap Overwrite Original MKV toggle persisted across sessions',
+      'Zero-copy atomic swap / SAF write-back with temp cache cleanup',
+    ],
+  },
+  {
+    version: 'v1.1.0',
+    title: 'Cover Art, Cache Hygiene & Version Info',
+    bullets: [
+      'Dedicated + Cover picker auto-tagging cover.jpg / cover.png / cover.webp',
+      'Remove Input button & live MKVToolNix binary version queries',
+    ],
+  },
+  {
+    version: 'v1.0.0',
+    title: 'Initial Android Release',
+    bullets: ['Native mkvmerge, mkvextract, mkvpropedit & mkvinfo Android engine'],
+  },
+];
+
+function segmentedRadiusClass(index: number, count: number): string {
+  if (count <= 1) return 'rounded-[20px]';
+  if (index === 0) return 'rounded-t-[20px] rounded-b-[5px]';
+  if (index === count - 1) return 'rounded-t-[5px] rounded-b-[20px]';
+  return 'rounded-[5px]';
+}
+
+const ExpressiveMorphingLoader: React.FC<{
+  containerColor: string;
+  color: string;
+  size?: number;
+}> = ({ containerColor, color, size = 28 }) => (
+  <div
+    className="rounded-full flex items-center justify-center shrink-0"
+    style={{ width: size, height: size, backgroundColor: containerColor }}
+  >
+    <svg
+      width={Math.round(size * 0.62)}
+      height={Math.round(size * 0.62)}
+      viewBox="0 0 24 24"
+      fill="none"
+      className="animate-spin"
+      style={{ animationDuration: '2.2s' }}
+    >
+      <path
+        d="M12 2.2C14.7 2.2 15.6 4.7 17.7 6.3C19.8 7.9 21.8 9.3 21.8 12C21.8 14.7 19.3 15.6 17.7 17.7C16.1 19.8 14.7 21.8 12 21.8C9.3 21.8 8.4 19.3 6.3 17.7C4.2 16.1 2.2 14.7 2.2 12C2.2 9.3 4.7 8.4 6.3 6.3C7.9 4.2 9.3 2.2 12 2.2Z"
+        fill={color}
+      />
+    </svg>
+  </div>
+);
+
+const SOFT_BURST_PATH = (() => {
+  const lobes = 10;
+  const steps = 60;
+  const pts: string[] = [];
+  for (let i = 0; i < steps; i++) {
+    const theta = (i / steps) * Math.PI * 2;
+    const r = 10.2 + 1.5 * Math.cos(lobes * theta);
+    const x = 12 + r * Math.cos(theta);
+    const y = 12 + r * Math.sin(theta);
+    pts.push(`${i === 0 ? 'M' : 'L'}${x.toFixed(2)},${y.toFixed(2)}`);
+  }
+  return `${pts.join(' ')} Z`;
+})();
+
+const SoftBurstBadge: React.FC<{
+  bg: string;
+  size: number;
+  spin?: boolean;
+  children?: React.ReactNode;
+}> = ({ bg, size, spin = false, children }) => (
+  <div
+    className="relative flex items-center justify-center shrink-0"
+    style={{ width: size, height: size }}
+  >
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      className={spin ? 'animate-spin' : undefined}
+      style={spin ? { animationDuration: '20s' } : undefined}
+    >
+      <path d={SOFT_BURST_PATH} fill={bg} />
+    </svg>
+    {children && <div className="absolute inset-0 flex items-center justify-center">{children}</div>}
+  </div>
+);
+
+const TriToneSwatch: React.FC<{
+  primary: string;
+  secondary: string;
+  tertiary: string;
+  selected: boolean;
+}> = ({ primary, secondary, tertiary, selected }) => (
+  <div
+    className="w-7 h-7 rounded-full flex items-center justify-center transition-transform duration-200"
+    style={{
+      border: selected ? `2px solid ${primary}` : '1.5px solid transparent',
+      transform: selected ? 'scale(1.06)' : 'scale(1)',
+    }}
+  >
+    <svg width="20" height="20" viewBox="0 0 20 20" className="rounded-full overflow-hidden">
+      <path d="M0,0 H20 V10 H0 Z" fill={primary} />
+      <path d="M0,10 H10 V20 H0 Z" fill={secondary} />
+      <path d="M10,10 H20 V20 H10 Z" fill={tertiary} />
+    </svg>
+  </div>
+);
+
+const ExpressiveWavyProgress: React.FC<{
+  progress: number;
+  color: string;
+  trackColor: string;
+}> = ({ progress, color, trackColor }) => {
+  const clamped = Math.max(0, Math.min(100, progress));
+  const amp = clamped >= 98 ? 0 : clamped <= 1 ? 1.8 : 2.3;
+  const width = 220;
+  const activeX = (width * clamped) / 100;
+  const wavePath = useMemo(() => {
+    const step = 3;
+    const pts: string[] = [];
+    for (let x = 0; x <= activeX; x += step) {
+      const y = 6 + Math.sin((x / 18) * Math.PI * 2) * amp;
+      pts.push(`${x === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`);
+    }
+    if (pts.length === 0) return 'M0,6 L2,6';
+    return pts.join(' ');
+  }, [activeX, amp]);
+
+  return (
+    <div className="w-full h-3 flex items-center overflow-hidden">
+      <svg viewBox="0 0 220 12" preserveAspectRatio="none" className="w-full h-3">
+        <line
+          x1={Math.min(width, activeX + 4)}
+          y1="6"
+          x2={width}
+          y2="6"
+          stroke={trackColor}
+          strokeWidth="3.2"
+          strokeLinecap="round"
+        />
+        <path
+          d={wavePath}
+          stroke={color}
+          strokeWidth="3.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          fill="none"
+        />
+      </svg>
+    </div>
+  );
+};
+
+interface ConnectedOption<T extends string> {
+  id: T;
+  label: string;
+  icon?: React.ReactNode;
+}
+
+function ConnectedButtonGroup<T extends string>({
+  options,
+  selected,
+  onSelect,
+  activeBg,
+  activeFg,
+  idleBg,
+  idleFg,
+}: {
+  options: readonly ConnectedOption<T>[];
+  selected: T;
+  onSelect: (id: T) => void;
+  activeBg: string;
+  activeFg: string;
+  idleBg: string;
+  idleFg: string;
+}) {
+  return (
+    <div className="flex items-center gap-[2.5px] w-full">
+      {options.map((opt, idx) => {
+        const isSelected = opt.id === selected;
+        const radiusClass = isSelected
+          ? 'rounded-full'
+          : idx === 0
+            ? 'rounded-l-full rounded-r-[6px]'
+            : idx === options.length - 1
+              ? 'rounded-r-full rounded-l-[6px]'
+              : 'rounded-[6px]';
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            onClick={() => onSelect(opt.id)}
+            className={`flex items-center justify-center gap-1 py-1.5 px-1.5 text-[10px] cursor-pointer transition-all duration-300 ease-out whitespace-nowrap overflow-hidden ${radiusClass} ${
+              isSelected ? 'flex-[1.22] font-bold' : 'flex-[0.93] font-semibold'
+            }`}
+            style={{
+              backgroundColor: isSelected ? activeBg : idleBg,
+              color: isSelected ? activeFg : idleFg,
+            }}
+          >
+            {opt.icon}
+            <span className="truncate">{opt.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+const CompositionBar: React.FC<{
+  videoBytes: number;
+  audioBytes: number;
+  subBytes: number;
+  attachmentBytes: number;
+  colors: { videoFg: string; audioFg: string; subFg: string; attachmentFg: string };
+  mutedColor: string;
+  trackBg: string;
+}> = ({ videoBytes, audioBytes, subBytes, attachmentBytes, colors, mutedColor, trackBg }) => {
+  const total = videoBytes + audioBytes + subBytes + attachmentBytes;
+  if (total <= 0) return null;
+  const segs = [
+    { label: 'Video', bytes: videoBytes, color: colors.videoFg },
+    { label: 'Audio', bytes: audioBytes, color: colors.audioFg },
+    { label: 'Subs', bytes: subBytes, color: colors.subFg },
+    { label: 'Attach', bytes: attachmentBytes, color: colors.attachmentFg },
+  ].filter((s) => s.bytes > 0);
+
+  return (
+    <div className="space-y-1.5 pt-1">
+      <div className="flex gap-[2px] h-[7px] rounded-full overflow-hidden" style={{ backgroundColor: trackBg }}>
+        {segs.map((seg) => (
+          <div
+            key={seg.label}
+            className="h-full rounded-[3px] transition-all duration-300"
+            style={{
+              flex: Math.max(0.035, seg.bytes / total),
+              backgroundColor: seg.color,
+            }}
+          />
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[9.5px] tabular-nums">
+        {segs.map((seg) => {
+          const pct = Math.max(1, Math.round((seg.bytes * 100) / total));
+          return (
+            <span key={seg.label} className="flex items-center gap-1" style={{ color: mutedColor }}>
+              <span className="w-[6px] h-[6px] rounded-full shrink-0" style={{ backgroundColor: seg.color }} />
+              <span className="font-semibold">
+                {seg.label} {pct}%
+              </span>
+            </span>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+interface SplitOption {
+  label: string;
+  subtitle: string;
+  selected?: boolean;
+  onClick: () => void;
+}
+
+const ExpressiveSplitButton: React.FC<{
+  label: string;
+  icon: React.ReactNode;
+  disabled?: boolean;
+  onPrimaryClick: () => void;
+  menuItems?: SplitOption[];
+  open: boolean;
+  onToggleOpen: (next: boolean) => void;
+  primaryBg: string;
+  primaryFg: string;
+  menuBg: string;
+  menuBorder: string;
+  textColor: string;
+  mutedColor: string;
+  selectedBg: string;
+  selectedFg: string;
+}> = ({
+  label,
+  icon,
+  disabled,
+  onPrimaryClick,
+  menuItems,
+  open,
+  onToggleOpen,
+  primaryBg,
+  primaryFg,
+  menuBg,
+  menuBorder,
+  textColor,
+  mutedColor,
+  selectedBg,
+  selectedFg,
+}) => {
+  const hasMenu = Boolean(menuItems && menuItems.length > 0);
+  return (
+    <div className="relative shrink-0">
+      <div className="flex items-center gap-[2px]">
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={onPrimaryClick}
+          className={`flex items-center gap-1.5 px-3 py-2 text-[11px] font-extrabold tracking-[-0.01em] cursor-pointer active:scale-[0.97] transition-all disabled:opacity-40 ${
+            hasMenu ? 'rounded-l-full rounded-r-[6px]' : 'rounded-full'
+          }`}
+          style={{ backgroundColor: primaryBg, color: primaryFg }}
+        >
+          {icon}
+          <span>{label}</span>
+        </button>
+        {hasMenu && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => onToggleOpen(!open)}
+            aria-label="More output options"
+            className={`w-8 h-[34px] flex items-center justify-center cursor-pointer transition-all duration-200 disabled:opacity-40 ${
+              open ? 'rounded-full' : 'rounded-r-full rounded-l-[6px]'
+            }`}
+            style={{ backgroundColor: primaryBg, color: primaryFg }}
+          >
+            <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
+          </button>
+        )}
+      </div>
+
+      {open && hasMenu && (
+        <div
+          className="absolute right-0 bottom-full mb-2 w-52 p-1.5 rounded-[18px] shadow-2xl z-30 space-y-1"
+          style={{ backgroundColor: menuBg, border: `1px solid ${menuBorder}`, color: textColor }}
+        >
+          {menuItems!.map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              onClick={() => {
+                onToggleOpen(false);
+                item.onClick();
+              }}
+              className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[12px] text-left cursor-pointer transition-colors"
+              style={{
+                backgroundColor: item.selected ? selectedBg : 'transparent',
+                color: item.selected ? selectedFg : textColor,
+              }}
+            >
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold truncate">{item.label}</div>
+                <div className="text-[9.5px] truncate" style={{ color: item.selected ? selectedFg : mutedColor, opacity: 0.85 }}>
+                  {item.subtitle}
+                </div>
+              </div>
+              {item.selected && <Check className="w-3.5 h-3.5 shrink-0" />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const StudioLogoSvg: React.FC<{ size?: number; accent: string }> = ({ size = 28, accent }) => (
+  <svg width={size} height={size} viewBox="0 0 32 32" fill="none" className="shrink-0">
+    <defs>
+      <linearGradient id="previewLogoBg" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#151C2B" />
+        <stop offset="100%" stopColor="#090D16" />
+      </linearGradient>
+    </defs>
+    <rect x="0.5" y="0.5" width="31" height="31" rx="8.5" fill="url(#previewLogoBg)" stroke="rgba(255,255,255,0.14)" />
+    <path
+      d="M8.5 21.5V9.2L16 16.2L23.5 9.2V21.5"
+      stroke="#F8FAFC"
+      strokeWidth="3.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <path d="M10 25.2H22" stroke={accent} strokeWidth="2.4" strokeLinecap="round" />
+  </svg>
+);
+
+function parseTsSeconds(ts: string): number {
+  const clean = ts.trim().split('.')[0] || '';
+  const parts = clean.split(':').map((n) => parseInt(n, 10) || 0);
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  return parts[0] || 0;
+}
+
+export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
+  appName,
+  versionName = '1.5.0',
+  versionCode = 6,
+  mkvToolNixVersion = '104.0',
+  seedTheme,
+  darkMode,
+  activeTab,
+  onTabChange,
+  container,
+  onUpdateContainer,
+  extractSelection,
+  onUpdateExtractSelection,
+  headerEdits,
+  onUpdateHeaderEdits,
+  jobs,
+  onRunJob,
+  onCancelJob,
+  onSelectSample,
+  sampleOptions,
+}) => {
+  const [localThemeMode, setLocalThemeMode] = useState<'system' | 'dark' | 'oled' | 'light'>('system');
+  const [localAccent, setLocalAccent] = useState<ExpressiveSeedId>(seedTheme);
+
+  useEffect(() => {
+    setLocalAccent(seedTheme);
+  }, [seedTheme]);
+
+  const effectiveDark =
+    localThemeMode === 'system' ? darkMode : localThemeMode === 'dark' || localThemeMode === 'oled';
+  const isOled = localThemeMode === 'oled';
+  const palette = EXPRESSIVE_PALETTES[localAccent];
+  const baseT = effectiveDark ? palette.dark : palette.light;
+  const t = useMemo(() => {
+    if (!effectiveDark) return baseT;
+    if (isOled) {
+      return {
+        ...baseT,
+        surface: '#000000',
+        surfaceContainerLow: '#0A0D13',
+        surfaceContainer: '#111620',
+        surfaceContainerHigh: '#19202E',
+        outlineVariant: '#293448',
+      };
+    }
+    return {
+      ...baseT,
+      surface: '#0D1117',
+      surfaceContainerLow: '#131923',
+      surfaceContainer: '#19212E',
+      surfaceContainerHigh: '#212B3B',
+      outlineVariant: '#334157',
+    };
+  }, [baseT, effectiveDark, isOled]);
+
+  const hairline = `${t.outlineVariant}60`;
+  const streamColors = useMemo(
+    () =>
+      effectiveDark
+        ? {
+            videoBg: '#132642',
+            videoFg: '#7CB8FF',
+            audioBg: '#0E2B1E',
+            audioFg: '#4ADE80',
+            subBg: '#312208',
+            subFg: '#FBBF24',
+            attachmentBg: '#27173D',
+            attachmentFg: '#C084FC',
+            okBg: '#0E2B1E',
+            okFg: '#4ADE80',
+          }
+        : {
+            videoBg: '#DBEAFE',
+            videoFg: '#1D4ED8',
+            audioBg: '#D1FAE5',
+            audioFg: '#047857',
+            subBg: '#FEF3C7',
+            subFg: '#B45309',
+            attachmentBg: '#F3E8FF',
+            attachmentFg: '#7E22CE',
+            okBg: '#D1FAE5',
+            okFg: '#047857',
+          },
+    [effectiveDark]
+  );
+
+  const [editingTrackId, setEditingTrackId] = useState<number | null>(null);
+  const [editSubTab, setEditSubTab] = useState<'headers' | 'chapters'>('headers');
+  const [trackFilter, setTrackFilter] = useState<'all' | 'video' | 'audio' | 'subtitles'>('all');
+  const [extractFilter, setExtractFilter] = useState<'all' | 'video' | 'audio' | 'subtitles'>('all');
+  const [appendedFiles, setAppendedFiles] = useState<{ id: string; fileName: string; sizeBytes: number }[]>([]);
+  const [showContainerPicker, setShowContainerPicker] = useState(false);
+  const [showSettingsSheet, setShowSettingsSheet] = useState(false);
+  const [changelogOpen, setChangelogOpen] = useState(false);
+  const [overwriteOriginal, setOverwriteOriginal] = useState(true);
+  const [cacheUsageBytes, setCacheUsageBytes] = useState(18_450_000);
+  const [coverPreviewUrl, setCoverPreviewUrl] = useState<string | null>(null);
+  const [coverAmbientRgb, setCoverAmbientRgb] = useState<string | null>(null);
+  const [splitMenuOpen, setSplitMenuOpen] = useState(false);
+  const [titleDrawerOpen, setTitleDrawerOpen] = useState(false);
+  const [openAccordions, setOpenAccordions] = useState<Record<string, boolean>>({});
+  const [scrolled, setScrolled] = useState(false);
+  const [snackbar, setSnackbar] = useState<string | null>(null);
+  const [newChTitle, setNewChTitle] = useState('');
+  const [newChStart, setNewChStart] = useState('01:55:00.000');
+  const [newChEnd, setNewChEnd] = useState('02:10:00.000');
+  const [inspectMode, setInspectMode] = useState<'json' | 'ebml'>('json');
+  const [inspectSearch, setInspectSearch] = useState('');
+  const [moreActionsOpen, setMoreActionsOpen] = useState(false);
+  const [selectedChapterUid, setSelectedChapterUid] = useState<string | null>(null);
+  const [hapticsEnabled, setHapticsEnabled] = useState(true);
+  const [copiedInspector, setCopiedInspector] = useState(false);
+  const [expandedLogs, setExpandedLogs] = useState<Record<string, boolean>>({});
+  const [clearedJobIds, setClearedJobIds] = useState<Set<string>>(new Set());
+  const [saveStates, setSaveStates] = useState<
+    Record<string, { status: 'saving' | 'saved'; progress: number; etaSec: number; isOverwrite?: boolean }>
+  >({});
+  const [expandedSizeTrackIds, setExpandedSizeTrackIds] = useState<Record<number, boolean>>({});
+
+  useEffect(() => {
+    setSplitMenuOpen(false);
+    setMoreActionsOpen(false);
+  }, [activeTab, editSubTab]);
+
+  useEffect(() => {
+    if (!coverPreviewUrl) {
+      setCoverAmbientRgb(null);
+      return;
+    }
+    let cancelled = false;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (cancelled) return;
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = 16;
+        canvas.height = 16;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, 16, 16);
+        const data = ctx.getImageData(0, 0, 16, 16).data;
+        let rSum = 0;
+        let gSum = 0;
+        let bSum = 0;
+        let wSum = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          const r = data[i];
+          const g = data[i + 1];
+          const b = data[i + 2];
+          const maxC = Math.max(r, g, b);
+          const minC = Math.min(r, g, b);
+          const sat = maxC === 0 ? 0 : (maxC - minC) / maxC;
+          const weight = 0.25 + sat * 2.2;
+          rSum += r * weight;
+          gSum += g * weight;
+          bSum += b * weight;
+          wSum += weight;
+        }
+        if (wSum > 0) {
+          setCoverAmbientRgb(
+            `${Math.round(rSum / wSum)}, ${Math.round(gSum / wSum)}, ${Math.round(bSum / wSum)}`
+          );
+        }
+      } catch {
+        setCoverAmbientRgb(null);
+      }
+    };
+    img.src = coverPreviewUrl;
+    return () => {
+      cancelled = true;
+    };
+  }, [coverPreviewUrl]);
+
+  const compositionBytes = useMemo(() => {
+    const video = container.tracks
+      .filter((tr) => tr.type === 'video')
+      .reduce((acc, tr) => acc + Math.max(0, tr.sizeBytes), 0);
+    const audio = container.tracks
+      .filter((tr) => tr.type === 'audio')
+      .reduce((acc, tr) => acc + Math.max(0, tr.sizeBytes), 0);
+    const subtitles = container.tracks
+      .filter((tr) => tr.type === 'subtitles')
+      .reduce((acc, tr) => acc + Math.max(0, tr.sizeBytes), 0);
+    const attachments = container.attachments.reduce((acc, a) => acc + Math.max(0, a.sizeBytes), 0);
+    return { video, audio, subtitles, attachments };
+  }, [container.tracks, container.attachments]);
+
+  const saveTimersRef = useRef<Record<string, number>>({});
+  const autoOverwriteStartedRef = useRef<Set<string>>(new Set());
+  const chapterImportInputRef = useRef<HTMLInputElement>(null);
+  const coverImageInputRef = useRef<HTMLInputElement>(null);
+  const externalTrackInputRef = useRef<HTMLInputElement>(null);
+
+  const showToast = (msg: string) => {
+    setSnackbar(msg);
+  };
+
+  useEffect(() => {
+    if (!snackbar) return;
+    const id = window.setTimeout(() => setSnackbar(null), 2600);
+    return () => window.clearTimeout(id);
+  }, [snackbar]);
+
+  useEffect(() => {
+    const timers = saveTimersRef.current;
+    return () => {
+      Object.values(timers).forEach((id) => window.clearInterval(id));
+    };
+  }, []);
+
+  const visibleJobs = useMemo(
+    () => jobs.filter((j) => !clearedJobIds.has(j.id)),
+    [jobs, clearedJobIds]
+  );
+
+  const simulatedFreeSpaceBytes = 48_500_000_000;
+  const estimatedOutputBytes = useMemo(() => {
+    const trackBytes = container.tracks
+      .filter((tr) => tr.enabled)
+      .reduce((acc, tr) => acc + Math.max(0, tr.sizeBytes), 0);
+    const attBytes = container.attachments
+      .filter((a) => a.enabled)
+      .reduce((acc, a) => acc + Math.max(0, a.sizeBytes), 0);
+    const appendBytes = appendedFiles.reduce((acc, f) => acc + f.sizeBytes, 0);
+    const raw = trackBytes + attBytes + appendBytes;
+    return raw > 0 ? Math.round(raw * 1.02) : 0;
+  }, [container.tracks, container.attachments, appendedFiles]);
+
+  const filteredTracks = useMemo(
+    () =>
+      trackFilter === 'all'
+        ? container.tracks
+        : container.tracks.filter((tr) => tr.type === trackFilter),
+    [container.tracks, trackFilter]
+  );
+
+  const visibleExtractTracks = useMemo(
+    () =>
+      container.tracks
+        .filter((tr) => !tr.isExternal)
+        .filter((tr) => extractFilter === 'all' || tr.type === extractFilter),
+    [container.tracks, extractFilter]
+  );
+
+  const handleBulkSelectTracks = (selected: boolean) => {
+    onUpdateContainer((prev) => ({
+      ...prev,
+      tracks: prev.tracks.map((tr) =>
+        trackFilter === 'all' || tr.type === trackFilter ? { ...tr, enabled: selected } : tr
+      ),
+    }));
+  };
+
+  const handleKeepDefaultTracksOnly = () => {
+    onUpdateContainer((prev) => ({
+      ...prev,
+      tracks: prev.tracks.map((tr) =>
+        trackFilter === 'all' || tr.type === trackFilter
+          ? { ...tr, enabled: tr.defaultTrack || tr.type === 'video' }
+          : tr
+      ),
+    }));
+  };
+
+  const handleQuickAppendPart = () => {
+    const partNum = appendedFiles.length + 2;
+    const base = container.fileName.replace(/\.[^.]+$/, '');
+    setAppendedFiles((prev) => [
+      ...prev,
+      {
+        id: `part-${Date.now()}-${partNum}`,
+        fileName: `${base}_Part${partNum}.mkv`,
+        sizeBytes: Math.round(container.fileSizeBytes * 0.48),
+      },
+    ]);
+    setOpenAccordions((p) => ({ ...p, append: true }));
+    showToast(`Appended ${base}_Part${partNum}.mkv`);
+  };
+
+  const handleImportChaptersFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = String(reader.result ?? '').trim();
+      const parsed: MkvChapter[] = [];
+      if (text.includes('<ChapterAtom')) {
+        const atomRegex = /<ChapterAtom>([\s\S]*?)<\/ChapterAtom>/gi;
+        let match: RegExpExecArray | null;
+        let idx = 0;
+        while ((match = atomRegex.exec(text)) !== null) {
+          const blk = match[1];
+          const getTag = (tag: string) => {
+            const m = new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, 'i').exec(blk);
+            return m ? m[1].trim() : '';
+          };
+          const start = getTag('ChapterTimeStart').replace(/(\.\d{3})\d+$/, '$1') || '00:00:00.000';
+          const end = getTag('ChapterTimeEnd').replace(/(\.\d{3})\d+$/, '$1') || start;
+          parsed.push({
+            uid: `imp-${Date.now()}-${idx}`,
+            startTime: start,
+            endTime: end,
+            title: getTag('ChapterString') || `Chapter ${idx + 1}`,
+            language: getTag('ChapterLanguage') || 'eng',
+            hidden: getTag('ChapterFlagHidden') === '1',
+            enabled: getTag('ChapterFlagEnabled') !== '0',
+          });
+          idx++;
+        }
+      }
+      if (parsed.length > 0) {
+        onUpdateContainer((prev) => ({ ...prev, chapters: parsed }));
+        showToast(`Imported ${parsed.length} chapters`);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const handleAddExternalFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    onUpdateContainer((prev) => {
+      let nextId = prev.tracks.reduce((max, tr) => Math.max(max, tr.id), -1) + 1;
+      const added: MkvTrack[] = [];
+      for (let i = 0; i < files.length; i++) {
+        added.push(createExternalTrackFromFile(files[i], nextId++));
+      }
+      return { ...prev, tracks: [...prev.tracks, ...added] };
+    });
+    showToast(`Added ${files.length} external stream(s)`);
+    e.target.value = '';
+  };
+
+  const handleAddCoverFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const rawExt = file.name.split('.').pop()?.toLowerCase() ?? 'jpg';
+    const ext = rawExt === 'png' ? 'png' : rawExt === 'webp' ? 'webp' : 'jpg';
+    const mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+    const objectUrl = URL.createObjectURL(file);
+    setCoverPreviewUrl(objectUrl);
+    onUpdateContainer((prev) => {
+      const nextId = prev.attachments.reduce((m, a) => Math.max(m, a.id), 0) + 1;
+      const filtered = prev.attachments.filter(
+        (a) => !(a.isExternal && a.fileName.toLowerCase().startsWith('cover.'))
+      );
+      return {
+        ...prev,
+        attachments: [
+          {
+            id: nextId,
+            fileName: `cover.${ext}`,
+            contentType: mime,
+            description: 'Cover Art',
+            sizeBytes: file.size || 248_000,
+            enabled: true,
+            isExternal: true,
+          },
+          ...filtered,
+        ],
+      };
+    });
+    showToast(`Added cover.${ext}`);
+    e.target.value = '';
+  };
+
+  const handleQuickAddFontAttachment = () => {
+    onUpdateContainer((prev) => {
+      const nextId = prev.attachments.reduce((m, a) => Math.max(m, a.id), 0) + 1;
+      return {
+        ...prev,
+        attachments: [
+          ...prev.attachments,
+          {
+            id: nextId,
+            fileName: `InterDisplay-SemiBold-${nextId}.ttf`,
+            contentType: 'application/x-truetype-font',
+            description: 'Subtitle font',
+            sizeBytes: 312_000,
+            enabled: true,
+            isExternal: true,
+          },
+        ],
+      };
+    });
+    showToast('Added font attachment');
+  };
+
+  const handleRemoveInput = () => {
+    setAppendedFiles([]);
+    setCoverPreviewUrl(null);
+    setCacheUsageBytes(0);
+    onUpdateContainer((prev) => ({
+      ...prev,
+      id: '',
+      fileName: 'No Matroska file loaded',
+      filePath: '',
+      fileSizeBytes: 0,
+      durationSec: 0,
+      segmentTitle: '',
+      outputFileName: 'output_muxed.mkv',
+      tracks: [],
+      attachments: [],
+      chapters: [],
+    }));
+    showToast('Input removed & cache cleared');
+  };
+
+  const handleQuickAddPresetTrack = (kind: 'sub' | 'audio' | 'font') => {
+    if (kind === 'font') {
+      onUpdateContainer((prev) => {
+        const nextId = prev.attachments.reduce((m, a) => Math.max(m, a.id), 0) + 1;
+        return {
+          ...prev,
+          attachments: [
+            ...prev.attachments,
+            {
+              id: nextId,
+              fileName: `RobotoFlex-Medium-${nextId}.ttf`,
+              contentType: 'application/x-truetype-font',
+              description: 'Added subtitle font',
+              sizeBytes: 342_100,
+              enabled: true,
+              isExternal: true,
+            },
+          ],
+        };
+      });
+      showToast('Attached font file');
+      return;
+    }
+
+    onUpdateContainer((prev) => {
+      const nextId = prev.tracks.reduce((m, tr) => Math.max(m, tr.id), -1) + 1;
+      const added: MkvTrack =
+        kind === 'sub'
+          ? {
+              id: nextId,
+              uid: String(Date.now() + nextId),
+              sourceFile: `Spanish_Forced_${nextId}.srt`,
+              type: 'subtitles',
+              codec: 'SubRip / SRT',
+              codecId: 'S_TEXT/UTF8',
+              name: 'Spanish (Latin America)',
+              language: 'spa',
+              enabled: true,
+              defaultTrack: false,
+              forcedTrack: true,
+              trackEnabledFlag: true,
+              commentaryFlag: false,
+              hearingImpairedFlag: false,
+              delayMs: 0,
+              stretchFactor: '',
+              compression: 'zlib',
+              encoding: 'UTF-8',
+              sizeBytes: 94_200,
+              isExternal: true,
+            }
+          : {
+              id: nextId,
+              uid: String(Date.now() + nextId),
+              sourceFile: `Japanese_FLAC_2.0_${nextId}.flac`,
+              type: 'audio',
+              codec: 'FLAC',
+              codecId: 'A_FLAC',
+              name: 'Japanese 2.0 Lossless',
+              language: 'jpn',
+              enabled: true,
+              defaultTrack: false,
+              forcedTrack: false,
+              trackEnabledFlag: true,
+              commentaryFlag: false,
+              hearingImpairedFlag: false,
+              delayMs: 0,
+              stretchFactor: '',
+              compression: 'default',
+              channels: 2,
+              samplingFrequency: 48000,
+              sizeBytes: 285_000_000,
+              isExternal: true,
+            };
+      return { ...prev, tracks: [...prev.tracks, added] };
+    });
+    showToast(kind === 'audio' ? 'Added Japanese FLAC audio' : 'Added Spanish SRT subtitle');
+  };
+
+  const handleSimulateSaveJob = (jobId: string, isOverwrite = false) => {
+    if (saveStates[jobId]?.status === 'saving') return;
+    if (saveTimersRef.current[jobId]) {
+      window.clearInterval(saveTimersRef.current[jobId]);
+    }
+    const totalDurationMs = isOverwrite ? 1600 : 2400;
+    const startedAt = Date.now();
+    setSaveStates((prev) => ({
+      ...prev,
+      [jobId]: { status: 'saving', progress: 5, etaSec: 2, isOverwrite },
+    }));
+    saveTimersRef.current[jobId] = window.setInterval(() => {
+      const elapsed = Date.now() - startedAt;
+      const pct = Math.min(100, Math.round((elapsed / totalDurationMs) * 100));
+      const remSec = Math.max(0, Math.ceil((totalDurationMs - elapsed) / 1000));
+      if (pct >= 100) {
+        window.clearInterval(saveTimersRef.current[jobId]);
+        delete saveTimersRef.current[jobId];
+        setSaveStates((prev) => ({
+          ...prev,
+          [jobId]: { status: 'saved', progress: 100, etaSec: 0, isOverwrite },
+        }));
+      } else {
+        setSaveStates((prev) => ({
+          ...prev,
+          [jobId]: { status: 'saving', progress: pct, etaSec: remSec, isOverwrite },
+        }));
+      }
+    }, 90);
+  };
+
+  useEffect(() => {
+    jobs.forEach((job) => {
+      if (
+        job.status === 'completed' &&
+        job.title.toLowerCase().includes('overwrite') &&
+        !autoOverwriteStartedRef.current.has(job.id)
+      ) {
+        autoOverwriteStartedRef.current.add(job.id);
+        handleSimulateSaveJob(job.id, true);
+      }
+    });
+  }, [jobs]);
+
+  const hasLoadedInput = Boolean(container.filePath);
+  const isSplitActive = container.split.mode !== 'none';
+  const canOverwriteMux = hasLoadedInput && !isSplitActive;
+  const overwriteMuxActive = overwriteOriginal && canOverwriteMux;
+  const editingTrack = useMemo(
+    () => container.tracks.find((tr) => tr.id === editingTrackId) ?? null,
+    [container.tracks, editingTrackId]
+  );
+  const runningJobsCount = visibleJobs.filter((j) => j.status === 'running').length;
+
+  const moveTrack = (index: number, delta: number) => {
+    onUpdateContainer((prev) => {
+      const target = index + delta;
+      if (target < 0 || target >= prev.tracks.length) return prev;
+      const next = [...prev.tracks];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return { ...prev, tracks: next };
+    });
+  };
+
+  const updateTrackById = (id: number, patch: Partial<MkvTrack>) => {
+    onUpdateContainer((prev) => ({
+      ...prev,
+      tracks: prev.tracks.map((tr) => (tr.id === id ? { ...tr, ...patch } : tr)),
+    }));
+  };
+
+  const handleStartMux = () => {
+    const cmd = buildMkvMergeCommand(container);
+    const enabledCount = container.tracks.filter((tr) => tr.enabled).length;
+    const title = overwriteMuxActive
+      ? `Overwrite ${container.fileName}`
+      : `Mux ${container.outputFileName}`;
+    onRunJob(title, 'mkvmerge', cmd, `${enabledCount} tracks`);
+    onTabChange('jobs');
+  };
+
+  const handleStartExtract = () => {
+    const cmd = buildMkvExtractCommand(container, extractSelection);
+    const total =
+      extractSelection.trackIds.length +
+      extractSelection.attachmentIds.length +
+      (extractSelection.extractChapters ? 1 : 0) +
+      (extractSelection.extractTags ? 1 : 0) +
+      (extractSelection.extractCuesheet ? 1 : 0);
+    onRunJob(`Extract ${total} asset${total === 1 ? '' : 's'}`, 'mkvextract', cmd, extractSelection.outputDir);
+    onTabChange('jobs');
+  };
+
+  const handleApplyHeaders = () => {
+    const cmd = buildMkvPropEditCommand(container, headerEdits);
+    onUpdateContainer((prev) => ({
+      ...prev,
+      segmentTitle: headerEdits.segmentTitle,
+      dateUtc: headerEdits.dateUtc,
+      tracks: prev.tracks.map((tr) => {
+        const patch = headerEdits.trackEdits[tr.id];
+        return patch ? { ...tr, ...patch } : tr;
+      }),
+      attachments: prev.attachments.filter((a) => !headerEdits.deleteAttachmentIds.includes(a.id)),
+      chapters: headerEdits.removeChapters ? [] : prev.chapters,
+    }));
+    onRunJob(
+      overwriteOriginal ? `Overwrite headers: ${container.fileName}` : `Edit headers (copy): ${container.fileName}`,
+      'mkvpropedit',
+      cmd,
+      'Header patch'
+    );
+    onTabChange('jobs');
+  };
+
+  const handleApplyChapters = () => {
+    const cmd = `mkvpropedit "${container.filePath}" --chapters "/data/cache/chapters_edited.xml"`;
+    onRunJob(
+      overwriteOriginal ? `Overwrite ${container.chapters.length} chapters` : `Write ${container.chapters.length} chapters`,
+      'mkvpropedit',
+      cmd,
+      container.fileName
+    );
+    onTabChange('jobs');
+  };
+
+  const streamBadge = (type: MkvTrack['type']) => {
+    if (type === 'video') {
+      return (
+        <div
+          className="w-7 h-7 rounded-[10px] flex items-center justify-center shrink-0"
+          style={{ backgroundColor: streamColors.videoBg, color: streamColors.videoFg }}
+        >
+          <FileVideo className="w-3.5 h-3.5" />
+        </div>
+      );
+    }
+    if (type === 'audio') {
+      return (
+        <div className="relative w-7 h-7 flex items-center justify-center shrink-0" style={{ color: streamColors.audioFg }}>
+          <svg width="28" height="28" viewBox="0 0 24 24" className="absolute inset-0">
+            <path
+              d="M12 1.8C15.1 1.8 16 4.4 18.2 6.2C20.4 8 22.2 9.4 22.2 12C22.2 14.6 19.6 16 18.2 18.2C16.8 20.4 14.6 22.2 12 22.2C9.4 22.2 8 19.6 5.8 18.2C3.6 16.8 1.8 14.6 1.8 12C1.8 9.4 4.4 8 5.8 5.8C7.2 3.6 8.9 1.8 12 1.8Z"
+              fill={streamColors.audioBg}
+            />
+          </svg>
+          <FileAudio className="w-3.5 h-3.5 relative z-10" />
+        </div>
+      );
+    }
+    return (
+      <div className="relative w-7 h-7 flex items-center justify-center shrink-0" style={{ color: streamColors.subFg }}>
+        <svg width="28" height="28" viewBox="0 0 24 24" className="absolute inset-0">
+          <rect
+            x="4.2"
+            y="4.2"
+            width="15.6"
+            height="15.6"
+            rx="4.2"
+            transform="rotate(45 12 12)"
+            fill={streamColors.subBg}
+          />
+        </svg>
+        <Subtitles className="w-3.5 h-3.5 relative z-10" />
+      </div>
+    );
+  };
+
+  const streamBarColor = (type: MkvTrack['type']) =>
+    type === 'video' ? streamColors.videoFg : type === 'audio' ? streamColors.audioFg : streamColors.subFg;
+
+  const renderTrackSizeBtn = (track: MkvTrack) => {
+    const showShare = Boolean(expandedSizeTrackIds[track.id]);
+    const total = track.isExternal ? 0 : container.fileSizeBytes;
+    const pct = total > 0 ? Math.min(100, Math.max(0, (track.sizeBytes * 100) / total)) : 0;
+    const pctLabel = pct > 0 && pct < 1 ? '<1%' : `${Math.round(pct)}%`;
+    return (
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          setExpandedSizeTrackIds((prev) => ({ ...prev, [track.id]: !prev[track.id] }));
+        }}
+        className="px-1.5 py-0.5 rounded-[7px] text-[9.5px] font-mono font-semibold tabular-nums shrink-0 cursor-pointer"
+        style={{ backgroundColor: t.surfaceContainerHigh, color: t.primary }}
+      >
+        {showShare && total > 0 ? `${formatBytes(track.sizeBytes)} · ${pctLabel}` : formatBytes(track.sizeBytes)}
+      </button>
+    );
+  };
+
+  const selectedTrackCount = container.tracks.filter((tr) => tr.enabled).length;
+  const extractSelectedCount =
+    extractSelection.trackIds.length +
+    extractSelection.attachmentIds.length +
+    (extractSelection.extractChapters ? 1 : 0) +
+    (extractSelection.extractTags ? 1 : 0) +
+    (extractSelection.extractCuesheet ? 1 : 0);
+
+  const segmentDirty =
+    headerEdits.segmentTitle !== container.segmentTitle || headerEdits.dateUtc !== container.dateUtc;
+  const dirtyTrackCount = container.tracks
+    .filter((tr) => !tr.isExternal)
+    .filter((tr) => {
+      const e = headerEdits.trackEdits[tr.id];
+      if (!e) return false;
+      return (
+        e.name !== tr.name ||
+        e.language !== tr.language ||
+        e.defaultTrack !== tr.defaultTrack ||
+        e.forcedTrack !== tr.forcedTrack ||
+        e.commentaryFlag !== tr.commentaryFlag ||
+        e.hearingImpairedFlag !== tr.hearingImpairedFlag
+      );
+    }).length;
+  const totalHeaderEdits = (segmentDirty ? 1 : 0) + dirtyTrackCount;
+
+  const navItems: { id: AndroidTab; label: string; icon: React.ReactNode }[] = [
+    { id: 'mux', label: 'Mux', icon: <Layers className="w-4 h-4" /> },
+    { id: 'extract', label: 'Extract', icon: <Download className="w-4 h-4" /> },
+    { id: 'edit', label: 'Edit', icon: <Sliders className="w-4 h-4" /> },
+    { id: 'inspect', label: 'Inspect', icon: <Database className="w-4 h-4" /> },
+    { id: 'jobs', label: 'Jobs', icon: <Clock className="w-4 h-4" /> },
+  ];
+
+  const jsonPreviewText = useMemo(
+    () => buildMkvInfoJsonPreview(container, container.attachments),
+    [container]
+  );
+
+  const renderHighlightedJson = (src: string) => {
+    const regex = /("(?:[^"\\]|\\.)*"\s*:)|("(?:[^"\\]|\\.)*")|(-?\d+(?:\.\d+)?)|(\btrue\b|\bfalse\b|\bnull\b)/g;
+    const nodes: React.ReactNode[] = [];
+    let last = 0;
+    let m: RegExpExecArray | null;
+    let idx = 0;
+    while ((m = regex.exec(src)) !== null) {
+      if (m.index > last) {
+        nodes.push(
+          <span key={`p-${idx++}`} style={{ color: t.onSurfaceVariant }}>
+            {src.slice(last, m.index)}
+          </span>
+        );
+      }
+      const color = m[1]
+        ? streamColors.videoFg
+        : m[2]
+          ? streamColors.audioFg
+          : m[3]
+            ? streamColors.subFg
+            : effectiveDark
+              ? '#C084FC'
+              : '#7E22CE';
+      nodes.push(
+        <span key={`t-${idx++}`} style={{ color }}>
+          {m[0]}
+        </span>
+      );
+      last = regex.lastIndex;
+    }
+    if (last < src.length) {
+      nodes.push(
+        <span key={`e-${idx++}`} style={{ color: t.onSurfaceVariant }}>
+          {src.slice(last)}
+        </span>
+      );
+    }
+    return nodes;
+  };
+
+  return (
+    <div className="flex flex-col items-center">
+      <input
+        ref={externalTrackInputRef}
+        type="file"
+        multiple
+        accept=".mkv,.mp4,.webm,.srt,.ass,.ssa,.vtt,.sup,.aac,.ac3,.eac3,.flac,.opus,.dts,.mp3,.m4a"
+        className="hidden"
+        onChange={handleAddExternalFile}
+      />
+      <input
+        ref={chapterImportInputRef}
+        type="file"
+        accept=".xml,.txt,.ogm"
+        className="hidden"
+        onChange={handleImportChaptersFile}
+      />
+      <input
+        ref={coverImageInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={handleAddCoverFile}
+      />
+
+      {/* Physical Android Phone Shell */}
+      <div className="relative w-full max-w-[404px] rounded-[42px] p-[10px] shadow-[0_24px_60px_-20px_rgba(15,23,42,0.42)] border border-slate-800/80 bg-[#11151E]">
+        <div
+          className="relative flex flex-col h-[756px] w-full rounded-[32px] overflow-hidden transition-colors duration-200"
+          style={{ backgroundColor: t.surface, color: t.onSurface }}
+        >
+          {/* Status Bar */}
+          <div className="flex items-center justify-between px-6 pt-3 pb-1 text-[11px] font-medium tabular-nums select-none">
+            <span>09:41</span>
+            <div className="w-3.5 h-3.5 rounded-full bg-black/80 ring-1 ring-white/10" />
+            <div className="flex items-center gap-1.5 opacity-85">
+              <span>5G</span>
+              <span>94%</span>
+            </div>
+          </div>
+
+          {/* Scroll-aware Expressive Top App Bar with spring-collapsing padding */}
+          <div
+            className={`flex items-center justify-between gap-2 px-3.5 transition-all duration-200 ${
+              scrolled ? 'py-1.5' : 'py-2.5'
+            }`}
+            style={{
+              backgroundColor: scrolled ? t.surfaceContainerLow : t.surface,
+              borderBottom: scrolled ? `1px solid ${hairline}` : '1px solid transparent',
+            }}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <StudioLogoSvg size={28} accent={t.primary} />
+              <div className="min-w-0">
+                <div className="text-[15.5px] font-bold tracking-tight truncate leading-tight">
+                  {appName}
+                </div>
+                <div className="text-[10.5px] truncate" style={{ color: t.onSurfaceVariant }}>
+                  {hasLoadedInput ? container.fileName : 'Matroska Toolkit · ARM64'}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowSettingsSheet(true)}
+                aria-label="Settings"
+                title="Settings, Theme, Changelog & About"
+                className="w-8 h-8 rounded-full flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
+                style={{
+                  backgroundColor: t.surfaceContainerHigh,
+                  color: t.onSurfaceVariant,
+                  border: `1px solid ${hairline}`,
+                }}
+              >
+                <Settings className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowContainerPicker((v) => !v)}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[13px] text-[11.5px] font-semibold transition-transform active:scale-95 whitespace-nowrap cursor-pointer"
+                style={{
+                  backgroundColor: t.secondaryContainer,
+                  color: t.onSecondaryContainer,
+                }}
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                <span>Open</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Sample Container Picker */}
+          {showContainerPicker && (
+            <div
+              className="mx-3.5 my-1.5 p-2.5 rounded-2xl space-y-1.5"
+              style={{
+                backgroundColor: t.surfaceContainerHigh,
+                border: `1px solid ${hairline}`,
+              }}
+            >
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[10.5px] font-semibold" style={{ color: t.onSurfaceVariant }}>
+                  Open Sample Container
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowContainerPicker(false)}
+                  className="p-0.5 opacity-75 hover:opacity-100 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              {sampleOptions.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    onSelectSample(opt.id);
+                    setShowContainerPicker(false);
+                    showToast(`Loaded ${opt.fileName}`);
+                  }}
+                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left text-[11.5px] font-medium cursor-pointer"
+                  style={{
+                    backgroundColor: opt.id === container.id ? t.primaryContainer : t.surfaceContainerLow,
+                    color: opt.id === container.id ? t.onPrimaryContainer : t.onSurface,
+                  }}
+                >
+                  <span className="truncate">{opt.fileName}</span>
+                  {opt.id === container.id && <Check className="w-3.5 h-3.5 shrink-0 ml-2" />}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Main Tab Content Area */}
+          <div className="flex-1 min-h-0 flex flex-col relative">
+            {/* Edit sub-tabs — Connected Morphing ButtonGroup */}
+            {activeTab === 'edit' && hasLoadedInput && (
+              <div className="px-3.5 pt-1.5 pb-1">
+                <ConnectedButtonGroup
+                  options={[
+                    { id: 'headers' as const, label: 'Headers', icon: <Sliders className="w-3 h-3 shrink-0" /> },
+                    {
+                      id: 'chapters' as const,
+                      label: `Chapters (${container.chapters.length})`,
+                      icon: <Bookmark className="w-3 h-3 shrink-0" />,
+                    },
+                  ]}
+                  selected={editSubTab}
+                  onSelect={setEditSubTab}
+                  activeBg={t.primaryContainer}
+                  activeFg={t.onPrimaryContainer}
+                  idleBg={t.surfaceContainer}
+                  idleFg={t.onSurfaceVariant}
+                />
+              </div>
+            )}
+
+            {/* Scrollable Body (content glides cleanly behind floating dock & detached pill bar) */}
+            <div
+              onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)}
+              className={`flex-1 overflow-y-auto studio-scroll px-3.5 pt-2 space-y-2.5 ${
+                hasLoadedInput && (activeTab === 'mux' || activeTab === 'extract' || activeTab === 'edit')
+                  ? 'pb-[148px]'
+                  : 'pb-[86px]'
+              }`}
+            >
+              {/* TAB 1: MUX */}
+              {activeTab === 'mux' &&
+                (!hasLoadedInput ? (
+                  <div className="space-y-3 py-3">
+                    <div
+                      className="rounded-[22px] p-5 text-center space-y-3"
+                      style={{ backgroundColor: t.surfaceContainer, border: `1px solid ${hairline}` }}
+                    >
+                      <div className="flex justify-center">
+                        <SoftBurstBadge bg={t.primaryContainer} size={76} spin>
+                          <StudioLogoSvg size={44} accent={t.primary} />
+                        </SoftBurstBadge>
+                      </div>
+                      <div>
+                        <div className="text-[16px] font-bold">Open a Media Container</div>
+                        <div className="text-[11px] mt-1 leading-relaxed" style={{ color: t.onSurfaceVariant }}>
+                          Losslessly remux MKV, WebM, or MP4 streams, edit headers in-place, embed cover art, and extract tracks.
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap justify-center gap-1.5">
+                        {['Lossless Remux', 'In-Place Edit', 'Stream Extract'].map((cap) => (
+                          <span
+                            key={cap}
+                            className="px-2 py-0.5 rounded-md text-[9.5px] font-bold"
+                            style={{ backgroundColor: t.primaryContainer, color: t.onPrimaryContainer }}
+                          >
+                            {cap}
+                          </span>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowContainerPicker(true)}
+                        className="w-full flex items-center justify-center gap-2 py-2.5 rounded-[14px] text-xs font-bold cursor-pointer"
+                        style={{ backgroundColor: t.primary, color: t.onPrimary }}
+                      >
+                        <FolderOpen className="w-4 h-4" />
+                        <span>Open MKV / WebM / MP4</span>
+                      </button>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1.5 px-1 text-xs font-bold tracking-[-0.01em]">
+                        <History className="w-3.5 h-3.5" style={{ color: t.primary }} />
+                        <span>Recent Files</span>
+                      </div>
+                      <div className="space-y-[2.5px]">
+                        {sampleOptions.map((opt, idx) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              onSelectSample(opt.id);
+                              showToast(`Reopened ${opt.fileName}`);
+                            }}
+                            className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-left cursor-pointer active:scale-[0.99] transition-transform ${segmentedRadiusClass(idx, sampleOptions.length)}`}
+                            style={{ backgroundColor: t.surfaceContainer, border: `1px solid ${hairline}` }}
+                          >
+                            <div
+                              className="w-7 h-7 rounded-xl flex items-center justify-center shrink-0"
+                              style={{ backgroundColor: `${t.primaryContainer}99`, color: t.onPrimaryContainer }}
+                            >
+                              <Layers className="w-3.5 h-3.5" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[11.5px] font-bold truncate">{opt.fileName}</div>
+                              <div className="text-[10px]" style={{ color: t.onSurfaceVariant }}>
+                                Matroska · Tap to reopen
+                              </div>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    {/* Expressive Media Summary Hero Card with Cover-Art Ambient Tinting & Composition Bar */}
+                    <div
+                      className="rounded-[22px] p-3.5 space-y-2.5 relative overflow-hidden"
+                      style={{
+                        backgroundColor: t.surfaceContainer,
+                        border: `1px solid ${coverAmbientRgb ? `rgba(${coverAmbientRgb}, 0.45)` : hairline}`,
+                        backgroundImage: coverAmbientRgb
+                          ? `radial-gradient(circle at 12% 8%, rgba(${coverAmbientRgb}, ${effectiveDark ? 0.34 : 0.22}), transparent 66%)`
+                          : container.attachments.some((a) => a.contentType.startsWith('image/'))
+                            ? `radial-gradient(circle at 12% 8%, ${t.primary}${effectiveDark ? '24' : '16'}, transparent 64%)`
+                            : undefined,
+                      }}
+                    >
+                      <div className="flex items-center gap-2.5">
+                        {coverPreviewUrl && (
+                          <img
+                            src={coverPreviewUrl}
+                            alt="Cover"
+                            className="w-11 h-14 rounded-xl object-cover shrink-0 border shadow-sm"
+                            style={{ borderColor: hairline }}
+                          />
+                        )}
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="text-[13.5px] font-extrabold tracking-[-0.02em] truncate">
+                            {container.fileName}
+                          </div>
+                          <div className="flex flex-wrap gap-1 tabular-nums">
+                            <span
+                              className="px-1.5 py-0.5 rounded-md text-[9.5px] font-mono font-bold"
+                              style={{ backgroundColor: t.primaryContainer, color: t.onPrimaryContainer }}
+                            >
+                              MKV
+                            </span>
+                            <span
+                              className="px-1.5 py-0.5 rounded-md text-[9.5px] font-mono font-semibold"
+                              style={{ backgroundColor: t.surfaceContainerHigh, color: t.onSurfaceVariant }}
+                            >
+                              {formatDuration(container.durationSec)}
+                            </span>
+                            <span
+                              className="px-1.5 py-0.5 rounded-md text-[9.5px] font-mono font-semibold"
+                              style={{ backgroundColor: t.surfaceContainerHigh, color: t.onSurfaceVariant }}
+                            >
+                              {formatBytes(container.fileSizeBytes)}
+                            </span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleRemoveInput}
+                          title="Remove input"
+                          className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 cursor-pointer"
+                          style={{
+                            backgroundColor: effectiveDark ? '#93000A99' : '#FFDAD6',
+                            color: effectiveDark ? '#FFDAD6' : '#410002',
+                          }}
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <CompositionBar
+                        videoBytes={compositionBytes.video}
+                        audioBytes={compositionBytes.audio}
+                        subBytes={compositionBytes.subtitles}
+                        attachmentBytes={compositionBytes.attachments}
+                        colors={streamColors}
+                        mutedColor={t.onSurfaceVariant}
+                        trackBg={t.surfaceContainerHigh}
+                      />
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={!canOverwriteMux}
+                          onClick={() => setOverwriteOriginal((v) => !v)}
+                          className="flex-1 flex items-center gap-2 px-2.5 py-1.5 rounded-[11px] text-[10.5px] font-semibold cursor-pointer min-w-0"
+                          style={{
+                            backgroundColor: overwriteMuxActive ? `${t.primaryContainer}88` : t.surfaceContainerLow,
+                            color: overwriteMuxActive ? t.onPrimaryContainer : t.onSurfaceVariant,
+                            border: `1px solid ${overwriteMuxActive ? `${t.primary}66` : hairline}`,
+                          }}
+                        >
+                          <span
+                            className="w-4 h-4 rounded-[5px] flex items-center justify-center shrink-0"
+                            style={{
+                              backgroundColor: overwriteMuxActive ? t.primary : 'transparent',
+                              border: `1.5px solid ${overwriteMuxActive ? t.primary : t.outlineVariant}`,
+                              color: t.onPrimary,
+                            }}
+                          >
+                            {overwriteMuxActive && <Check className="w-2.5 h-2.5" />}
+                          </span>
+                          <span className="truncate">
+                            {isSplitActive
+                              ? 'Overwrite off (split)'
+                              : overwriteMuxActive
+                                ? 'Overwrite original MKV'
+                                : 'Save as new MKV'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTitleDrawerOpen((v) => !v)}
+                          className="flex items-center gap-1 px-2.5 py-1.5 rounded-[11px] text-[10.5px] font-semibold shrink-0 cursor-pointer"
+                          style={{
+                            backgroundColor: titleDrawerOpen ? t.secondaryContainer : t.surfaceContainerHigh,
+                            color: titleDrawerOpen ? t.onSecondaryContainer : t.onSurfaceVariant,
+                            border: `1px solid ${hairline}`,
+                          }}
+                        >
+                          <span>Title</span>
+                          <ChevronDown className={`w-3 h-3 transition-transform ${titleDrawerOpen ? 'rotate-180' : ''}`} />
+                        </button>
+                      </div>
+
+                      {titleDrawerOpen && (
+                        <div className="space-y-2 pt-1">
+                          <input
+                            type="text"
+                            value={container.segmentTitle}
+                            onChange={(e) => onUpdateContainer((p) => ({ ...p, segmentTitle: e.target.value }))}
+                            placeholder="Segment Title"
+                            className="w-full px-2.5 py-1.5 rounded-[10px] text-[11.5px] outline-none"
+                            style={{
+                              backgroundColor: t.surfaceContainerLow,
+                              border: `1px solid ${hairline}`,
+                              color: t.onSurface,
+                            }}
+                          />
+                          {!overwriteMuxActive && (
+                            <input
+                              type="text"
+                              value={container.outputFileName}
+                              onChange={(e) => onUpdateContainer((p) => ({ ...p, outputFileName: e.target.value }))}
+                              placeholder="output_muxed.mkv"
+                              className="w-full px-2.5 py-1.5 rounded-[10px] text-[11px] font-mono outline-none"
+                              style={{
+                                backgroundColor: t.surfaceContainerLow,
+                                border: `1px solid ${hairline}`,
+                                color: t.onSurface,
+                              }}
+                            />
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* M3E Floating Pill Action Toolbar + Expanding + More Drawer */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <div
+                          className="flex-1 grid grid-cols-4 gap-0.5 p-1 rounded-full"
+                          style={{
+                            backgroundColor: t.surfaceContainerHigh,
+                            border: `1px solid ${hairline}`,
+                          }}
+                        >
+                          {[
+                            { label: 'Audio', icon: <FileAudio className="w-3.5 h-3.5" />, color: streamColors.audioFg, fn: () => handleQuickAddPresetTrack('audio') },
+                            { label: 'Sub', icon: <Subtitles className="w-3.5 h-3.5" />, color: streamColors.subFg, fn: () => handleQuickAddPresetTrack('sub') },
+                            { label: 'File', icon: <FileVideo className="w-3.5 h-3.5" />, color: streamColors.videoFg, fn: () => externalTrackInputRef.current?.click() },
+                            { label: 'Append', icon: <Link2 className="w-3.5 h-3.5" />, color: t.primary, fn: handleQuickAppendPart },
+                          ].map((act) => (
+                            <button
+                              key={act.label}
+                              type="button"
+                              onClick={act.fn}
+                              className="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-full text-[9.5px] font-bold cursor-pointer active:scale-95 transition-transform"
+                              style={{ color: t.onSurface }}
+                            >
+                              <span style={{ color: act.color }}>{act.icon}</span>
+                              <span>{act.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setMoreActionsOpen((v) => !v)}
+                          aria-label="More add options"
+                          title="Cover Art & Font Attachments"
+                          className={`w-10 h-10 flex items-center justify-center shrink-0 cursor-pointer transition-all duration-200 active:scale-95 ${
+                            moreActionsOpen ? 'rounded-full' : 'rounded-[14px]'
+                          }`}
+                          style={{
+                            backgroundColor: moreActionsOpen ? t.primary : t.primaryContainer,
+                            color: moreActionsOpen ? t.onPrimary : t.onPrimaryContainer,
+                          }}
+                        >
+                          <Plus
+                            className={`w-4 h-4 transition-transform duration-200 ${moreActionsOpen ? 'rotate-45' : ''}`}
+                          />
+                        </button>
+                      </div>
+
+                      {moreActionsOpen && (
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMoreActionsOpen(false);
+                              coverImageInputRef.current?.click();
+                            }}
+                            className="flex items-center justify-center gap-1.5 py-2 rounded-full text-[10.5px] font-bold cursor-pointer active:scale-95 transition-transform"
+                            style={{
+                              backgroundColor: t.secondaryContainer,
+                              color: t.onSecondaryContainer,
+                            }}
+                          >
+                            <ImageIcon className="w-3.5 h-3.5" />
+                            <span>+ Cover Art</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMoreActionsOpen(false);
+                              handleQuickAddFontAttachment();
+                            }}
+                            className="flex items-center justify-center gap-1.5 py-2 rounded-full text-[10.5px] font-bold cursor-pointer active:scale-95 transition-transform"
+                            style={{
+                              backgroundColor: t.surfaceContainerHigh,
+                              color: t.onSurface,
+                              border: `1px solid ${hairline}`,
+                            }}
+                          >
+                            <Paperclip className="w-3.5 h-3.5" />
+                            <span>+ Attachment</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Track Filter Connected Morphing ButtonGroup + Bulk Actions */}
+                    <div className="space-y-1.5">
+                      <ConnectedButtonGroup
+                        options={[
+                          { id: 'all' as const, label: `All (${container.tracks.length})` },
+                          { id: 'video' as const, label: `Video (${container.tracks.filter((x) => x.type === 'video').length})` },
+                          { id: 'audio' as const, label: `Audio (${container.tracks.filter((x) => x.type === 'audio').length})` },
+                          { id: 'subtitles' as const, label: `Subs (${container.tracks.filter((x) => x.type === 'subtitles').length})` },
+                        ]}
+                        selected={trackFilter}
+                        onSelect={setTrackFilter}
+                        activeBg={t.primaryContainer}
+                        activeFg={t.onPrimaryContainer}
+                        idleBg={t.surfaceContainerHigh}
+                        idleFg={t.onSurfaceVariant}
+                      />
+                      <div className="flex items-center justify-between text-[10.5px] px-0.5 tabular-nums">
+                        <span style={{ color: t.onSurfaceVariant }}>
+                          {selectedTrackCount}/{container.tracks.length} selected · Tap to edit
+                        </span>
+                        <div className="flex items-center gap-2.5 font-bold">
+                          <button type="button" onClick={() => handleBulkSelectTracks(true)} className="cursor-pointer" style={{ color: t.primary }}>
+                            All
+                          </button>
+                          <button type="button" onClick={() => handleBulkSelectTracks(false)} className="cursor-pointer" style={{ color: t.onSurfaceVariant }}>
+                            None
+                          </button>
+                          <button type="button" onClick={handleKeepDefaultTracksOnly} className="cursor-pointer" style={{ color: t.tertiary }}>
+                            Defaults
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Android 16 Segmented Track Stack */}
+                    <div className="space-y-[2.5px]">
+                      {filteredTracks.map((track, idx) => {
+                        const realIdx = container.tracks.findIndex((x) => x.id === track.id);
+                        const refBytes = Math.max(
+                          container.fileSizeBytes,
+                          container.tracks.reduce((a, b) => a + b.sizeBytes, 0)
+                        );
+                        const ratio = refBytes > 0 ? Math.max(2, Math.min(100, (track.sizeBytes * 100) / refBytes)) : 0;
+
+                        return (
+                          <div
+                            key={`${track.uid}-${track.id}`}
+                            onClick={() => setEditingTrackId(track.id)}
+                            className={`overflow-hidden cursor-pointer transition-opacity ${segmentedRadiusClass(idx, filteredTracks.length)}`}
+                            style={{
+                              backgroundColor: t.surfaceContainer,
+                              border: `1px solid ${hairline}`,
+                              opacity: track.enabled ? 1 : 0.55,
+                            }}
+                          >
+                            <div className="flex items-center gap-2 p-2.5">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  updateTrackById(track.id, { enabled: !track.enabled });
+                                }}
+                                className={`w-[20px] h-[20px] flex items-center justify-center shrink-0 cursor-pointer transition-all duration-200 active:scale-90 ${
+                                  track.enabled ? 'rounded-full scale-105' : 'rounded-[5px]'
+                                }`}
+                                style={{
+                                  backgroundColor: track.enabled ? t.primary : 'transparent',
+                                  border: `1.5px solid ${track.enabled ? t.primary : t.outlineVariant}`,
+                                  color: t.onPrimary,
+                                }}
+                              >
+                                {track.enabled && <Check className="w-3 h-3" />}
+                              </button>
+
+                              {streamBadge(track.type)}
+
+                              <div className="flex-1 min-w-0 space-y-1">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-[12px] font-semibold truncate">
+                                    {track.name || `${track.codec} #${track.id}`}
+                                  </span>
+                                  {renderTrackSizeBtn(track)}
+                                </div>
+                                <div className="flex flex-wrap gap-1">
+                                  <span
+                                    className="px-1.5 py-0.5 rounded-[5px] text-[9px] font-mono font-semibold"
+                                    style={{ backgroundColor: t.surfaceContainerHigh, color: t.onSurfaceVariant }}
+                                  >
+                                    {track.codec.slice(0, 14)}
+                                  </span>
+                                  <span
+                                    className="px-1.5 py-0.5 rounded-[5px] text-[9px] font-mono font-semibold uppercase"
+                                    style={{ backgroundColor: t.surfaceContainerHigh, color: t.onSurfaceVariant }}
+                                  >
+                                    {track.language}
+                                  </span>
+                                  {track.defaultTrack && (
+                                    <span
+                                      className="px-1.5 py-0.5 rounded-[5px] text-[9px] font-bold"
+                                      style={{ backgroundColor: t.primaryContainer, color: t.onPrimaryContainer }}
+                                    >
+                                      DEFAULT
+                                    </span>
+                                  )}
+                                  {track.forcedTrack && (
+                                    <span
+                                      className="px-1.5 py-0.5 rounded-[5px] text-[9px] font-bold"
+                                      style={{ backgroundColor: streamColors.subBg, color: streamColors.subFg }}
+                                    >
+                                      FORCED
+                                    </span>
+                                  )}
+                                  {track.delayMs !== 0 && (
+                                    <span
+                                      className="px-1.5 py-0.5 rounded-[5px] text-[9px] font-mono font-bold"
+                                      style={{ backgroundColor: t.secondaryContainer, color: t.onSecondaryContainer }}
+                                    >
+                                      {track.delayMs > 0 ? '+' : ''}
+                                      {track.delayMs}ms
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div
+                                className="flex flex-col rounded-lg overflow-hidden shrink-0"
+                                style={{ backgroundColor: t.surfaceContainerHigh, border: `1px solid ${hairline}` }}
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  disabled={realIdx <= 0}
+                                  onClick={() => moveTrack(realIdx, -1)}
+                                  className="px-1 py-0.5 disabled:opacity-25 cursor-pointer"
+                                >
+                                  <ArrowUp className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={realIdx >= container.tracks.length - 1}
+                                  onClick={() => moveTrack(realIdx, 1)}
+                                  className="px-1 py-0.5 disabled:opacity-25 cursor-pointer"
+                                >
+                                  <ArrowDown className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* 2.5px track size proportion bar */}
+                            {ratio > 0 && (
+                              <div className="h-[2.5px] w-full" style={{ backgroundColor: t.surfaceContainerLow }}>
+                                <div
+                                  className="h-full"
+                                  style={{ width: `${ratio}%`, backgroundColor: streamBarColor(track.type) }}
+                                />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Collapsible Accordions — Android 16 Segmented Stack */}
+                    <div className="space-y-[2.5px]">
+                      {[
+                        {
+                          key: 'append',
+                        title: 'Append / Join Files',
+                        badge: appendedFiles.length ? `+${appendedFiles.length} part` : 'None',
+                        highlighted: appendedFiles.length > 0,
+                        icon: <Link2 className="w-3.5 h-3.5" />,
+                        body: (
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[10.5px]" style={{ color: t.onSurfaceVariant }}>
+                                Join multi-part files sequentially (+)
+                              </span>
+                              <button
+                                type="button"
+                                onClick={handleQuickAppendPart}
+                                className="px-2 py-1 rounded-lg text-[10px] font-semibold cursor-pointer"
+                                style={{ backgroundColor: t.secondaryContainer, color: t.onSecondaryContainer }}
+                              >
+                                + Append
+                              </button>
+                            </div>
+                            {appendedFiles.map((part, idx) => (
+                              <div
+                                key={part.id}
+                                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-[11px]"
+                                style={{ backgroundColor: t.surfaceContainerLow, border: `1px solid ${hairline}` }}
+                              >
+                                <span className="truncate font-medium">
+                                  +{idx + 2} {part.fileName}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setAppendedFiles((p) => p.filter((x) => x.id !== part.id))}
+                                  className="p-0.5 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3 text-rose-400" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        ),
+                      },
+                      {
+                        key: 'attachments',
+                        title: 'Attachments & Cover',
+                        badge: coverPreviewUrl
+                          ? `Cover · ${container.attachments.length}`
+                          : container.attachments.length
+                            ? `${container.attachments.length} file(s)`
+                            : 'None',
+                        highlighted: container.attachments.length > 0,
+                        icon: <Paperclip className="w-3.5 h-3.5" />,
+                        body: (
+                          <div className="space-y-2">
+                            <div className="flex items-center gap-2.5">
+                              <div
+                                className="w-11 h-14 rounded-lg flex items-center justify-center overflow-hidden shrink-0"
+                                style={{ backgroundColor: t.surfaceContainerHigh, border: `1px solid ${hairline}` }}
+                              >
+                                {coverPreviewUrl ? (
+                                  <img src={coverPreviewUrl} alt="Cover" className="w-full h-full object-cover" />
+                                ) : (
+                                  <ImageIcon className="w-4 h-4 opacity-50" />
+                                )}
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => coverImageInputRef.current?.click()}
+                                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-semibold cursor-pointer"
+                                  style={{ backgroundColor: t.primaryContainer, color: t.onPrimaryContainer }}
+                                >
+                                  <ImageIcon className="w-3 h-3" />
+                                  <span>+ Cover</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleQuickAddPresetTrack('font')}
+                                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-semibold cursor-pointer"
+                                  style={{ backgroundColor: t.secondaryContainer, color: t.onSecondaryContainer }}
+                                >
+                                  <Plus className="w-3 h-3" />
+                                  <span>+ Font</span>
+                                </button>
+                              </div>
+                            </div>
+                            {container.attachments.map((a) => (
+                              <div
+                                key={a.id}
+                                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-[11px]"
+                                style={{ backgroundColor: t.surfaceContainerLow, border: `1px solid ${hairline}` }}
+                              >
+                                <span className="truncate">{a.fileName}</span>
+                                <span className="text-[10px] font-mono shrink-0" style={{ color: t.onSurfaceVariant }}>
+                                  {formatBytes(a.sizeBytes)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        ),
+                      },
+                      {
+                        key: 'splitting',
+                        title: 'Output Splitting',
+                        badge: isSplitActive ? `${container.split.mode}: ${container.split.value || 'all'}` : 'Off',
+                        highlighted: isSplitActive,
+                        icon: <Scissors className="w-3.5 h-3.5" />,
+                        body: (
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap gap-1">
+                              {(['none', 'size', 'duration', 'chapters'] as const).map((m) => (
+                                <button
+                                  key={m}
+                                  type="button"
+                                  onClick={() =>
+                                    onUpdateContainer((p) => ({
+                                      ...p,
+                                      split: {
+                                        ...p.split,
+                                        mode: m,
+                                        value: m === 'size' ? '4000M' : m === 'duration' ? '00:30:00' : '',
+                                      },
+                                    }))
+                                  }
+                                  className="px-2 py-1 rounded-lg text-[10px] font-semibold capitalize cursor-pointer"
+                                  style={{
+                                    backgroundColor:
+                                      container.split.mode === m ? t.secondaryContainer : t.surfaceContainerHigh,
+                                    color:
+                                      container.split.mode === m ? t.onSecondaryContainer : t.onSurfaceVariant,
+                                  }}
+                                >
+                                  {m}
+                                </button>
+                              ))}
+                            </div>
+                            {(container.split.mode === 'size' || container.split.mode === 'duration') && (
+                              <input
+                                type="text"
+                                value={container.split.value}
+                                onChange={(e) =>
+                                  onUpdateContainer((p) => ({
+                                    ...p,
+                                    split: { ...p.split, value: e.target.value },
+                                  }))
+                                }
+                                className="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-mono outline-none"
+                                style={{
+                                  backgroundColor: t.surfaceContainerLow,
+                                  border: `1px solid ${hairline}`,
+                                  color: t.onSurface,
+                                }}
+                              />
+                            )}
+                          </div>
+                        ),
+                      },
+                      {
+                        key: 'storage',
+                        title: 'Storage Check',
+                        badge: `${formatBytes(simulatedFreeSpaceBytes)} free`,
+                        highlighted: false,
+                        icon: <Database className="w-3.5 h-3.5" />,
+                        body: (
+                          <div className="flex items-center justify-between text-[11px] tabular-nums">
+                            <div>
+                              <div>Est. output: {formatBytes(estimatedOutputBytes)}</div>
+                              <div style={{ color: t.onSurfaceVariant }}>
+                                Free space: {formatBytes(simulatedFreeSpaceBytes)}
+                              </div>
+                            </div>
+                            {cacheUsageBytes > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCacheUsageBytes(0);
+                                  showToast('Cleared temporary cache');
+                                }}
+                                className="px-2.5 py-1 rounded-lg text-[10px] font-semibold cursor-pointer"
+                                style={{ backgroundColor: t.secondaryContainer, color: t.onSecondaryContainer }}
+                              >
+                                Clear {formatBytes(cacheUsageBytes)}
+                              </button>
+                            )}
+                          </div>
+                        ),
+                      },
+                    ].map((acc, idx) => {
+                      const open = Boolean(openAccordions[acc.key]);
+                      return (
+                        <div
+                          key={acc.key}
+                          className={`overflow-hidden ${segmentedRadiusClass(idx, 4)}`}
+                          style={{ backgroundColor: t.surfaceContainer, border: `1px solid ${hairline}` }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setOpenAccordions((p) => ({ ...p, [acc.key]: !p[acc.key] }))}
+                            className="w-full flex items-center gap-2.5 px-3 py-2.5 text-left cursor-pointer"
+                          >
+                            <div
+                              className="w-7 h-7 rounded-xl flex items-center justify-center shrink-0"
+                              style={{
+                                backgroundColor: t.surfaceContainerHigh,
+                                color: acc.highlighted ? t.primary : t.onSurfaceVariant,
+                              }}
+                            >
+                              {acc.icon}
+                            </div>
+                            <span className="flex-1 text-[12px] font-bold truncate">{acc.title}</span>
+                            <span
+                              className="px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold tabular-nums"
+                              style={{
+                                backgroundColor: acc.highlighted ? t.primaryContainer : t.surfaceContainerHigh,
+                                color: acc.highlighted ? t.onPrimaryContainer : t.onSurfaceVariant,
+                              }}
+                            >
+                              {acc.badge}
+                            </span>
+                            <ChevronDown
+                              className={`w-3.5 h-3.5 transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
+                              style={{ color: t.onSurfaceVariant }}
+                            />
+                          </button>
+                          {open && (
+                            <div className="px-3 pb-3 pt-2" style={{ borderTop: `1px solid ${hairline}` }}>
+                              {acc.body}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                    </div>
+                  </>
+                ))}
+
+              {/* TAB 2: EXTRACT */}
+              {activeTab === 'extract' && hasLoadedInput && (
+                <>
+                  <div className="space-y-1.5">
+                    <ConnectedButtonGroup
+                      options={[
+                        { id: 'all' as const, label: 'All' },
+                        { id: 'video' as const, label: 'Video' },
+                        { id: 'audio' as const, label: 'Audio' },
+                        { id: 'subtitles' as const, label: 'Subs' },
+                      ]}
+                      selected={extractFilter}
+                      onSelect={setExtractFilter}
+                      activeBg={t.primaryContainer}
+                      activeFg={t.onPrimaryContainer}
+                      idleBg={t.surfaceContainerHigh}
+                      idleFg={t.onSurfaceVariant}
+                    />
+                    <div className="flex items-center justify-between text-[10.5px] px-0.5 tabular-nums">
+                      <span style={{ color: t.onSurfaceVariant }}>
+                        {extractSelectedCount} selected for demux
+                      </span>
+                      <div className="flex gap-2.5 font-bold">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateExtractSelection((p) => ({
+                              ...p,
+                              trackIds: Array.from(new Set([...p.trackIds, ...visibleExtractTracks.map((x) => x.id)])),
+                            }))
+                          }
+                          className="cursor-pointer"
+                          style={{ color: t.primary }}
+                        >
+                          All
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateExtractSelection((p) => ({
+                              ...p,
+                              trackIds: p.trackIds.filter((id) => !visibleExtractTracks.some((x) => x.id === id)),
+                            }))
+                          }
+                          className="cursor-pointer"
+                          style={{ color: t.onSurfaceVariant }}
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-[2.5px]">
+                    {visibleExtractTracks.map((track, idx) => {
+                      const checked = extractSelection.trackIds.includes(track.id);
+                      const ext = `.${codecToExtension(track.codecId)}`;
+                      return (
+                        <div
+                          key={track.id}
+                          onClick={() =>
+                            onUpdateExtractSelection((p) => ({
+                              ...p,
+                              trackIds: checked ? p.trackIds.filter((i) => i !== track.id) : [...p.trackIds, track.id],
+                            }))
+                          }
+                          className={`flex items-center gap-2.5 p-2.5 cursor-pointer transition-colors ${segmentedRadiusClass(idx, visibleExtractTracks.length)}`}
+                          style={{
+                            backgroundColor: checked ? `${t.primaryContainer}66` : t.surfaceContainer,
+                            border: `1px solid ${checked ? `${t.primary}77` : hairline}`,
+                          }}
+                        >
+                          <span
+                            className={`w-[20px] h-[20px] flex items-center justify-center shrink-0 transition-all duration-200 ${
+                              checked ? 'rounded-full scale-105' : 'rounded-[5px]'
+                            }`}
+                            style={{
+                              backgroundColor: checked ? t.primary : 'transparent',
+                              border: `1.5px solid ${checked ? t.primary : t.outlineVariant}`,
+                              color: t.onPrimary,
+                            }}
+                          >
+                            {checked && <Check className="w-3 h-3" />}
+                          </span>
+                          {streamBadge(track.type)}
+                          <div className="flex-1 min-w-0">
+                            <div className="text-[12px] font-bold truncate">{track.name || track.codec}</div>
+                            <div className="text-[10px] font-mono tabular-nums" style={{ color: t.onSurfaceVariant }}>
+                              {track.language.toUpperCase()} · {formatBytes(track.sizeBytes)}
+                            </div>
+                          </div>
+                          <span
+                            className="px-2 py-1 rounded-[8px] text-[10.5px] font-mono font-bold shrink-0"
+                            style={{
+                              backgroundColor: checked ? t.primary : t.surfaceContainerHigh,
+                              color: checked ? t.onPrimary : t.primary,
+                            }}
+                          >
+                            {ext}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+
+              {/* TAB 3: EDIT (HEADERS & CHAPTERS) */}
+              {activeTab === 'edit' && hasLoadedInput && editSubTab === 'headers' && (
+                <>
+                  <div
+                    className="rounded-[20px] p-3 space-y-2"
+                    style={{
+                      backgroundColor: t.surfaceContainer,
+                      border: `1px solid ${segmentDirty ? `${t.primary}88` : hairline}`,
+                    }}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold">Segment Information</span>
+                      {segmentDirty && (
+                        <span
+                          className="px-1.5 py-0.5 rounded-md text-[9px] font-bold"
+                          style={{ backgroundColor: t.primaryContainer, color: t.onPrimaryContainer }}
+                        >
+                          EDITED
+                        </span>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      value={headerEdits.segmentTitle}
+                      onChange={(e) => onUpdateHeaderEdits((p) => ({ ...p, segmentTitle: e.target.value }))}
+                      className="w-full px-2.5 py-1.5 rounded-[10px] text-xs outline-none"
+                      style={{
+                        backgroundColor: t.surfaceContainerLow,
+                        border: `1px solid ${hairline}`,
+                        color: t.onSurface,
+                      }}
+                    />
+                  </div>
+
+                  {(() => {
+                    const headerTracks = container.tracks.filter((tr) => !tr.isExternal);
+                    return (
+                      <div className="space-y-[2.5px]">
+                        {headerTracks.map((track, idx) => {
+                          const edit = headerEdits.trackEdits[track.id] ?? {
+                            name: track.name,
+                            language: track.language,
+                            defaultTrack: track.defaultTrack,
+                            forcedTrack: track.forcedTrack,
+                            trackEnabledFlag: track.trackEnabledFlag,
+                            commentaryFlag: track.commentaryFlag,
+                            hearingImpairedFlag: track.hearingImpairedFlag,
+                          };
+                          const isDirty =
+                            edit.name !== track.name ||
+                            edit.language !== track.language ||
+                            edit.defaultTrack !== track.defaultTrack ||
+                            edit.forcedTrack !== track.forcedTrack;
+                          const patchTrack = (partial: Partial<typeof edit>) => {
+                            onUpdateHeaderEdits((p) => ({
+                              ...p,
+                              trackEdits: { ...p.trackEdits, [track.id]: { ...edit, ...partial } },
+                            }));
+                          };
+                          return (
+                            <div
+                              key={track.id}
+                              className={`p-3 space-y-2 ${segmentedRadiusClass(idx, headerTracks.length)}`}
+                              style={{
+                                backgroundColor: t.surfaceContainer,
+                                border: `1px solid ${isDirty ? `${t.primary}88` : hairline}`,
+                              }}
+                            >
+                              <div className="flex items-center gap-2">
+                                {streamBadge(track.type)}
+                                <span className="text-xs font-bold flex-1 truncate">
+                                  Track #{track.id} · {track.codec}
+                                </span>
+                                {isDirty && (
+                                  <span
+                                    className="px-1.5 py-0.5 rounded-md text-[9px] font-bold"
+                                    style={{ backgroundColor: t.primaryContainer, color: t.onPrimaryContainer }}
+                                  >
+                                    EDITED
+                                  </span>
+                                )}
+                              </div>
+                              <div className="grid grid-cols-3 gap-1.5">
+                                <input
+                                  type="text"
+                                  value={edit.name}
+                                  onChange={(e) => patchTrack({ name: e.target.value })}
+                                  className="col-span-2 px-2.5 py-1.5 rounded-[10px] text-[11.5px] outline-none"
+                                  style={{
+                                    backgroundColor: t.surfaceContainerLow,
+                                    border: `1px solid ${hairline}`,
+                                    color: t.onSurface,
+                                  }}
+                                />
+                                <input
+                                  type="text"
+                                  value={edit.language}
+                                  onChange={(e) => patchTrack({ language: e.target.value })}
+                                  className="px-2 py-1.5 rounded-[10px] text-[11px] font-mono outline-none"
+                                  style={{
+                                    backgroundColor: t.surfaceContainerLow,
+                                    border: `1px solid ${hairline}`,
+                                    color: t.onSurface,
+                                  }}
+                                />
+                              </div>
+                              <div className="flex flex-wrap gap-1">
+                                {[
+                                  { label: 'Default', key: 'defaultTrack' as const },
+                                  { label: 'Forced', key: 'forcedTrack' as const },
+                                  { label: 'SDH', key: 'hearingImpairedFlag' as const },
+                                  { label: 'Commentary', key: 'commentaryFlag' as const },
+                                ].map((f) => (
+                                  <button
+                                    key={f.key}
+                                    type="button"
+                                    onClick={() => patchTrack({ [f.key]: !edit[f.key] })}
+                                    className="px-2 py-1 rounded-[9px] text-[10px] font-semibold cursor-pointer"
+                                    style={{
+                                      backgroundColor: edit[f.key] ? t.primaryContainer : t.surfaceContainerHigh,
+                                      color: edit[f.key] ? t.onPrimaryContainer : t.onSurfaceVariant,
+                                    }}
+                                  >
+                                    {f.label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+                </>
+              )}
+
+              {activeTab === 'edit' && hasLoadedInput && editSubTab === 'chapters' && (
+                <>
+                  {/* Interactive Chapter Timeline Scrubber */}
+                  {container.chapters.length > 0 && (() => {
+                    const selectedChapter = container.chapters.find((c) => c.uid === selectedChapterUid) ?? null;
+                    const colors = [
+                      streamColors.videoFg,
+                      streamColors.audioFg,
+                      streamColors.subFg,
+                      t.primary,
+                      t.tertiary,
+                    ];
+                    return (
+                      <div
+                        className="rounded-[20px] p-3 space-y-2"
+                        style={{ backgroundColor: t.surfaceContainer, border: `1px solid ${hairline}` }}
+                      >
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="font-bold">Chapter Timeline</span>
+                          <span className="font-mono text-[10px]" style={{ color: t.onSurfaceVariant }}>
+                            {selectedChapter ? 'Tap segment to toggle' : `${container.chapters.length} markers · Tap`}
+                          </span>
+                        </div>
+                        <div className="flex gap-1 h-4 items-center">
+                          {container.chapters.map((ch, idx) => {
+                            const s = parseTsSeconds(ch.startTime);
+                            const e = Math.max(s + 60, parseTsSeconds(ch.endTime));
+                            const isSel = selectedChapterUid === ch.uid;
+                            return (
+                              <button
+                                key={ch.uid}
+                                type="button"
+                                onClick={() => setSelectedChapterUid(isSel ? null : ch.uid)}
+                                title={`${ch.title} (${ch.startTime})`}
+                                style={{
+                                  flex: Math.max(1, e - s),
+                                  backgroundColor: colors[idx % colors.length],
+                                  opacity: selectedChapterUid && !isSel ? 0.45 : 0.95,
+                                }}
+                                className={`cursor-pointer transition-all duration-200 ${
+                                  isSel ? 'h-4 rounded-full' : 'h-2.5 rounded-[4px] hover:opacity-100'
+                                }`}
+                              />
+                            );
+                          })}
+                        </div>
+                        {selectedChapter && (() => {
+                          const durSec = Math.max(
+                            0,
+                            parseTsSeconds(selectedChapter.endTime) - parseTsSeconds(selectedChapter.startTime)
+                          );
+                          return (
+                            <div
+                              className="flex items-center justify-between gap-2 px-3 py-2 rounded-full"
+                              style={{
+                                backgroundColor: t.primaryContainer,
+                                color: t.onPrimaryContainer,
+                              }}
+                            >
+                              <div className="min-w-0">
+                                <div className="text-[11px] font-extrabold truncate">{selectedChapter.title}</div>
+                                <div className="text-[9.5px] font-mono tabular-nums opacity-85">
+                                  {selectedChapter.startTime} → {selectedChapter.endTime}
+                                  {durSec > 0 ? ` · ${formatDuration(durSec)}` : ''}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedChapterUid(null)}
+                                className="p-1 rounded-full shrink-0 cursor-pointer"
+                                style={{ backgroundColor: `${t.onPrimaryContainer}1A` }}
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    );
+                  })()}
+
+                  <div
+                    className="rounded-[16px] p-3 space-y-2"
+                    style={{ backgroundColor: t.surfaceContainer, border: `1px solid ${hairline}` }}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold">Add Chapter</span>
+                      <button
+                        type="button"
+                        onClick={() => chapterImportInputRef.current?.click()}
+                        className="flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold cursor-pointer"
+                        style={{ backgroundColor: t.secondaryContainer, color: t.onSecondaryContainer }}
+                      >
+                        <Upload className="w-3 h-3" />
+                        <span>Import XML/OGM</span>
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={newChTitle}
+                      onChange={(e) => setNewChTitle(e.target.value)}
+                      placeholder={`Chapter ${container.chapters.length + 1}`}
+                      className="w-full px-2.5 py-1.5 rounded-[10px] text-xs outline-none"
+                      style={{
+                        backgroundColor: t.surfaceContainerLow,
+                        border: `1px solid ${hairline}`,
+                        color: t.onSurface,
+                      }}
+                    />
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input
+                        type="text"
+                        value={newChStart}
+                        onChange={(e) => setNewChStart(e.target.value)}
+                        className="px-2 py-1.5 rounded-[10px] text-[10.5px] font-mono outline-none"
+                        style={{ backgroundColor: t.surfaceContainerLow, border: `1px solid ${hairline}`, color: t.onSurface }}
+                      />
+                      <input
+                        type="text"
+                        value={newChEnd}
+                        onChange={(e) => setNewChEnd(e.target.value)}
+                        className="px-2 py-1.5 rounded-[10px] text-[10.5px] font-mono outline-none"
+                        style={{ backgroundColor: t.surfaceContainerLow, border: `1px solid ${hairline}`, color: t.onSurface }}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdateContainer((p) => ({
+                          ...p,
+                          chapters: [
+                            ...p.chapters,
+                            {
+                              uid: `ch-${Date.now()}`,
+                              startTime: newChStart,
+                              endTime: newChEnd,
+                              title: newChTitle.trim() || `Chapter ${p.chapters.length + 1}`,
+                              language: 'eng',
+                              hidden: false,
+                              enabled: true,
+                            },
+                          ],
+                        }));
+                        setNewChStart(newChEnd);
+                        setNewChTitle('');
+                      }}
+                      className="w-full py-1.5 rounded-[10px] text-[11px] font-bold cursor-pointer"
+                      style={{ backgroundColor: t.primaryContainer, color: t.onPrimaryContainer }}
+                    >
+                      + Add Chapter
+                    </button>
+                  </div>
+
+                  <div className="space-y-[2.5px]">
+                    {container.chapters.map((ch, idx) => {
+                      const isSel = selectedChapterUid === ch.uid;
+                      return (
+                        <div
+                          key={ch.uid}
+                          onClick={() => setSelectedChapterUid(isSel ? null : ch.uid)}
+                          className={`flex items-center justify-between gap-2 px-3 py-2.5 cursor-pointer transition-colors ${segmentedRadiusClass(idx, container.chapters.length)}`}
+                          style={{
+                            backgroundColor: isSel ? `${t.primaryContainer}77` : t.surfaceContainer,
+                            border: `1px solid ${isSel ? t.primary : hairline}`,
+                          }}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[11.5px] font-bold truncate">
+                              {String(idx + 1).padStart(2, '0')}. {ch.title}
+                            </div>
+                            <div className="text-[10px] font-mono tabular-nums" style={{ color: t.onSurfaceVariant }}>
+                              {ch.startTime} → {ch.endTime}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (isSel) setSelectedChapterUid(null);
+                              onUpdateContainer((p) => ({
+                                ...p,
+                                chapters: p.chapters.filter((c) => c.uid !== ch.uid),
+                              }));
+                            }}
+                            className="p-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+
+              {/* TAB 4: INSPECT */}
+              {activeTab === 'inspect' && hasLoadedInput && (
+                <>
+                  {/* 2x3 Media Spec Grid + Composition Bar */}
+                  <div
+                    className="rounded-[22px] p-3.5 space-y-2.5"
+                    style={{ backgroundColor: t.surfaceContainer, border: `1px solid ${hairline}` }}
+                  >
+                    <div className="text-xs font-extrabold tracking-[-0.01em]">Container Specification</div>
+                    <div className="grid grid-cols-3 gap-1.5 tabular-nums">
+                      {[
+                        { k: 'Container', v: 'Matroska' },
+                        { k: 'Duration', v: formatDuration(container.durationSec) },
+                        { k: 'Size', v: formatBytes(container.fileSizeBytes) },
+                        { k: 'Tracks', v: String(container.tracks.length) },
+                        { k: 'Attach.', v: String(container.attachments.length) },
+                        { k: 'Chapters', v: String(container.chapters.length) },
+                      ].map((item) => (
+                        <div
+                          key={item.k}
+                          className="px-2 py-1.5 rounded-[12px]"
+                          style={{ backgroundColor: t.surfaceContainerLow, border: `1px solid ${hairline}` }}
+                        >
+                          <div className="text-[9px]" style={{ color: t.onSurfaceVariant }}>
+                            {item.k}
+                          </div>
+                          <div className="text-[11.5px] font-bold truncate">{item.v}</div>
+                        </div>
+                      ))}
+                    </div>
+                    <CompositionBar
+                      videoBytes={compositionBytes.video}
+                      audioBytes={compositionBytes.audio}
+                      subBytes={compositionBytes.subtitles}
+                      attachmentBytes={compositionBytes.attachments}
+                      colors={streamColors}
+                      mutedColor={t.onSurfaceVariant}
+                      trackBg={t.surfaceContainerHigh}
+                    />
+                  </div>
+
+                  {/* Connected ButtonGroup (Identify JSON | EBML Tree) + Copy */}
+                  <div className="flex items-center gap-1.5">
+                    <div className="flex-1 min-w-0">
+                      <ConnectedButtonGroup
+                        options={[
+                          { id: 'json' as const, label: 'Identify JSON' },
+                          { id: 'ebml' as const, label: 'EBML Tree' },
+                        ]}
+                        selected={inspectMode}
+                        onSelect={setInspectMode}
+                        activeBg={t.primaryContainer}
+                        activeFg={t.onPrimaryContainer}
+                        idleBg={t.surfaceContainerHigh}
+                        idleFg={t.onSurfaceVariant}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(jsonPreviewText);
+                        setCopiedInspector(true);
+                        window.setTimeout(() => setCopiedInspector(false), 1500);
+                      }}
+                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-bold cursor-pointer shrink-0"
+                      style={{
+                        backgroundColor: copiedInspector ? t.primaryContainer : t.surfaceContainerHigh,
+                        color: copiedInspector ? t.onPrimaryContainer : t.onSurfaceVariant,
+                        border: `1px solid ${hairline}`,
+                      }}
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>{copiedInspector ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  </div>
+
+                  {/* Inspector Instant Search Pill */}
+                  {(() => {
+                    const ebmlText = `+ EBML head\n|+ Doc type: matroska\n+ Segment (${formatBytes(container.fileSizeBytes)})\n|+ Segment information\n| + Title: ${container.segmentTitle}\n| + Muxing application: ${container.muxingApp}\n|+ Tracks (${container.tracks.length})\n${container.tracks
+                      .map((tr) => `| + Track #${tr.id}: ${tr.type} · ${tr.codec} (${tr.language})`)
+                      .join('\n')}`;
+                    const rawText = inspectMode === 'json' ? jsonPreviewText : ebmlText;
+                    const q = inspectSearch.trim().toLowerCase();
+                    const lines = rawText.split('\n');
+                    const matchedLines = q ? lines.filter((l) => l.toLowerCase().includes(q)) : lines;
+                    const displayText =
+                      matchedLines.length > 0 ? matchedLines.join('\n') : `No lines matching "${inspectSearch.trim()}"`;
+
+                    return (
+                      <>
+                        <div
+                          className="flex items-center gap-2 px-3 py-1.5 rounded-full"
+                          style={{
+                            backgroundColor: t.surfaceContainerHigh,
+                            border: `1px solid ${q ? t.primary : hairline}`,
+                          }}
+                        >
+                          <Search className="w-3.5 h-3.5 shrink-0" style={{ color: q ? t.primary : t.onSurfaceVariant }} />
+                          <input
+                            type="text"
+                            value={inspectSearch}
+                            onChange={(e) => setInspectSearch(e.target.value)}
+                            placeholder="Filter codec, language, HDR, UID..."
+                            className="flex-1 min-w-0 bg-transparent text-[11px] outline-none"
+                            style={{ color: t.onSurface }}
+                          />
+                          {q && (
+                            <>
+                              <span
+                                className="px-1.5 py-0.5 rounded-full text-[9px] font-mono font-bold tabular-nums shrink-0"
+                                style={{ backgroundColor: t.primaryContainer, color: t.onPrimaryContainer }}
+                              >
+                                {matchedLines.length}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setInspectSearch('')}
+                                className="p-0.5 rounded-full cursor-pointer shrink-0"
+                                style={{ color: t.onSurfaceVariant }}
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+
+                        <pre
+                          className="p-3 rounded-[18px] text-[9.5px] font-mono overflow-x-auto leading-relaxed"
+                          style={{ backgroundColor: t.surfaceContainerLow, border: `1px solid ${hairline}` }}
+                        >
+                          {inspectMode === 'json' && matchedLines.length > 0
+                            ? renderHighlightedJson(displayText)
+                            : displayText}
+                        </pre>
+                      </>
+                    );
+                  })()}
+                </>
+              )}
+
+              {/* TAB 5: JOBS */}
+              {activeTab === 'jobs' && (
+                <>
+                  <div className="flex items-center justify-between px-0.5">
+                    <span className="text-xs font-semibold">Job Queue ({visibleJobs.length})</span>
+                    {visibleJobs.some((j) => j.status !== 'running') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setClearedJobIds((prev) => {
+                            const next = new Set(prev);
+                            visibleJobs.filter((j) => j.status !== 'running').forEach((j) => next.add(j.id));
+                            return next;
+                          });
+                          showToast('Cleared finished jobs');
+                        }}
+                        className="flex items-center gap-1 px-2 py-1 rounded-[9px] text-[10px] font-semibold cursor-pointer"
+                        style={{
+                          backgroundColor: t.surfaceContainerHigh,
+                          color: t.onSurfaceVariant,
+                          border: `1px solid ${hairline}`,
+                        }}
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Clear Finished</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {visibleJobs.length === 0 ? (
+                    <div
+                      className="rounded-[20px] p-6 text-center space-y-1.5"
+                      style={{ backgroundColor: t.surfaceContainer, border: `1px solid ${hairline}` }}
+                    >
+                      <Clock className="w-5 h-5 mx-auto opacity-50" />
+                      <div className="text-xs font-semibold">No Jobs Yet</div>
+                      <div className="text-[10.5px]" style={{ color: t.onSurfaceVariant }}>
+                        Start a mux, extract, or header patch to track live progress.
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-[2.5px]">
+                      {visibleJobs.map((job, idx) => {
+                        const saveInfo = saveStates[job.id];
+                        const isRunning = job.status === 'running';
+                        const isSaving = saveInfo?.status === 'saving';
+                        const isSaved = saveInfo?.status === 'saved';
+                        const isActive = isRunning || isSaving;
+                        const logsOpen = Boolean(expandedLogs[job.id]);
+
+                        const statusBadge = isRunning
+                          ? { label: 'Running', bg: t.primaryContainer, fg: t.onPrimaryContainer }
+                          : isSaving
+                            ? { label: saveInfo.isOverwrite ? 'Overwriting' : 'Saving', bg: t.secondaryContainer, fg: t.onSecondaryContainer }
+                            : job.status === 'completed'
+                              ? { label: isSaved && saveInfo?.isOverwrite ? 'Overwritten' : 'Completed', bg: streamColors.okBg, fg: streamColors.okFg }
+                              : { label: job.status, bg: t.surfaceContainerHigh, fg: t.onSurfaceVariant };
+
+                        return (
+                          <div
+                            key={job.id}
+                            className={`p-3 space-y-2 ${segmentedRadiusClass(idx, visibleJobs.length)}`}
+                            style={{
+                              backgroundColor: t.surfaceContainer,
+                              border: `1px solid ${isActive ? `${t.primary}80` : hairline}`,
+                            }}
+                          >
+                            <div className="flex items-center gap-2.5">
+                              {isActive ? (
+                                <ExpressiveMorphingLoader
+                                  containerColor={t.primaryContainer}
+                                  color={t.primary}
+                                  size={28}
+                                />
+                              ) : job.status === 'completed' ? (
+                                <SoftBurstBadge bg={streamColors.okBg} size={28}>
+                                  <Check className="w-3.5 h-3.5" style={{ color: streamColors.okFg }} />
+                                </SoftBurstBadge>
+                              ) : null}
+                              <div className="flex-1 min-w-0">
+                                <div className="text-[12px] font-extrabold tracking-[-0.01em] truncate">{job.title}</div>
+                                <div className="text-[10px] tabular-nums" style={{ color: isActive ? t.primary : t.onSurfaceVariant }}>
+                                  {isRunning
+                                    ? `Muxing streams... ${job.progress}%`
+                                    : isSaving
+                                      ? `${saveInfo.isOverwrite ? 'Overwriting original' : 'Saving'}... ${saveInfo.progress}%`
+                                      : `${job.tool} · 4.2s · ${formatBytes(estimatedOutputBytes || container.fileSizeBytes)}`}
+                                </div>
+                              </div>
+                              <span
+                                className="px-2 py-0.5 rounded-full text-[9.5px] font-bold capitalize shrink-0"
+                                style={{ backgroundColor: statusBadge.bg, color: statusBadge.fg }}
+                              >
+                                {statusBadge.label}
+                              </span>
+                            </div>
+
+                            {/* Expressive Wavy Progress Indicator ONLY while active */}
+                            {isActive && (
+                              <ExpressiveWavyProgress
+                                progress={isSaving ? saveInfo.progress : job.progress}
+                                color={t.primary}
+                                trackColor={t.surfaceContainerHigh}
+                              />
+                            )}
+
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setExpandedLogs((p) => ({ ...p, [job.id]: !p[job.id] }))}
+                                className="flex items-center gap-1 px-2 py-1 rounded-full text-[9.5px] font-semibold cursor-pointer"
+                                style={{
+                                  backgroundColor: t.surfaceContainerLow,
+                                  color: t.onSurfaceVariant,
+                                  border: `1px solid ${hairline}`,
+                                }}
+                              >
+                                <Terminal className="w-3 h-3" />
+                                <span>{logsOpen ? 'Hide Logs' : 'Command & Logs'}</span>
+                              </button>
+                              <div className="flex-1" />
+                              {isRunning ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onCancelJob(job.id)}
+                                  className="px-2.5 py-1 rounded-full text-[10px] font-bold cursor-pointer"
+                                  style={{ backgroundColor: '#93000A', color: '#FFDAD6' }}
+                                >
+                                  Cancel
+                                </button>
+                              ) : job.status === 'completed' && !isSaved && !isSaving ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleSimulateSaveJob(job.id, false)}
+                                  className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold cursor-pointer"
+                                  style={{ backgroundColor: t.primary, color: t.onPrimary }}
+                                >
+                                  <FolderOpen className="w-3 h-3" />
+                                  <span>Save</span>
+                                </button>
+                              ) : isSaved ? (
+                                <span className="flex items-center gap-1 text-[10px] font-semibold" style={{ color: streamColors.okFg }}>
+                                  <Check className="w-3 h-3" />
+                                  <span>{saveInfo?.isOverwrite ? 'In-place' : 'Saved'}</span>
+                                </span>
+                              ) : (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: t.primary }} />
+                              )}
+                            </div>
+
+                            {logsOpen && (
+                              <pre
+                                className="p-2 rounded-[12px] text-[9px] font-mono overflow-x-auto"
+                                style={{
+                                  backgroundColor: t.surfaceContainerLow,
+                                  border: `1px solid ${hairline}`,
+                                  color: t.onSurfaceVariant,
+                                }}
+                              >
+                                {job.command}
+                              </pre>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* Floating Expressive Action Dock with SplitButtons (hovering above Detached Floating Pill Bar) */}
+            {hasLoadedInput && (activeTab === 'mux' || activeTab === 'extract' || activeTab === 'edit') && (
+              <div className="absolute bottom-[74px] inset-x-3 z-10 pointer-events-none">
+                <div
+                  className="pointer-events-auto flex items-center justify-between gap-2 px-3 py-2 rounded-[22px] shadow-xl backdrop-blur-md"
+                  style={{
+                    backgroundColor: effectiveDark ? `${t.surfaceContainerHigh}EE` : `${t.surfaceContainerLow}F2`,
+                    border: `1px solid ${hairline}`,
+                  }}
+                >
+                  {activeTab === 'mux' && (
+                    <>
+                      <div className="min-w-0 tabular-nums pl-0.5">
+                        <div className="text-[11.5px] font-extrabold tracking-[-0.01em] truncate">
+                          ~{formatBytes(estimatedOutputBytes)} · {selectedTrackCount}/{container.tracks.length}
+                        </div>
+                        <div className="text-[9.5px] truncate" style={{ color: t.onSurfaceVariant }}>
+                          {overwriteMuxActive ? `Replaces ${container.fileName}` : container.outputFileName}
+                        </div>
+                      </div>
+                      <ExpressiveSplitButton
+                        label={overwriteMuxActive ? 'Overwrite' : 'Start Mux'}
+                        icon={<Play className="w-3.5 h-3.5" />}
+                        disabled={selectedTrackCount === 0}
+                        onPrimaryClick={handleStartMux}
+                        open={splitMenuOpen}
+                        onToggleOpen={setSplitMenuOpen}
+                        primaryBg={t.primary}
+                        primaryFg={t.onPrimary}
+                        menuBg={t.surfaceContainerHigh}
+                        menuBorder={hairline}
+                        textColor={t.onSurface}
+                        mutedColor={t.onSurfaceVariant}
+                        selectedBg={t.primaryContainer}
+                        selectedFg={t.onPrimaryContainer}
+                        menuItems={[
+                          {
+                            label: 'Mux & Overwrite Original',
+                            subtitle: isSplitActive ? 'Disabled while splitting' : 'Atomic in-place replace',
+                            selected: overwriteMuxActive,
+                            onClick: () => {
+                              if (isSplitActive) {
+                                showToast('Turn off splitting to overwrite');
+                              } else {
+                                setOverwriteOriginal(true);
+                                showToast('Mode: Overwrite original MKV');
+                              }
+                            },
+                          },
+                          {
+                            label: 'Mux as New MKV File',
+                            subtitle: container.outputFileName,
+                            selected: !overwriteMuxActive,
+                            onClick: () => {
+                              setOverwriteOriginal(false);
+                              showToast('Mode: Save as new MKV');
+                            },
+                          },
+                          {
+                            label: 'Configure Output Split',
+                            subtitle: isSplitActive ? `${container.split.mode}: ${container.split.value || 'all'}` : 'Split by size, duration or chapters',
+                            onClick: () => setOpenAccordions((p) => ({ ...p, splitting: true })),
+                          },
+                        ]}
+                      />
+                    </>
+                  )}
+
+                  {activeTab === 'extract' && (
+                    <>
+                      <div className="min-w-0 tabular-nums pl-0.5">
+                        <div className="text-[11.5px] font-extrabold tracking-[-0.01em] truncate">
+                          {extractSelectedCount} asset{extractSelectedCount === 1 ? '' : 's'} selected
+                        </div>
+                        <div className="text-[9.5px] truncate" style={{ color: t.onSurfaceVariant }}>
+                          Demux with mkvextract
+                        </div>
+                      </div>
+                      <ExpressiveSplitButton
+                        label="Extract"
+                        icon={<Download className="w-3.5 h-3.5" />}
+                        disabled={extractSelectedCount === 0}
+                        onPrimaryClick={handleStartExtract}
+                        open={false}
+                        onToggleOpen={() => {}}
+                        primaryBg={t.primary}
+                        primaryFg={t.onPrimary}
+                        menuBg={t.surfaceContainerHigh}
+                        menuBorder={hairline}
+                        textColor={t.onSurface}
+                        mutedColor={t.onSurfaceVariant}
+                        selectedBg={t.primaryContainer}
+                        selectedFg={t.onPrimaryContainer}
+                      />
+                    </>
+                  )}
+
+                  {activeTab === 'edit' && editSubTab === 'headers' && (
+                    <>
+                      <div className="min-w-0 tabular-nums pl-0.5">
+                        <div className="text-[11.5px] font-extrabold tracking-[-0.01em] truncate">
+                          {totalHeaderEdits > 0 ? `${totalHeaderEdits} pending change${totalHeaderEdits === 1 ? '' : 's'}` : 'Headers ready'}
+                        </div>
+                        <div className="text-[9.5px] truncate" style={{ color: t.onSurfaceVariant }}>
+                          Instant in-place mkvpropedit
+                        </div>
+                      </div>
+                      <ExpressiveSplitButton
+                        label={overwriteOriginal ? 'Overwrite' : 'Save Copy'}
+                        icon={<Zap className="w-3.5 h-3.5" />}
+                        onPrimaryClick={handleApplyHeaders}
+                        open={splitMenuOpen}
+                        onToggleOpen={setSplitMenuOpen}
+                        primaryBg={t.primary}
+                        primaryFg={t.onPrimary}
+                        menuBg={t.surfaceContainerHigh}
+                        menuBorder={hairline}
+                        textColor={t.onSurface}
+                        mutedColor={t.onSurfaceVariant}
+                        selectedBg={t.primaryContainer}
+                        selectedFg={t.onPrimaryContainer}
+                        menuItems={[
+                          {
+                            label: 'Overwrite Original MKV',
+                            subtitle: 'Instant zero-copy header patch',
+                            selected: overwriteOriginal,
+                            onClick: () => {
+                              setOverwriteOriginal(true);
+                              showToast('Headers: Overwrite original');
+                            },
+                          },
+                          {
+                            label: 'Save Patched Copy',
+                            subtitle: 'Preserves untouched original',
+                            selected: !overwriteOriginal,
+                            onClick: () => {
+                              setOverwriteOriginal(false);
+                              showToast('Headers: Save patched copy');
+                            },
+                          },
+                        ]}
+                      />
+                    </>
+                  )}
+
+                  {activeTab === 'edit' && editSubTab === 'chapters' && (
+                    <>
+                      <div className="min-w-0 tabular-nums pl-0.5">
+                        <div className="text-[11.5px] font-extrabold tracking-[-0.01em] truncate">
+                          {container.chapters.length} chapters
+                        </div>
+                        <div className="text-[9.5px] truncate" style={{ color: t.onSurfaceVariant }}>
+                          {overwriteOriginal ? 'Writes into source MKV' : 'Writes to copy'}
+                        </div>
+                      </div>
+                      <ExpressiveSplitButton
+                        label="Write Chapters"
+                        icon={<Bookmark className="w-3.5 h-3.5" />}
+                        onPrimaryClick={handleApplyChapters}
+                        open={splitMenuOpen}
+                        onToggleOpen={setSplitMenuOpen}
+                        primaryBg={t.primary}
+                        primaryFg={t.onPrimary}
+                        menuBg={t.surfaceContainerHigh}
+                        menuBorder={hairline}
+                        textColor={t.onSurface}
+                        mutedColor={t.onSurfaceVariant}
+                        selectedBg={t.primaryContainer}
+                        selectedFg={t.onPrimaryContainer}
+                        menuItems={[
+                          {
+                            label: 'Overwrite Source MKV',
+                            subtitle: 'Writes XML directly into file',
+                            selected: overwriteOriginal,
+                            onClick: () => {
+                              setOverwriteOriginal(true);
+                              showToast('Chapters: Overwrite source');
+                            },
+                          },
+                          {
+                            label: 'Write to New Copy',
+                            subtitle: 'Exports separate MKV copy',
+                            selected: !overwriteOriginal,
+                            onClick: () => {
+                              setOverwriteOriginal(false);
+                              showToast('Chapters: Write to copy');
+                            },
+                          },
+                        ]}
+                      />
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Floating Material 3 Snackbar */}
+          {snackbar && (
+            <div
+              className={`absolute inset-x-3.5 z-20 pointer-events-none ${
+                hasLoadedInput && (activeTab === 'mux' || activeTab === 'extract' || activeTab === 'edit')
+                  ? 'bottom-[138px]'
+                  : 'bottom-[86px]'
+              }`}
+            >
+              <div
+                className="px-3.5 py-2 rounded-full text-[11px] font-semibold shadow-xl"
+                style={{
+                  backgroundColor: effectiveDark ? '#E6ECF5' : '#1E293B',
+                  color: effectiveDark ? '#0D1117' : '#F8FAFC',
+                }}
+              >
+                {snackbar}
+              </div>
+            </div>
+          )}
+
+          {/* Track Editor Bottom Sheet with Quick ISO Language Chips */}
+          {editingTrack && (
+            <div className="absolute inset-0 z-20 flex flex-col justify-end bg-black/55">
+              <div
+                className="rounded-t-[24px] p-4 space-y-3 max-h-[82%] overflow-y-auto studio-scroll"
+                style={{ backgroundColor: t.surfaceContainerLow, color: t.onSurface }}
+              >
+                <div className="flex items-center gap-2.5">
+                  {streamBadge(editingTrack.type)}
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm font-bold truncate">Track #{editingTrack.id} Properties</div>
+                    <div className="text-[10.5px] truncate" style={{ color: t.onSurfaceVariant }}>
+                      {editingTrack.codec} · {editingTrack.sourceFile}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEditingTrackId(null)}
+                    className="p-1.5 rounded-full cursor-pointer"
+                    style={{ backgroundColor: t.surfaceContainerHigh }}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <input
+                  type="text"
+                  value={editingTrack.name}
+                  onChange={(e) => updateTrackById(editingTrack.id, { name: e.target.value })}
+                  placeholder="Track Name"
+                  className="w-full px-3 py-2 rounded-xl text-xs outline-none"
+                  style={{ backgroundColor: t.surfaceContainer, border: `1px solid ${hairline}`, color: t.onSurface }}
+                />
+
+                <div className="space-y-1.5">
+                  <div className="text-[10.5px]" style={{ color: t.onSurfaceVariant }}>
+                    Quick Language (ISO 639-2)
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {QUICK_LANGS.map((code) => {
+                      const active = editingTrack.language.toLowerCase() === code;
+                      return (
+                        <button
+                          key={code}
+                          type="button"
+                          onClick={() => updateTrackById(editingTrack.id, { language: code })}
+                          className="px-2 py-1 rounded-[9px] text-[10px] font-mono font-bold uppercase cursor-pointer"
+                          style={{
+                            backgroundColor: active ? t.primaryContainer : t.surfaceContainerHigh,
+                            color: active ? t.onPrimaryContainer : t.onSurfaceVariant,
+                          }}
+                        >
+                          {code}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    value={editingTrack.language}
+                    onChange={(e) => updateTrackById(editingTrack.id, { language: e.target.value })}
+                    className="px-2.5 py-2 rounded-xl text-xs outline-none"
+                    style={{ backgroundColor: t.surfaceContainer, border: `1px solid ${hairline}`, color: t.onSurface }}
+                  >
+                    {ISO_LANGUAGES.map((l) => (
+                      <option key={l.code} value={l.code}>
+                        {l.label}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    value={editingTrack.delayMs}
+                    onChange={(e) => updateTrackById(editingTrack.id, { delayMs: parseInt(e.target.value, 10) || 0 })}
+                    placeholder="Delay (ms)"
+                    className="px-2.5 py-2 rounded-xl text-xs font-mono outline-none"
+                    style={{ backgroundColor: t.surfaceContainer, border: `1px solid ${hairline}`, color: t.onSurface }}
+                  />
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { label: 'Default', key: 'defaultTrack' as const },
+                    { label: 'Forced', key: 'forcedTrack' as const },
+                    { label: 'Enabled', key: 'trackEnabledFlag' as const },
+                    { label: 'SDH', key: 'hearingImpairedFlag' as const },
+                    { label: 'Commentary', key: 'commentaryFlag' as const },
+                  ].map((f) => {
+                    const active = editingTrack[f.key];
+                    return (
+                      <button
+                        key={f.key}
+                        type="button"
+                        onClick={() => updateTrackById(editingTrack.id, { [f.key]: !active })}
+                        className="px-2.5 py-1 rounded-[10px] text-[10.5px] font-semibold cursor-pointer"
+                        style={{
+                          backgroundColor: active ? t.primaryContainer : t.surfaceContainerHigh,
+                          color: active ? t.onPrimaryContainer : t.onSurfaceVariant,
+                        }}
+                      >
+                        {f.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setEditingTrackId(null)}
+                  className="w-full py-2.5 rounded-[14px] text-xs font-bold cursor-pointer"
+                  style={{ backgroundColor: t.primary, color: t.onPrimary }}
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Settings Sheet (Appearance + Storage + Changelog + About & ARM64 Engines) */}
+          {showSettingsSheet && (
+            <div className="absolute inset-0 z-30 flex flex-col justify-end bg-black/55 backdrop-blur-[1px]">
+              <div
+                className="rounded-t-[28px] px-4 pt-2.5 pb-4 space-y-3 max-h-[86%] overflow-y-auto studio-scroll"
+                style={{ backgroundColor: t.surfaceContainerLow, color: t.onSurface }}
+              >
+                <div className="flex justify-center">
+                  <div className="w-9 h-1 rounded-full opacity-35" style={{ backgroundColor: t.onSurfaceVariant }} />
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-base font-extrabold tracking-[-0.015em]">Settings</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowSettingsSheet(false)}
+                    className="p-1.5 rounded-full cursor-pointer"
+                    style={{ backgroundColor: t.surfaceContainerHigh }}
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Appearance */}
+                <div
+                  className="rounded-[20px] p-3 space-y-2.5"
+                  style={{ backgroundColor: t.surfaceContainer, border: `1px solid ${hairline}` }}
+                >
+                  <div className="text-xs font-bold">Appearance</div>
+                  <ConnectedButtonGroup
+                    options={[
+                      { id: 'system' as const, label: 'System' },
+                      { id: 'dark' as const, label: 'Dark' },
+                      { id: 'oled' as const, label: 'OLED' },
+                      { id: 'light' as const, label: 'Light' },
+                    ]}
+                    selected={localThemeMode}
+                    onSelect={setLocalThemeMode}
+                    activeBg={t.primaryContainer}
+                    activeFg={t.onPrimaryContainer}
+                    idleBg={t.surfaceContainerHigh}
+                    idleFg={t.onSurfaceVariant}
+                  />
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {(
+                      [
+                        { id: 'cobalt', label: 'Cobalt', p: '#60A5FA', s: '#1E3A5F', tr: '#A5B4FC' },
+                        { id: 'emerald', label: 'Emerald', p: '#34D399', s: '#123B2B', tr: '#5EEAD4' },
+                        { id: 'terracotta', label: 'Crimson', p: '#FB7185', s: '#4C1D2A', tr: '#FDBA74' },
+                        { id: 'amethyst', label: 'Amethyst', p: '#C084FC', s: '#3B1E54', tr: '#F0ABFC' },
+                      ] as const
+                    ).map((sw) => {
+                      const sel = localAccent === sw.id;
+                      return (
+                        <button
+                          key={sw.id}
+                          type="button"
+                          onClick={() => setLocalAccent(sw.id)}
+                          className="flex flex-col items-center gap-1 py-2 rounded-[16px] cursor-pointer transition-colors"
+                          style={{
+                            backgroundColor: sel ? t.surfaceContainerHigh : t.surfaceContainerLow,
+                            border: `1.5px solid ${sel ? sw.p : hairline}`,
+                          }}
+                        >
+                          <TriToneSwatch primary={sw.p} secondary={sw.s} tertiary={sw.tr} selected={sel} />
+                          <span className="text-[9.5px] font-bold">{sw.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Storage & Interaction */}
+                <div
+                  className="rounded-[20px] p-3 space-y-2.5"
+                  style={{ backgroundColor: t.surfaceContainer, border: `1px solid ${hairline}` }}
+                >
+                  <div className="text-xs font-bold">Storage &amp; Interaction</div>
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <div>
+                      <div className="font-semibold">Tactile Haptics</div>
+                      <div className="text-[10px]" style={{ color: t.onSurfaceVariant }}>
+                        Subtle feedback on toggles &amp; actions
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={hapticsEnabled}
+                      onClick={() => {
+                        setHapticsEnabled((v) => !v);
+                        showToast(!hapticsEnabled ? 'Tactile haptics enabled' : 'Tactile haptics muted');
+                      }}
+                      className="w-10 h-5.5 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 flex items-center"
+                      style={{
+                        backgroundColor: hapticsEnabled ? t.primary : t.surfaceContainerHigh,
+                        border: `1px solid ${hapticsEnabled ? t.primary : hairline}`,
+                      }}
+                    >
+                      <span
+                        className={`w-4 h-4 rounded-full transition-transform duration-200 ${
+                          hapticsEnabled ? 'translate-x-[18px]' : 'translate-x-0'
+                        }`}
+                        style={{ backgroundColor: hapticsEnabled ? t.onPrimary : t.onSurfaceVariant }}
+                      />
+                    </button>
+                  </div>
+                  <div className="h-px" style={{ backgroundColor: hairline }} />
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <div>
+                      <div className="font-semibold">Temporary Cache</div>
+                      <div className="text-[10px]" style={{ color: t.onSurfaceVariant }}>
+                        {cacheUsageBytes > 0 ? `${formatBytes(cacheUsageBytes)} reclaimable` : 'Clean (0 B)'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCacheUsageBytes(0);
+                        showToast('Cleared temporary cache');
+                      }}
+                      className="px-2.5 py-1 rounded-full text-[10px] font-bold cursor-pointer"
+                      style={{ backgroundColor: t.secondaryContainer, color: t.onSecondaryContainer }}
+                    >
+                      Clear Cache
+                    </button>
+                  </div>
+                </div>
+
+                {/* Changelog Accordion */}
+                <div
+                  className="rounded-[20px] overflow-hidden"
+                  style={{ backgroundColor: t.surfaceContainer, border: `1px solid ${hairline}` }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setChangelogOpen((v) => !v)}
+                    className="w-full flex items-center justify-between px-3 py-2.5 cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2">
+                      <History className="w-3.5 h-3.5" style={{ color: t.primary }} />
+                      <span className="text-xs font-bold">Changelog</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className="px-2 py-0.5 rounded-full text-[9.5px] font-mono font-bold"
+                        style={{ backgroundColor: t.primaryContainer, color: t.onPrimaryContainer }}
+                      >
+                        v{versionName}
+                      </span>
+                      <ChevronDown className={`w-3.5 h-3.5 transition-transform ${changelogOpen ? 'rotate-180' : ''}`} />
+                    </div>
+                  </button>
+                  {changelogOpen && (
+                    <div className="px-3 pb-3 pt-2 space-y-[2.5px]" style={{ borderTop: `1px solid ${hairline}` }}>
+                      {CHANGELOG_ITEMS.map((rel, idx) => (
+                        <div
+                          key={rel.version}
+                          className={`p-2.5 space-y-1 ${segmentedRadiusClass(idx, CHANGELOG_ITEMS.length)}`}
+                          style={{ backgroundColor: t.surfaceContainerLow, border: `1px solid ${hairline}` }}
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className="px-1.5 py-0.5 rounded-full text-[9px] font-mono font-bold"
+                              style={{ backgroundColor: t.primaryContainer, color: t.onPrimaryContainer }}
+                            >
+                              {rel.version}
+                            </span>
+                            <span className="text-[11px] font-bold">{rel.title}</span>
+                          </div>
+                          <div className="text-[10px] space-y-0.5" style={{ color: t.onSurfaceVariant }}>
+                            {rel.bullets.map((b) => (
+                              <div key={b}>• {b}</div>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* About & ARM64 Native Engines */}
+                <div
+                  className="rounded-[20px] p-3 space-y-2.5"
+                  style={{ backgroundColor: t.surfaceContainer, border: `1px solid ${hairline}` }}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <StudioLogoSvg size={36} accent={t.primary} />
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-extrabold tracking-[-0.01em] truncate">{appName}</div>
+                      <div className="text-[10.5px] font-mono" style={{ color: t.primary }}>
+                        v{versionName} (Build {versionCode})
+                      </div>
+                    </div>
+                    <span
+                      className="px-2 py-0.5 rounded-full text-[9.5px] font-mono font-bold"
+                      style={{ backgroundColor: t.primaryContainer, color: t.onPrimaryContainer }}
+                    >
+                      arm64-v8a
+                    </span>
+                  </div>
+                  <div className="space-y-1.5 pt-1" style={{ borderTop: `1px solid ${hairline}` }}>
+                    <div className="text-[11px] font-bold">MKVToolNix Native Engines</div>
+                    <div className="space-y-[2.5px]">
+                      {(['mkvmerge', 'mkvextract', 'mkvpropedit', 'mkvinfo'] as const).map((tool, idx) => (
+                        <div
+                          key={tool}
+                          className={`flex items-center justify-between px-2.5 py-1.5 text-[10px] font-mono ${segmentedRadiusClass(idx, 4)}`}
+                          style={{ backgroundColor: t.surfaceContainerLow, border: `1px solid ${hairline}` }}
+                        >
+                          <span>
+                            {tool} v{mkvToolNixVersion}
+                          </span>
+                          <span style={{ color: t.primary }}>READY</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Detached Floating Pill Navigation Bar + Soft Bottom Scrim */}
+          <div
+            className="absolute bottom-0 inset-x-0 z-10 pointer-events-none pt-6 pb-1.5 px-3"
+            style={{
+              background: `linear-gradient(to top, ${t.surface} 46%, ${t.surface}CC 76%, transparent 100%)`,
+            }}
+          >
+            <div
+              className="pointer-events-auto grid grid-cols-5 px-1.5 py-1.5 rounded-full shadow-2xl backdrop-blur-md"
+              style={{
+                backgroundColor: effectiveDark ? `${t.surfaceContainerHigh}EE` : `${t.surfaceContainerLow}F5`,
+                border: `1px solid ${hairline}`,
+              }}
+            >
+              {navItems.map((item) => {
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      onTabChange(item.id);
+                      setScrolled(false);
+                    }}
+                    className="flex flex-col items-center gap-0.5 py-0.5 cursor-pointer active:scale-95 transition-transform"
+                  >
+                    <div
+                      className="relative flex items-center justify-center w-12 h-[26px] rounded-full transition-all duration-300"
+                      style={{
+                        backgroundColor: active ? t.secondaryContainer : 'transparent',
+                        color: active ? t.onSecondaryContainer : t.onSurfaceVariant,
+                      }}
+                    >
+                      {item.icon}
+                      {item.id === 'jobs' && runningJobsCount > 0 && (
+                        <span
+                          className="absolute -top-0.5 right-1.5 text-[8.5px] font-bold tabular-nums px-1 rounded-full"
+                          style={{ backgroundColor: t.primary, color: t.onPrimary }}
+                        >
+                          {runningJobsCount}
+                        </span>
+                      )}
+                    </div>
+                    <span
+                      className="text-[9.5px] whitespace-nowrap tracking-[-0.01em]"
+                      style={{
+                        fontWeight: active ? 800 : 500,
+                        color: active ? t.onSurface : t.onSurfaceVariant,
+                      }}
+                    >
+                      {item.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Gesture Handle */}
+            <div className="flex justify-center pt-2">
+              <div className="w-28 h-1 rounded-full opacity-35" style={{ backgroundColor: t.onSurface }} />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
