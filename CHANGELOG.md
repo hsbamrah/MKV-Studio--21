@@ -2,6 +2,14 @@
 
 All notable changes to **MKV Studio** are documented in this file.
 
+## [v1.5.1] — Web Preview Visual Parity (Exact Fonts & Lucide Icons)
+
+### Changed
+- **Bundled Custom Typography**: Bundled official **Plus Jakarta Sans** (display/titles), **DM Sans** (UI body/labels), and **JetBrains Mono** (technical codecs, sizes, timestamps, JSON/EBML) directly in `app/src/main/res/font/` for 100% offline typographic parity with the web preview.
+- **1:1 Lucide Stroke Icon System**: Replaced all hand-approximated icons and mixed filled Material icons with exact 2px rounded-cap Lucide vector paths across every tab, toolbar, sheet, and button (`Settings` gear, `Scissors`, `FileVideo`, `FileAudio`, `Subtitles`, `Sliders`, `Play`, `Plus`, `X`, `Check`, `Trash2`, `Search`, `ArrowUp/Down`, `RefreshCw`, `AlertTriangle`).
+- **Exact Dual-Tone Logo & Shape Badges**: Updated `StudioLogoMark` to render the exact white + accent dual-tone M-Stream mark with bottom capsule, and upgraded the Subtitles badge to an exact 45°-rotated rounded diamond matching the web preview.
+- **Palette & Toolbar Parity**: Replaced Amber with **Amethyst** in Settings tri-tone swatches, matched the detached Floating Pill Action Toolbar (stacked icon-over-label pills + adjacent rotating `+` button), and added capability chips to the Welcome Canvas.
+
 ## [v1.5.0] — Complete Material 3 Expressive Edition
 
 ### Added

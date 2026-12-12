@@ -4,6 +4,18 @@ import { generateAndroidCoreFiles } from './androidCoreFiles';
 import { generateAndroidKotlinEngine } from './androidKotlinEngine';
 import { generateAndroidComposeUi } from './androidComposeUi';
 
+export const ANDROID_FONT_FILES = [
+  'dm_sans_regular.ttf',
+  'dm_sans_medium.ttf',
+  'dm_sans_semibold.ttf',
+  'dm_sans_bold.ttf',
+  'plus_jakarta_sans_semibold.ttf',
+  'plus_jakarta_sans_bold.ttf',
+  'plus_jakarta_sans_extrabold.ttf',
+  'jetbrains_mono_regular.ttf',
+  'jetbrains_mono_semibold.ttf',
+] as const;
+
 export function generateFullAndroidProject(config: AndroidPackageConfig): GeneratedFile[] {
   return [
     ...generateAndroidCoreFiles(config),
@@ -25,6 +37,22 @@ export async function downloadAndroidProjectZip(config: AndroidPackageConfig): P
       unixPermissions: file.executable ? '755' : '644',
     });
   }
+
+  let bundledFontsCount = 0;
+  await Promise.all(
+    ANDROID_FONT_FILES.map(async (fontFile) => {
+      try {
+        const res = await fetch(`/android-fonts/${fontFile}`);
+        if (res.ok) {
+          const buf = await res.arrayBuffer();
+          zip.file(`app/src/main/res/font/${fontFile}`, buf, { unixPermissions: '644' });
+          bundledFontsCount++;
+        }
+      } catch {
+        // Ignore network fetch errors in offline contexts
+      }
+    })
+  );
 
   const blob = await zip.generateAsync({
     type: 'blob',
@@ -51,7 +79,7 @@ export async function downloadAndroidProjectZip(config: AndroidPackageConfig): P
 
   return {
     fileName,
-    fileCount: files.length,
+    fileCount: files.length + bundledFontsCount,
     sizeBytes: blob.size,
   };
 }

@@ -198,7 +198,7 @@ enum class AppAccentPalette(val label: String) {
     COBALT("Cobalt"),
     EMERALD("Emerald"),
     CRIMSON("Crimson"),
-    AMBER("Amber")
+    AMETHYST("Amethyst")
 }
 
 @Immutable

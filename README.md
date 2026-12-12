@@ -36,4 +36,4 @@ To sign release APKs automatically in GitHub Actions, add these four repository 
 - `ANDROID_KEY_ALIAS`: Key alias name
 - `ANDROID_KEY_PASSWORD`: Key password
 
-Push a tag like `git tag v1.5.0 && git push origin v1.5.0` to automatically publish a GitHub Release with attached APKs.
+Push a tag like `git tag v1.5.1 && git push origin v1.5.1` to automatically publish a GitHub Release with attached APKs.

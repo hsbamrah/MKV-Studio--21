@@ -30,10 +30,6 @@ import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -61,6 +57,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -69,7 +66,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,6 +75,8 @@ import androidx.compose.ui.unit.sp
 import com.mkvstudio.android.ui.theme.ExpressiveMotion
 import com.mkvstudio.android.ui.theme.LocalHapticsEnabled
 import com.mkvstudio.android.ui.theme.LocalStreamPalette
+import com.mkvstudio.android.ui.theme.StudioBodyFont
+import com.mkvstudio.android.ui.theme.StudioMonoFont
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -118,7 +116,28 @@ fun softBurstShape(lobes: Int = 10, depth: Float = 0.085f): Shape = GenericShape
 val ExpressiveCloverShape: Shape = softBurstShape(lobes = 4, depth = 0.12f)
 val ExpressiveCookieShape: Shape = softBurstShape(lobes = 8, depth = 0.085f)
 val ExpressiveSoftBurstShape: Shape = softBurstShape(lobes = 10, depth = 0.08f)
-val ExpressiveDiamondShape: Shape = softBurstShape(lobes = 4, depth = 0.07f)
+val ExpressiveDiamondShape: Shape = GenericShape { size, _ ->
+    val w = size.width
+    val h = size.height
+    val insetX = w * (4.2f / 24f)
+    val insetY = h * (4.2f / 24f)
+    val corner = minOf(w, h) * (4.2f / 24f)
+    val nativePath = android.graphics.Path().apply {
+        addRoundRect(
+            insetX,
+            insetY,
+            w - insetX,
+            h - insetY,
+            corner,
+            corner,
+            android.graphics.Path.Direction.CW
+        )
+        val matrix = android.graphics.Matrix()
+        matrix.setRotate(45f, w / 2f, h / 2f)
+        transform(matrix)
+    }
+    addPath(nativePath.asComposePath())
+}
 
 @Composable
 fun rememberExpressiveHaptic(): () -> Unit {
@@ -200,7 +219,7 @@ fun StudioLogoMark(
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
-        val radius = w * 0.27f
+        val radius = w * (8.5f / 32f)
 
         drawRoundRect(
             brush = Brush.linearGradient(
@@ -213,41 +232,33 @@ fun StudioLogoMark(
         drawRoundRect(
             color = Color.White.copy(alpha = 0.14f),
             cornerRadius = CornerRadius(radius, radius),
-            style = Stroke(width = w * 0.032f)
+            style = Stroke(width = w * (1f / 32f))
         )
 
-        val strokeW = w * 0.105f
-        val leftX = w * 0.25f
-        val rightX = w * 0.75f
-        val topY = h * 0.27f
-        val botY = h * 0.67f
-        val midY = h * 0.50f
-
-        // Minimal geometric M monogram
+        // Exact M-Stream vector proportions matching StudioLogoSvg (viewBox 32x32)
         val mPath = Path().apply {
-            moveTo(leftX, botY)
-            lineTo(leftX, topY)
-            lineTo(w * 0.50f, midY)
-            lineTo(rightX, topY)
-            lineTo(rightX, botY)
+            moveTo(w * (8.5f / 32f), h * (21.5f / 32f))
+            lineTo(w * (8.5f / 32f), h * (9.2f / 32f))
+            lineTo(w * (16f / 32f), h * (16.2f / 32f))
+            lineTo(w * (23.5f / 32f), h * (9.2f / 32f))
+            lineTo(w * (23.5f / 32f), h * (21.5f / 32f))
         }
         drawPath(
             path = mPath,
             color = Color(0xFFF8FAFC),
             style = Stroke(
-                width = strokeW,
+                width = w * (3.1f / 32f),
                 cap = StrokeCap.Round,
                 join = StrokeJoin.Round
             )
         )
 
-        // Centered accent stream baseline bar
-        val barY = h * 0.78f
+        val barY = h * (25.2f / 32f)
         drawLine(
             color = accent,
-            start = Offset(w * 0.30f, barY),
-            end = Offset(w * 0.70f, barY),
-            strokeWidth = strokeW * 0.78f,
+            start = Offset(w * (10f / 32f), barY),
+            end = Offset(w * (22f / 32f), barY),
+            strokeWidth = w * (2.4f / 32f),
             cap = StrokeCap.Round
         )
     }
@@ -462,7 +473,7 @@ fun ExpressiveSearchPill(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Icon(
-            imageVector = Icons.Rounded.Search,
+            imageVector = StudioIcons.Search,
             contentDescription = null,
             tint = cs.primary,
             modifier = Modifier.size(16.dp)
@@ -483,8 +494,8 @@ fun ExpressiveSearchPill(
                 singleLine = true,
                 textStyle = TextStyle(
                     color = cs.onSurface,
-                    fontSize = 12.5.sp,
-                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    fontFamily = StudioMonoFont,
                     fontWeight = FontWeight.Medium
                 ),
                 cursorBrush = SolidColor(cs.primary),
@@ -509,7 +520,7 @@ fun ExpressiveSearchPill(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Close,
+                    imageVector = StudioIcons.Close,
                     contentDescription = "Clear search",
                     tint = cs.onSurfaceVariant,
                     modifier = Modifier.size(12.dp)
@@ -551,7 +562,7 @@ fun MicroChip(
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = if (monospace) FontFamily.Monospace else FontFamily.SansSerif,
+                fontFamily = if (monospace) StudioMonoFont else StudioBodyFont,
                 fontWeight = if (emphasized) FontWeight.Bold else FontWeight.SemiBold,
                 fontSize = 9.5.sp
             ),
@@ -1059,7 +1070,7 @@ fun ExpressiveSplitButton(
                         trailingIcon = if (opt.selected) {
                             {
                                 Icon(
-                                    imageVector = Icons.Rounded.Check,
+                                    imageVector = StudioIcons.Check,
                                     contentDescription = null,
                                     tint = cs.primary,
                                     modifier = Modifier.size(16.dp)
@@ -1399,7 +1410,7 @@ fun StudioTextField(
                 Text(
                     text = placeholder,
                     style = MaterialTheme.typography.bodyMedium.copy(
-                        fontFamily = if (monospace) FontFamily.Monospace else FontFamily.SansSerif
+                        fontFamily = if (monospace) StudioMonoFont else StudioBodyFont
                     ),
                     color = cs.onSurfaceVariant.copy(alpha = 0.6f),
                     maxLines = 1,
@@ -1413,7 +1424,7 @@ fun StudioTextField(
                 textStyle = TextStyle(
                     color = cs.onSurface,
                     fontSize = 13.sp,
-                    fontFamily = if (monospace) FontFamily.Monospace else FontFamily.SansSerif,
+                    fontFamily = if (monospace) StudioMonoFont else StudioBodyFont,
                     fontWeight = FontWeight.Medium,
                     fontFeatureSettings = "tnum"
                 ),
@@ -1483,7 +1494,7 @@ fun ExpressiveCheckBox(
     ) {
         if (checked) {
             Icon(
-                imageVector = Icons.Rounded.Check,
+                imageVector = StudioIcons.Check,
                 contentDescription = null,
                 tint = cs.onPrimary,
                 modifier = Modifier.size(13.dp)
@@ -1623,7 +1634,7 @@ fun TrackSizeButton(
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = FontFamily.Monospace,
+                fontFamily = StudioMonoFont,
                 fontWeight = FontWeight.SemiBold,
                 fontFeatureSettings = "tnum"
             ),

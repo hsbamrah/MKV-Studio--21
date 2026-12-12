@@ -5,16 +5,15 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.PathBuilder
-import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.dp
 
 /**
- * Lightweight 24dp Lucide-style stroke icons avoiding the 30MB material-icons-extended artifact.
+ * Exact 1:1 Lucide 24dp stroke icon library (2px round-cap vectors) matching the Web Preview.
  */
 object StudioIcons {
 
-    private fun strokeIcon(name: String, block: PathBuilder.() -> Unit): ImageVector =
+    private fun lucideIcon(name: String, vararg paths: String): ImageVector =
         ImageVector.Builder(
             name = name,
             defaultWidth = 24.dp,
@@ -22,392 +21,276 @@ object StudioIcons {
             viewportWidth = 24f,
             viewportHeight = 24f
         ).apply {
-            path(
-                fill = null,
-                stroke = SolidColor(Color.White),
-                strokeLineWidth = 2f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-                pathBuilder = block
-            )
+            paths.forEach { d ->
+                addPath(
+                    pathData = PathParser().parsePathString(d).toNodes(),
+                    fill = null,
+                    stroke = SolidColor(Color.White),
+                    strokeLineWidth = 2f,
+                    strokeLineCap = StrokeCap.Round,
+                    strokeLineJoin = StrokeJoin.Round
+                )
+            }
         }.build()
 
     val FolderOpen: ImageVector by lazy {
-        strokeIcon("FolderOpen") {
-            moveTo(2f, 19f)
-            lineTo(4.4f, 11.4f)
-            curveTo(4.7f, 10.5f, 5.5f, 10f, 6.4f, 10f)
-            horizontalLineTo(20f)
-            curveTo(21.1f, 10f, 21.9f, 11f, 21.6f, 12.1f)
-            lineTo(20f, 19f)
-            curveTo(19.8f, 19.6f, 19.2f, 20f, 18.5f, 20f)
-            horizontalLineTo(3.5f)
-            curveTo(2.7f, 20f, 2f, 19.3f, 2f, 18.5f)
-            verticalLineTo(6f)
-            curveTo(2f, 4.9f, 2.9f, 4f, 4f, 4f)
-            horizontalLineTo(9f)
-            lineTo(11f, 7f)
-            horizontalLineTo(18f)
-            curveTo(19.1f, 7f, 20f, 7.9f, 20f, 9f)
-        }
+        lucideIcon(
+            "FolderOpen",
+            "m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69 0.9l0.81 1.2a2 2 0 0 0 1.67 0.9H18a2 2 0 0 1 2 2v2"
+        )
     }
 
     val Layers: ImageVector by lazy {
-        strokeIcon("Layers") {
-            moveTo(12f, 2f)
-            lineTo(2f, 7f)
-            lineTo(12f, 12f)
-            lineTo(22f, 7f)
-            close()
-            moveTo(2f, 12f)
-            lineTo(12f, 17f)
-            lineTo(22f, 12f)
-            moveTo(2f, 17f)
-            lineTo(12f, 22f)
-            lineTo(22f, 17f)
-        }
+        lucideIcon(
+            "Layers",
+            "M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z",
+            "M2 12a1 1 0 0 0 0.58 0.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12",
+            "M2 17a1 1 0 0 0 0.58 0.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"
+        )
     }
 
     val Download: ImageVector by lazy {
-        strokeIcon("Download") {
-            moveTo(12f, 3f)
-            verticalLineTo(15f)
-            moveTo(7f, 10f)
-            lineTo(12f, 15f)
-            lineTo(17f, 10f)
-            moveTo(4f, 19f)
-            horizontalLineTo(20f)
-        }
+        lucideIcon(
+            "Download",
+            "M12 15V3",
+            "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4",
+            "m7 10 5 5 5-5"
+        )
     }
 
     val Sliders: ImageVector by lazy {
-        strokeIcon("Sliders") {
-            moveTo(4f, 6f)
-            horizontalLineTo(20f)
-            moveTo(4f, 12f)
-            horizontalLineTo(20f)
-            moveTo(4f, 18f)
-            horizontalLineTo(20f)
-            moveTo(9f, 4f)
-            verticalLineTo(8f)
-            moveTo(15f, 10f)
-            verticalLineTo(14f)
-            moveTo(10f, 16f)
-            verticalLineTo(20f)
-        }
+        lucideIcon(
+            "Sliders",
+            "M10 8h4",
+            "M12 21v-9",
+            "M12 8V3",
+            "M17 16h4",
+            "M19 12V3",
+            "M19 21v-5",
+            "M3 14h4",
+            "M5 10V3",
+            "M5 21v-7"
+        )
     }
 
     val Bookmark: ImageVector by lazy {
-        strokeIcon("Bookmark") {
-            moveTo(6f, 4f)
-            curveTo(6f, 3.4f, 6.4f, 3f, 7f, 3f)
-            horizontalLineTo(17f)
-            curveTo(17.6f, 3f, 18f, 3.4f, 18f, 4f)
-            verticalLineTo(21f)
-            lineTo(12f, 17f)
-            lineTo(6f, 21f)
-            close()
-        }
+        lucideIcon(
+            "Bookmark",
+            "m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"
+        )
     }
 
     val Database: ImageVector by lazy {
-        strokeIcon("Database") {
-            moveTo(4f, 6f)
-            curveTo(4f, 4.3f, 7.6f, 3f, 12f, 3f)
-            curveTo(16.4f, 3f, 20f, 4.3f, 20f, 6f)
-            curveTo(20f, 7.7f, 16.4f, 9f, 12f, 9f)
-            curveTo(7.6f, 9f, 4f, 7.7f, 4f, 6f)
-            moveTo(4f, 6f)
-            verticalLineTo(18f)
-            curveTo(4f, 19.7f, 7.6f, 21f, 12f, 21f)
-            curveTo(16.4f, 21f, 20f, 19.7f, 20f, 18f)
-            verticalLineTo(6f)
-            moveTo(4f, 12f)
-            curveTo(4f, 13.7f, 7.6f, 15f, 12f, 15f)
-            curveTo(16.4f, 15f, 20f, 13.7f, 20f, 12f)
-        }
+        lucideIcon(
+            "Database",
+            "M3 5a9 3 0 1 0 18 0a9 3 0 1 0 -18 0",
+            "M3 5V19A9 3 0 0 0 21 19V5",
+            "M3 12A9 3 0 0 0 21 12"
+        )
     }
 
     val Clock: ImageVector by lazy {
-        strokeIcon("Clock") {
-            moveTo(12f, 2f)
-            curveTo(17.5f, 2f, 22f, 6.5f, 22f, 12f)
-            curveTo(22f, 17.5f, 17.5f, 22f, 12f, 22f)
-            curveTo(6.5f, 22f, 2f, 17.5f, 2f, 12f)
-            curveTo(2f, 6.5f, 6.5f, 2f, 12f, 2f)
-            moveTo(12f, 7f)
-            verticalLineTo(12f)
-            lineTo(15.5f, 14f)
-        }
+        lucideIcon(
+            "Clock",
+            "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0",
+            "M12 6v6l4 2"
+        )
     }
 
     val Video: ImageVector by lazy {
-        strokeIcon("Video") {
-            moveTo(3f, 7f)
-            curveTo(3f, 5.9f, 3.9f, 5f, 5f, 5f)
-            horizontalLineTo(14f)
-            curveTo(15.1f, 5f, 16f, 5.9f, 16f, 7f)
-            verticalLineTo(17f)
-            curveTo(16f, 18.1f, 15.1f, 19f, 14f, 19f)
-            horizontalLineTo(5f)
-            curveTo(3.9f, 19f, 3f, 18.1f, 3f, 17f)
-            close()
-            moveTo(16f, 10f)
-            lineTo(21f, 7f)
-            verticalLineTo(17f)
-            lineTo(16f, 14f)
-        }
+        lucideIcon(
+            "Video",
+            "M4 22h14a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v4",
+            "M14 2v4a2 2 0 0 0 2 2h4",
+            "M3 12h6a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1z",
+            "m10 13.843 3.033-1.755a0.645 0.645 0 0 1 0.967 0.56v4.704a0.645 0.645 0 0 1-0.967 0.56L10 16.157"
+        )
     }
 
     val Audio: ImageVector by lazy {
-        strokeIcon("Audio") {
-            moveTo(9f, 17f)
-            verticalLineTo(5f)
-            lineTo(20f, 3f)
-            verticalLineTo(15f)
-            moveTo(9f, 17f)
-            curveTo(9f, 18.65f, 7.65f, 20f, 6f, 20f)
-            curveTo(4.35f, 20f, 3f, 18.65f, 3f, 17f)
-            curveTo(3f, 15.35f, 4.35f, 14f, 6f, 14f)
-            curveTo(7.65f, 14f, 9f, 15.35f, 9f, 17f)
-            close()
-            moveTo(20f, 15f)
-            curveTo(20f, 16.65f, 18.65f, 18f, 17f, 18f)
-            curveTo(15.35f, 18f, 14f, 16.65f, 14f, 15f)
-            curveTo(14f, 13.35f, 15.35f, 12f, 17f, 12f)
-            curveTo(18.65f, 12f, 20f, 13.35f, 20f, 15f)
-            close()
-        }
+        lucideIcon(
+            "Audio",
+            "M17.5 22h0.5a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v3",
+            "M14 2v4a2 2 0 0 0 2 2h4",
+            "M2 19a2 2 0 1 1 4 0v1a2 2 0 1 1-4 0v-4a6 6 0 0 1 12 0v4a2 2 0 1 1-4 0v-1a2 2 0 1 1 4 0"
+        )
     }
 
     val Subtitles: ImageVector by lazy {
-        strokeIcon("Subtitles") {
-            moveTo(3f, 6f)
-            curveTo(3f, 4.9f, 3.9f, 4f, 5f, 4f)
-            horizontalLineTo(19f)
-            curveTo(20.1f, 4f, 21f, 4.9f, 21f, 6f)
-            verticalLineTo(18f)
-            curveTo(21f, 19.1f, 20.1f, 20f, 19f, 20f)
-            horizontalLineTo(5f)
-            curveTo(3.9f, 20f, 3f, 19.1f, 3f, 18f)
-            close()
-            moveTo(7f, 12f)
-            horizontalLineTo(11f)
-            moveTo(14f, 12f)
-            horizontalLineTo(17f)
-            moveTo(7f, 16f)
-            horizontalLineTo(15f)
-        }
+        lucideIcon(
+            "Subtitles",
+            "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z",
+            "M7 15h4",
+            "M15 15h2",
+            "M7 11h2",
+            "M13 11h4"
+        )
     }
 
     val Paperclip: ImageVector by lazy {
-        strokeIcon("Paperclip") {
-            moveTo(21.4f, 11.1f)
-            lineTo(12.2f, 20.3f)
-            curveTo(9.9f, 22.6f, 6.2f, 22.6f, 3.9f, 20.3f)
-            curveTo(1.6f, 18f, 1.6f, 14.3f, 3.9f, 12f)
-            lineTo(13.1f, 2.8f)
-            curveTo(14.6f, 1.3f, 17f, 1.3f, 18.5f, 2.8f)
-            curveTo(20f, 4.3f, 20f, 6.7f, 18.5f, 8.2f)
-            lineTo(9.3f, 17.4f)
-            curveTo(8.5f, 18.2f, 7.2f, 18.2f, 6.4f, 17.4f)
-            curveTo(5.6f, 16.6f, 5.6f, 15.3f, 6.4f, 14.5f)
-            lineTo(14.9f, 6f)
-        }
+        lucideIcon(
+            "Paperclip",
+            "m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"
+        )
     }
 
     val Zap: ImageVector by lazy {
-        strokeIcon("Zap") {
-            moveTo(13f, 2f)
-            lineTo(4f, 14f)
-            horizontalLineTo(12f)
-            lineTo(11f, 22f)
-            lineTo(20f, 10f)
-            horizontalLineTo(12f)
-            close()
-        }
+        lucideIcon(
+            "Zap",
+            "M4 14a1 1 0 0 1-0.78-1.63l9.9-10.2a0.5 0.5 0 0 1 0.86 0.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 0.78 1.63l-9.9 10.2a0.5 0.5 0 0 1-0.86-0.46l1.92-6.02A1 1 0 0 0 11 14z"
+        )
     }
 
     val Code: ImageVector by lazy {
-        strokeIcon("Code") {
-            moveTo(16f, 18f)
-            lineTo(22f, 12f)
-            lineTo(16f, 6f)
-            moveTo(8f, 6f)
-            lineTo(2f, 12f)
-            lineTo(8f, 18f)
-        }
+        lucideIcon("Code", "m16 18 6-6-6-6", "m8 6-6 6 6 6")
     }
 
     val ChevronRight: ImageVector by lazy {
-        strokeIcon("ChevronRight") {
-            moveTo(9f, 6f)
-            lineTo(15f, 12f)
-            lineTo(9f, 18f)
-        }
+        lucideIcon("ChevronRight", "m9 18 6-6-6-6")
     }
 
     val ChevronDown: ImageVector by lazy {
-        strokeIcon("ChevronDown") {
-            moveTo(6f, 9f)
-            lineTo(12f, 15f)
-            lineTo(18f, 9f)
-        }
+        lucideIcon("ChevronDown", "m6 9 6 6 6-6")
     }
 
     val Upload: ImageVector by lazy {
-        strokeIcon("Upload") {
-            moveTo(12f, 15f)
-            verticalLineTo(3f)
-            moveTo(7f, 8f)
-            lineTo(12f, 3f)
-            lineTo(17f, 8f)
-            moveTo(4f, 19f)
-            horizontalLineTo(20f)
-        }
+        lucideIcon(
+            "Upload",
+            "M12 3v12",
+            "m17 8-5-5-5 5",
+            "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"
+        )
     }
 
     val Link: ImageVector by lazy {
-        strokeIcon("Link") {
-            moveTo(10f, 13f)
-            curveTo(11f, 14.3f, 13f, 14.4f, 14.2f, 13.2f)
-            lineTo(17.2f, 10.2f)
-            curveTo(18.6f, 8.8f, 18.6f, 6.5f, 17.2f, 5.1f)
-            curveTo(15.8f, 3.7f, 13.5f, 3.7f, 12.1f, 5.1f)
-            lineTo(10.5f, 6.7f)
-            moveTo(14f, 11f)
-            curveTo(13f, 9.7f, 11f, 9.6f, 9.8f, 10.8f)
-            lineTo(6.8f, 13.8f)
-            curveTo(5.4f, 15.2f, 5.4f, 17.5f, 6.8f, 18.9f)
-            curveTo(8.2f, 20.3f, 10.5f, 20.3f, 11.9f, 18.9f)
-            lineTo(13.5f, 17.3f)
-        }
+        lucideIcon(
+            "Link",
+            "M9 17H7A5 5 0 0 1 7 7h2",
+            "M15 7h2a5 5 0 1 1 0 10h-2",
+            "M8 12h8"
+        )
     }
 
     val Info: ImageVector by lazy {
-        strokeIcon("Info") {
-            moveTo(12f, 2f)
-            curveTo(17.5f, 2f, 22f, 6.5f, 22f, 12f)
-            curveTo(22f, 17.5f, 17.5f, 22f, 12f, 22f)
-            curveTo(6.5f, 22f, 2f, 17.5f, 2f, 12f)
-            curveTo(2f, 6.5f, 6.5f, 2f, 12f, 2f)
-            moveTo(12f, 16f)
-            verticalLineTo(12f)
-            moveTo(12f, 8f)
-            horizontalLineTo(12.01f)
-        }
+        lucideIcon(
+            "Info",
+            "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0",
+            "M12 16v-4",
+            "M12 8h0.01"
+        )
     }
 
     val Image: ImageVector by lazy {
-        strokeIcon("Image") {
-            moveTo(5f, 3f)
-            horizontalLineTo(19f)
-            curveTo(20.1f, 3f, 21f, 3.9f, 21f, 5f)
-            verticalLineTo(19f)
-            curveTo(21f, 20.1f, 20.1f, 21f, 19f, 21f)
-            horizontalLineTo(5f)
-            curveTo(3.9f, 21f, 3f, 20.1f, 3f, 19f)
-            verticalLineTo(5f)
-            curveTo(3f, 3.9f, 3.9f, 3f, 5f, 3f)
-            close()
-            moveTo(9f, 9f)
-            curveTo(9.55f, 9f, 10f, 8.55f, 10f, 8f)
-            curveTo(10f, 7.45f, 9.55f, 7f, 9f, 7f)
-            curveTo(8.45f, 7f, 8f, 7.45f, 8f, 8f)
-            curveTo(8f, 8.55f, 8.45f, 9f, 9f, 9f)
-            close()
-            moveTo(21f, 15f)
-            lineTo(16f, 10f)
-            lineTo(5f, 21f)
-        }
+        lucideIcon(
+            "Image",
+            "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z",
+            "M7 9a2 2 0 1 0 4 0a2 2 0 1 0 -4 0",
+            "m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"
+        )
     }
 
     val Settings: ImageVector by lazy {
-        strokeIcon("Settings") {
-            moveTo(12f, 15f)
-            curveTo(13.66f, 15f, 15f, 13.66f, 15f, 12f)
-            curveTo(15f, 10.34f, 13.66f, 9f, 12f, 9f)
-            curveTo(10.34f, 9f, 9f, 10.34f, 9f, 12f)
-            curveTo(9f, 13.66f, 10.34f, 15f, 12f, 15f)
-            close()
-            moveTo(12f, 3f)
-            verticalLineTo(5f)
-            moveTo(12f, 19f)
-            verticalLineTo(21f)
-            moveTo(3f, 12f)
-            horizontalLineTo(5f)
-            moveTo(19f, 12f)
-            horizontalLineTo(21f)
-            moveTo(5.64f, 5.64f)
-            lineTo(7.05f, 7.05f)
-            moveTo(16.95f, 16.95f)
-            lineTo(18.36f, 18.36f)
-            moveTo(18.36f, 5.64f)
-            lineTo(16.95f, 7.05f)
-            moveTo(7.05f, 16.95f)
-            lineTo(5.64f, 18.36f)
-        }
+        lucideIcon(
+            "Settings",
+            "M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915",
+            "M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"
+        )
     }
 
     val Copy: ImageVector by lazy {
-        strokeIcon("Copy") {
-            moveTo(9f, 9f)
-            horizontalLineTo(19f)
-            curveTo(20.1f, 9f, 21f, 9.9f, 21f, 11f)
-            verticalLineTo(19f)
-            curveTo(21f, 20.1f, 20.1f, 21f, 19f, 21f)
-            horizontalLineTo(9f)
-            curveTo(7.9f, 21f, 7f, 20.1f, 7f, 19f)
-            verticalLineTo(11f)
-            curveTo(7f, 9.9f, 7.9f, 9f, 9f, 9f)
-            close()
-            moveTo(5f, 15f)
-            horizontalLineTo(4f)
-            curveTo(2.9f, 15f, 2f, 14.1f, 2f, 13f)
-            verticalLineTo(5f)
-            curveTo(2f, 3.9f, 2.9f, 3f, 4f, 3f)
-            horizontalLineTo(12f)
-            curveTo(13.1f, 3f, 14f, 3.9f, 14f, 5f)
-            verticalLineTo(6f)
-        }
+        lucideIcon(
+            "Copy",
+            "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2z",
+            "M4 16c-1.1 0-2-0.9-2-2V4c0-1.1 0.9-2 2-2h10c1.1 0 2 0.9 2 2"
+        )
     }
 
     val History: ImageVector by lazy {
-        strokeIcon("History") {
-            moveTo(3f, 12f)
-            curveTo(3f, 7.03f, 7.03f, 3f, 12f, 3f)
-            curveTo(16.97f, 3f, 21f, 7.03f, 21f, 12f)
-            curveTo(21f, 16.97f, 16.97f, 21f, 12f, 21f)
-            curveTo(8.7f, 21f, 5.82f, 19.22f, 4.26f, 16.56f)
-            moveTo(3f, 7f)
-            verticalLineTo(12f)
-            horizontalLineTo(8f)
-            moveTo(12f, 7f)
-            verticalLineTo(12f)
-            lineTo(15f, 14f)
-        }
+        lucideIcon(
+            "History",
+            "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8",
+            "M3 3v5h5",
+            "M12 7v5l4 2"
+        )
     }
 
     val Terminal: ImageVector by lazy {
-        strokeIcon("Terminal") {
-            moveTo(4f, 17f)
-            lineTo(10f, 11f)
-            lineTo(4f, 5f)
-            moveTo(12f, 19f)
-            horizontalLineTo(20f)
-        }
+        lucideIcon("Terminal", "M12 19h8", "m4 17 6-6-6-6")
     }
 
     val Scissors: ImageVector by lazy {
-        strokeIcon("Scissors") {
-            moveTo(6f, 6f)
-            lineTo(18f, 18f)
-            moveTo(18f, 6f)
-            lineTo(6f, 18f)
-            moveTo(4f, 6f)
-            horizontalLineTo(8f)
-            moveTo(16f, 18f)
-            horizontalLineTo(20f)
-        }
+        lucideIcon(
+            "Scissors",
+            "M3 6a3 3 0 1 0 6 0a3 3 0 1 0 -6 0",
+            "M8.12 8.12 12 12",
+            "M20 4 8.12 15.88",
+            "M3 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0",
+            "M14.8 14.8 20 20"
+        )
+    }
+
+    val Play: ImageVector by lazy {
+        lucideIcon(
+            "Play",
+            "M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 0.003 3.458l-12 7A2 2 0 0 1 5 19z"
+        )
+    }
+
+    val Plus: ImageVector by lazy {
+        lucideIcon("Plus", "M5 12h14", "M12 5v14")
+    }
+
+    val Close: ImageVector by lazy {
+        lucideIcon("Close", "M18 6 6 18", "m6 6 12 12")
+    }
+
+    val Check: ImageVector by lazy {
+        lucideIcon("Check", "M20 6 9 17l-5-5")
+    }
+
+    val Trash: ImageVector by lazy {
+        lucideIcon(
+            "Trash",
+            "M10 11v6",
+            "M14 11v6",
+            "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6",
+            "M3 6h18",
+            "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
+        )
+    }
+
+    val Search: ImageVector by lazy {
+        lucideIcon(
+            "Search",
+            "m21 21-4.34-4.34",
+            "M3 11a8 8 0 1 0 16 0a8 8 0 1 0 -16 0"
+        )
+    }
+
+    val ArrowUp: ImageVector by lazy {
+        lucideIcon("ArrowUp", "m5 12 7-7 7 7", "M12 19V5")
+    }
+
+    val ArrowDown: ImageVector by lazy {
+        lucideIcon("ArrowDown", "M12 5v14", "m19 12-7 7-7-7")
+    }
+
+    val Refresh: ImageVector by lazy {
+        lucideIcon(
+            "Refresh",
+            "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8",
+            "M21 3v5h-5",
+            "M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16",
+            "M8 16H3v5"
+        )
+    }
+
+    val Warning: ImageVector by lazy {
+        lucideIcon(
+            "Warning",
+            "m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3",
+            "M12 9v4",
+            "M12 17h0.01"
+        )
     }
 }

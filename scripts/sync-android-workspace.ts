@@ -2,10 +2,11 @@ import fs from 'fs';
 import path from 'path';
 import JSZip from 'jszip';
 import { DEFAULT_PACKAGE_CONFIG } from '../src/types/mkv';
-import { generateFullAndroidProject } from '../src/generators/projectBundler';
+import { ANDROID_FONT_FILES, generateFullAndroidProject } from '../src/generators/projectBundler';
 
 const WORKSPACE_ROOT = process.cwd();
 const PACKAGE_DIR = path.join(WORKSPACE_ROOT, 'android-package');
+const FONTS_SRC_DIR = path.join(WORKSPACE_ROOT, 'public', 'android-fonts');
 const MANIFEST_PATH = path.join(PACKAGE_DIR, '.synced-files.json');
 
 const BASE_WEB_GITIGNORE = [
@@ -99,6 +100,21 @@ async function syncAndroidWorkspace() {
     }
   }
 
+  // 2. Sync bundled TTF fonts (Plus Jakarta Sans, DM Sans, JetBrains Mono) into app/src/main/res/font/
+  const fontBuffers: { relPath: string; data: Buffer }[] = [];
+  for (const fontFile of ANDROID_FONT_FILES) {
+    const srcFont = path.join(FONTS_SRC_DIR, fontFile);
+    if (fs.existsSync(srcFont)) {
+      const data = fs.readFileSync(srcFont);
+      const relPath = `app/src/main/res/font/${fontFile}`;
+      nextRelativePaths.push(relPath);
+      fontBuffers.push({ relPath, data });
+      if (writeIfChanged(path.join(WORKSPACE_ROOT, relPath), data)) {
+        writtenCount++;
+      }
+    }
+  }
+
   // Prune any previously synced files that are no longer part of the generated project
   const nextSet = new Set(nextRelativePaths);
   for (const oldRel of previousPaths) {
@@ -110,12 +126,18 @@ async function syncAndroidWorkspace() {
     }
   }
 
-  // 2. Build the standalone ZIP archive into android-package/ so the ZIP itself
+  // 3. Build the standalone ZIP archive into android-package/ so the ZIP itself
   // also syncs directly to GitHub alongside the unpacked Android sources.
   const zip = new JSZip();
   for (const file of files) {
     zip.file(file.path, file.content, {
       unixPermissions: file.executable ? '755' : '644',
+      date: new Date('2026-01-01T00:00:00.000Z'),
+    });
+  }
+  for (const font of fontBuffers) {
+    zip.file(font.relPath, font.data, {
+      unixPermissions: '644',
       date: new Date('2026-01-01T00:00:00.000Z'),
     });
   }
@@ -149,7 +171,7 @@ async function syncAndroidWorkspace() {
   writeIfChanged(MANIFEST_PATH, `${JSON.stringify(nextRelativePaths.sort(), null, 2)}\n`);
 
   console.log(
-    `[sync-android] Synced ${nextRelativePaths.length} Android files + android-package/${zipFileName} (${(
+    `[sync-android] Synced ${nextRelativePaths.length} Android files (${fontBuffers.length} fonts) + android-package/${zipFileName} (${(
       zipBuffer.length / 1024
     ).toFixed(1)} KB, ${writtenCount} updated).`
   );

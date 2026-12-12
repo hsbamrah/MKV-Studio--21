@@ -13,15 +13,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -29,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import com.mkvstudio.android.ui.components.*
 import com.mkvstudio.android.ui.theme.ExpressiveMotion
 import com.mkvstudio.android.ui.theme.LocalStreamPalette
+import com.mkvstudio.android.ui.theme.StudioMonoFont
 import com.mkvstudio.android.viewmodel.MkvStudioUiState
 import java.util.Locale
 
@@ -146,7 +143,7 @@ fun ChapterEditorScreen(
                             Text(
                                 text = "${state.chapters.size} markers · ${formatDuration(timelineTotalSec)}",
                                 style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = StudioMonoFont,
                                 color = cs.onSurfaceVariant
                             )
                         }
@@ -221,7 +218,7 @@ fun ChapterEditorScreen(
                                         Text(
                                             text = "${ch.startTime} → ${ch.endTime}",
                                             style = MaterialTheme.typography.labelSmall,
-                                            fontFamily = FontFamily.Monospace,
+                                            fontFamily = StudioMonoFont,
                                             color = cs.onPrimaryContainer.copy(alpha = 0.82f)
                                         )
                                     }
@@ -337,7 +334,7 @@ fun ChapterEditorScreen(
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.Add, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(16.dp))
+                        Icon(StudioIcons.Plus, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Add Chapter",
@@ -380,7 +377,7 @@ fun ChapterEditorScreen(
                         Text(
                             text = "${ch.startTime} → ${ch.endTime} · ${ch.language.uppercase()}",
                             style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = StudioMonoFont,
                             color = cs.onSurfaceVariant
                         )
                     }
@@ -388,7 +385,7 @@ fun ChapterEditorScreen(
                         onClick = { onRemoveChapter(ch.uid) },
                         modifier = Modifier.size(28.dp)
                     ) {
-                        Icon(Icons.Rounded.Delete, "Delete chapter", tint = cs.error, modifier = Modifier.size(16.dp))
+                        Icon(StudioIcons.Trash, "Delete chapter", tint = cs.error, modifier = Modifier.size(15.dp))
                     }
                 }
             }

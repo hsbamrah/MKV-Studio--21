@@ -21,7 +21,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -30,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mkvstudio.android.ui.components.*
 import com.mkvstudio.android.ui.theme.LocalStreamPalette
+import com.mkvstudio.android.ui.theme.StudioMonoFont
 import com.mkvstudio.android.viewmodel.MkvStudioUiState
 
 @Composable
@@ -207,14 +207,14 @@ fun InspectorScreen(
             if (viewMode == "json") {
                 Text(
                     text = coloredJson,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = StudioMonoFont,
                     fontSize = 11.sp,
                     lineHeight = 16.sp
                 )
             } else {
                 Text(
                     text = filteredTextPair.first,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = StudioMonoFont,
                     fontSize = 11.sp,
                     lineHeight = 16.sp,
                     color = cs.onSurface

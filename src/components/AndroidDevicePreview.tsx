@@ -78,6 +78,16 @@ const QUICK_LANGS = ['eng', 'jpn', 'hin', 'tam', 'tel', 'spa', 'fre', 'ger', 'ko
 
 const CHANGELOG_ITEMS = [
   {
+    version: 'v1.5.1',
+    title: 'Web Preview Visual Parity (Fonts & Lucide Icons)',
+    bullets: [
+      'Bundled Plus Jakarta Sans, DM Sans & JetBrains Mono fonts offline in APK',
+      '100% exact 2px Lucide stroke icons across all tabs, buttons, and sheets',
+      'Matched dual-tone M-Stream logo, rotated diamond badges & Amethyst palette',
+      'Aligned Floating Pill Action Toolbar & Welcome Canvas capability chips',
+    ],
+  },
+  {
     version: 'v1.5.0',
     title: 'Complete Material 3 Expressive Edition',
     bullets: [
@@ -516,8 +526,8 @@ function parseTsSeconds(ts: string): number {
 
 export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
   appName,
-  versionName = '1.5.0',
-  versionCode = 6,
+  versionName = '1.5.1',
+  versionCode = 7,
   mkvToolNixVersion = '104.0',
   seedTheme,
   darkMode,

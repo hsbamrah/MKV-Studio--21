@@ -10,6 +10,7 @@ export function generateAndroidComposeUi(config: AndroidPackageConfig): Generate
   const base = `app/src/main/java/${pkgPath}`;
   const cobalt = EXPRESSIVE_PALETTES.cobalt;
   const emerald = EXPRESSIVE_PALETTES.emerald;
+  const amethyst = EXPRESSIVE_PALETTES.amethyst;
 
   const appClassKt = `package ${pkg}
 
@@ -63,12 +64,34 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ${pkg}.R
 import ${pkg}.data.model.AppAccentPalette
 import ${pkg}.data.model.AppThemeMode
+
+val StudioDisplayFont = FontFamily(
+    Font(R.font.plus_jakarta_sans_semibold, FontWeight.SemiBold),
+    Font(R.font.plus_jakarta_sans_bold, FontWeight.Bold),
+    Font(R.font.plus_jakarta_sans_extrabold, FontWeight.ExtraBold)
+)
+
+val StudioBodyFont = FontFamily(
+    Font(R.font.dm_sans_regular, FontWeight.Normal),
+    Font(R.font.dm_sans_medium, FontWeight.Medium),
+    Font(R.font.dm_sans_semibold, FontWeight.SemiBold),
+    Font(R.font.dm_sans_bold, FontWeight.Bold)
+)
+
+val StudioMonoFont = FontFamily(
+    Font(R.font.jetbrains_mono_regular, FontWeight.Normal),
+    Font(R.font.jetbrains_mono_regular, FontWeight.Medium),
+    Font(R.font.jetbrains_mono_semibold, FontWeight.SemiBold),
+    Font(R.font.jetbrains_mono_semibold, FontWeight.Bold)
+)
 
 /**
  * Material 3 Expressive motion physics: spatial springs carry slight playful overshoot,
@@ -166,8 +189,8 @@ private val CobaltDarkColors = darkColorScheme(
     surfaceContainer = Color(0xFF19212E),
     surfaceContainerHigh = Color(0xFF212B3B),
     surfaceContainerHighest = Color(0xFF2B374B),
-    onSurface = Color(0xFFE6ECF5),
-    onSurfaceVariant = Color(0xFF9BA8BE),
+    onSurface = ${hexToKotlinColor(cobalt.dark.onSurface)},
+    onSurfaceVariant = ${hexToKotlinColor(cobalt.dark.onSurfaceVariant)},
     outlineVariant = Color(0xFF334157),
     error = Color(0xFFFFB4AB),
     onError = Color(0xFF690005),
@@ -237,24 +260,24 @@ private val CrimsonLightColors = CobaltLightColors.copy(
     tertiary = Color(0xFF835418)
 )
 
-private val AmberDarkColors = CobaltDarkColors.copy(
-    primary = Color(0xFFFFC95C),
-    onPrimary = Color(0xFF452B00),
-    primaryContainer = Color(0xFF644000),
-    onPrimaryContainer = Color(0xFFFFE0A6),
-    secondaryContainer = Color(0xFF53452E),
-    onSecondaryContainer = Color(0xFFF5E0BB),
-    tertiary = Color(0xFF9CD4A3)
+private val AmethystDarkColors = CobaltDarkColors.copy(
+    primary = ${hexToKotlinColor(amethyst.dark.primary)},
+    onPrimary = ${hexToKotlinColor(amethyst.dark.onPrimary)},
+    primaryContainer = ${hexToKotlinColor(amethyst.dark.primaryContainer)},
+    onPrimaryContainer = ${hexToKotlinColor(amethyst.dark.onPrimaryContainer)},
+    secondaryContainer = ${hexToKotlinColor(amethyst.dark.secondaryContainer)},
+    onSecondaryContainer = ${hexToKotlinColor(amethyst.dark.onSecondaryContainer)},
+    tertiary = ${hexToKotlinColor(amethyst.dark.tertiary)}
 )
 
-private val AmberLightColors = CobaltLightColors.copy(
-    primary = Color(0xFF8A5A00),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFFFE0A6),
-    onPrimaryContainer = Color(0xFF2C1900),
-    secondaryContainer = Color(0xFFF2E2C4),
-    onSecondaryContainer = Color(0xFF281D0A),
-    tertiary = Color(0xFF33683E)
+private val AmethystLightColors = CobaltLightColors.copy(
+    primary = ${hexToKotlinColor(amethyst.light.primary)},
+    onPrimary = ${hexToKotlinColor(amethyst.light.onPrimary)},
+    primaryContainer = ${hexToKotlinColor(amethyst.light.primaryContainer)},
+    onPrimaryContainer = ${hexToKotlinColor(amethyst.light.onPrimaryContainer)},
+    secondaryContainer = ${hexToKotlinColor(amethyst.light.secondaryContainer)},
+    onSecondaryContainer = ${hexToKotlinColor(amethyst.light.onSecondaryContainer)},
+    tertiary = ${hexToKotlinColor(amethyst.light.tertiary)}
 )
 
 private fun ColorScheme.asOled(): ColorScheme = copy(
@@ -277,67 +300,67 @@ val ExpressiveShapes = Shapes(
 
 val ExpressiveTypography = Typography(
     displaySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = StudioDisplayFont,
         fontWeight = FontWeight.ExtraBold,
-        fontSize = 25.sp,
-        lineHeight = 31.sp,
-        letterSpacing = (-0.6).sp,
-        fontFeatureSettings = "tnum"
-    ),
-    headlineMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.ExtraBold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
+        fontSize = 23.sp,
+        lineHeight = 29.sp,
         letterSpacing = (-0.5).sp,
         fontFeatureSettings = "tnum"
     ),
-    titleLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+    headlineMedium = TextStyle(
+        fontFamily = StudioDisplayFont,
         fontWeight = FontWeight.ExtraBold,
-        fontSize = 18.sp,
-        lineHeight = 24.sp,
-        letterSpacing = (-0.3).sp,
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
+        letterSpacing = (-0.4).sp,
+        fontFeatureSettings = "tnum"
+    ),
+    titleLarge = TextStyle(
+        fontFamily = StudioDisplayFont,
+        fontWeight = FontWeight.Bold,
+        fontSize = 17.sp,
+        lineHeight = 22.sp,
+        letterSpacing = (-0.25).sp,
         fontFeatureSettings = "tnum"
     ),
     titleMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = StudioBodyFont,
         fontWeight = FontWeight.Bold,
-        fontSize = 14.5.sp,
-        lineHeight = 20.sp,
-        letterSpacing = (-0.15).sp,
+        fontSize = 14.sp,
+        lineHeight = 19.sp,
+        letterSpacing = (-0.12).sp,
         fontFeatureSettings = "tnum"
     ),
     bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = StudioBodyFont,
         fontWeight = FontWeight.Normal,
         fontSize = 13.sp,
         lineHeight = 18.sp,
         fontFeatureSettings = "tnum"
     ),
     bodySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = StudioBodyFont,
         fontWeight = FontWeight.Normal,
         fontSize = 11.5.sp,
         lineHeight = 16.sp,
         fontFeatureSettings = "tnum"
     ),
     labelLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = StudioBodyFont,
         fontWeight = FontWeight.Bold,
-        fontSize = 13.sp,
-        lineHeight = 17.sp,
+        fontSize = 12.5.sp,
+        lineHeight = 16.sp,
         fontFeatureSettings = "tnum"
     ),
     labelMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = StudioBodyFont,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 11.5.sp,
-        lineHeight = 15.sp,
+        fontSize = 11.sp,
+        lineHeight = 14.5.sp,
         fontFeatureSettings = "tnum"
     ),
     labelSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = StudioBodyFont,
         fontWeight = FontWeight.Medium,
         fontSize = 10.sp,
         lineHeight = 13.sp,
@@ -369,7 +392,7 @@ fun MkvStudioTheme(
         }
         accentPalette == AppAccentPalette.EMERALD -> if (useDark) EmeraldDarkColors else EmeraldLightColors
         accentPalette == AppAccentPalette.CRIMSON -> if (useDark) CrimsonDarkColors else CrimsonLightColors
-        accentPalette == AppAccentPalette.AMBER -> if (useDark) AmberDarkColors else AmberLightColors
+        accentPalette == AppAccentPalette.AMETHYST -> if (useDark) AmethystDarkColors else AmethystLightColors
         else -> if (useDark) CobaltDarkColors else CobaltLightColors
     }
 
@@ -397,16 +420,15 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.PathBuilder
-import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.dp
 
 /**
- * Lightweight 24dp Lucide-style stroke icons avoiding the 30MB material-icons-extended artifact.
+ * Exact 1:1 Lucide 24dp stroke icon library (2px round-cap vectors) matching the Web Preview.
  */
 object StudioIcons {
 
-    private fun strokeIcon(name: String, block: PathBuilder.() -> Unit): ImageVector =
+    private fun lucideIcon(name: String, vararg paths: String): ImageVector =
         ImageVector.Builder(
             name = name,
             defaultWidth = 24.dp,
@@ -414,393 +436,277 @@ object StudioIcons {
             viewportWidth = 24f,
             viewportHeight = 24f
         ).apply {
-            path(
-                fill = null,
-                stroke = SolidColor(Color.White),
-                strokeLineWidth = 2f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-                pathBuilder = block
-            )
+            paths.forEach { d ->
+                addPath(
+                    pathData = PathParser().parsePathString(d).toNodes(),
+                    fill = null,
+                    stroke = SolidColor(Color.White),
+                    strokeLineWidth = 2f,
+                    strokeLineCap = StrokeCap.Round,
+                    strokeLineJoin = StrokeJoin.Round
+                )
+            }
         }.build()
 
     val FolderOpen: ImageVector by lazy {
-        strokeIcon("FolderOpen") {
-            moveTo(2f, 19f)
-            lineTo(4.4f, 11.4f)
-            curveTo(4.7f, 10.5f, 5.5f, 10f, 6.4f, 10f)
-            horizontalLineTo(20f)
-            curveTo(21.1f, 10f, 21.9f, 11f, 21.6f, 12.1f)
-            lineTo(20f, 19f)
-            curveTo(19.8f, 19.6f, 19.2f, 20f, 18.5f, 20f)
-            horizontalLineTo(3.5f)
-            curveTo(2.7f, 20f, 2f, 19.3f, 2f, 18.5f)
-            verticalLineTo(6f)
-            curveTo(2f, 4.9f, 2.9f, 4f, 4f, 4f)
-            horizontalLineTo(9f)
-            lineTo(11f, 7f)
-            horizontalLineTo(18f)
-            curveTo(19.1f, 7f, 20f, 7.9f, 20f, 9f)
-        }
+        lucideIcon(
+            "FolderOpen",
+            "m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69 0.9l0.81 1.2a2 2 0 0 0 1.67 0.9H18a2 2 0 0 1 2 2v2"
+        )
     }
 
     val Layers: ImageVector by lazy {
-        strokeIcon("Layers") {
-            moveTo(12f, 2f)
-            lineTo(2f, 7f)
-            lineTo(12f, 12f)
-            lineTo(22f, 7f)
-            close()
-            moveTo(2f, 12f)
-            lineTo(12f, 17f)
-            lineTo(22f, 12f)
-            moveTo(2f, 17f)
-            lineTo(12f, 22f)
-            lineTo(22f, 17f)
-        }
+        lucideIcon(
+            "Layers",
+            "M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z",
+            "M2 12a1 1 0 0 0 0.58 0.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12",
+            "M2 17a1 1 0 0 0 0.58 0.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"
+        )
     }
 
     val Download: ImageVector by lazy {
-        strokeIcon("Download") {
-            moveTo(12f, 3f)
-            verticalLineTo(15f)
-            moveTo(7f, 10f)
-            lineTo(12f, 15f)
-            lineTo(17f, 10f)
-            moveTo(4f, 19f)
-            horizontalLineTo(20f)
-        }
+        lucideIcon(
+            "Download",
+            "M12 15V3",
+            "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4",
+            "m7 10 5 5 5-5"
+        )
     }
 
     val Sliders: ImageVector by lazy {
-        strokeIcon("Sliders") {
-            moveTo(4f, 6f)
-            horizontalLineTo(20f)
-            moveTo(4f, 12f)
-            horizontalLineTo(20f)
-            moveTo(4f, 18f)
-            horizontalLineTo(20f)
-            moveTo(9f, 4f)
-            verticalLineTo(8f)
-            moveTo(15f, 10f)
-            verticalLineTo(14f)
-            moveTo(10f, 16f)
-            verticalLineTo(20f)
-        }
+        lucideIcon(
+            "Sliders",
+            "M10 8h4",
+            "M12 21v-9",
+            "M12 8V3",
+            "M17 16h4",
+            "M19 12V3",
+            "M19 21v-5",
+            "M3 14h4",
+            "M5 10V3",
+            "M5 21v-7"
+        )
     }
 
     val Bookmark: ImageVector by lazy {
-        strokeIcon("Bookmark") {
-            moveTo(6f, 4f)
-            curveTo(6f, 3.4f, 6.4f, 3f, 7f, 3f)
-            horizontalLineTo(17f)
-            curveTo(17.6f, 3f, 18f, 3.4f, 18f, 4f)
-            verticalLineTo(21f)
-            lineTo(12f, 17f)
-            lineTo(6f, 21f)
-            close()
-        }
+        lucideIcon(
+            "Bookmark",
+            "m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"
+        )
     }
 
     val Database: ImageVector by lazy {
-        strokeIcon("Database") {
-            moveTo(4f, 6f)
-            curveTo(4f, 4.3f, 7.6f, 3f, 12f, 3f)
-            curveTo(16.4f, 3f, 20f, 4.3f, 20f, 6f)
-            curveTo(20f, 7.7f, 16.4f, 9f, 12f, 9f)
-            curveTo(7.6f, 9f, 4f, 7.7f, 4f, 6f)
-            moveTo(4f, 6f)
-            verticalLineTo(18f)
-            curveTo(4f, 19.7f, 7.6f, 21f, 12f, 21f)
-            curveTo(16.4f, 21f, 20f, 19.7f, 20f, 18f)
-            verticalLineTo(6f)
-            moveTo(4f, 12f)
-            curveTo(4f, 13.7f, 7.6f, 15f, 12f, 15f)
-            curveTo(16.4f, 15f, 20f, 13.7f, 20f, 12f)
-        }
+        lucideIcon(
+            "Database",
+            "M3 5a9 3 0 1 0 18 0a9 3 0 1 0 -18 0",
+            "M3 5V19A9 3 0 0 0 21 19V5",
+            "M3 12A9 3 0 0 0 21 12"
+        )
     }
 
     val Clock: ImageVector by lazy {
-        strokeIcon("Clock") {
-            moveTo(12f, 2f)
-            curveTo(17.5f, 2f, 22f, 6.5f, 22f, 12f)
-            curveTo(22f, 17.5f, 17.5f, 22f, 12f, 22f)
-            curveTo(6.5f, 22f, 2f, 17.5f, 2f, 12f)
-            curveTo(2f, 6.5f, 6.5f, 2f, 12f, 2f)
-            moveTo(12f, 7f)
-            verticalLineTo(12f)
-            lineTo(15.5f, 14f)
-        }
+        lucideIcon(
+            "Clock",
+            "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0",
+            "M12 6v6l4 2"
+        )
     }
 
     val Video: ImageVector by lazy {
-        strokeIcon("Video") {
-            moveTo(3f, 7f)
-            curveTo(3f, 5.9f, 3.9f, 5f, 5f, 5f)
-            horizontalLineTo(14f)
-            curveTo(15.1f, 5f, 16f, 5.9f, 16f, 7f)
-            verticalLineTo(17f)
-            curveTo(16f, 18.1f, 15.1f, 19f, 14f, 19f)
-            horizontalLineTo(5f)
-            curveTo(3.9f, 19f, 3f, 18.1f, 3f, 17f)
-            close()
-            moveTo(16f, 10f)
-            lineTo(21f, 7f)
-            verticalLineTo(17f)
-            lineTo(16f, 14f)
-        }
+        lucideIcon(
+            "Video",
+            "M4 22h14a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v4",
+            "M14 2v4a2 2 0 0 0 2 2h4",
+            "M3 12h6a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1z",
+            "m10 13.843 3.033-1.755a0.645 0.645 0 0 1 0.967 0.56v4.704a0.645 0.645 0 0 1-0.967 0.56L10 16.157"
+        )
     }
 
     val Audio: ImageVector by lazy {
-        strokeIcon("Audio") {
-            moveTo(9f, 17f)
-            verticalLineTo(5f)
-            lineTo(20f, 3f)
-            verticalLineTo(15f)
-            moveTo(9f, 17f)
-            curveTo(9f, 18.65f, 7.65f, 20f, 6f, 20f)
-            curveTo(4.35f, 20f, 3f, 18.65f, 3f, 17f)
-            curveTo(3f, 15.35f, 4.35f, 14f, 6f, 14f)
-            curveTo(7.65f, 14f, 9f, 15.35f, 9f, 17f)
-            close()
-            moveTo(20f, 15f)
-            curveTo(20f, 16.65f, 18.65f, 18f, 17f, 18f)
-            curveTo(15.35f, 18f, 14f, 16.65f, 14f, 15f)
-            curveTo(14f, 13.35f, 15.35f, 12f, 17f, 12f)
-            curveTo(18.65f, 12f, 20f, 13.35f, 20f, 15f)
-            close()
-        }
+        lucideIcon(
+            "Audio",
+            "M17.5 22h0.5a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v3",
+            "M14 2v4a2 2 0 0 0 2 2h4",
+            "M2 19a2 2 0 1 1 4 0v1a2 2 0 1 1-4 0v-4a6 6 0 0 1 12 0v4a2 2 0 1 1-4 0v-1a2 2 0 1 1 4 0"
+        )
     }
 
     val Subtitles: ImageVector by lazy {
-        strokeIcon("Subtitles") {
-            moveTo(3f, 6f)
-            curveTo(3f, 4.9f, 3.9f, 4f, 5f, 4f)
-            horizontalLineTo(19f)
-            curveTo(20.1f, 4f, 21f, 4.9f, 21f, 6f)
-            verticalLineTo(18f)
-            curveTo(21f, 19.1f, 20.1f, 20f, 19f, 20f)
-            horizontalLineTo(5f)
-            curveTo(3.9f, 20f, 3f, 19.1f, 3f, 18f)
-            close()
-            moveTo(7f, 12f)
-            horizontalLineTo(11f)
-            moveTo(14f, 12f)
-            horizontalLineTo(17f)
-            moveTo(7f, 16f)
-            horizontalLineTo(15f)
-        }
+        lucideIcon(
+            "Subtitles",
+            "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z",
+            "M7 15h4",
+            "M15 15h2",
+            "M7 11h2",
+            "M13 11h4"
+        )
     }
 
     val Paperclip: ImageVector by lazy {
-        strokeIcon("Paperclip") {
-            moveTo(21.4f, 11.1f)
-            lineTo(12.2f, 20.3f)
-            curveTo(9.9f, 22.6f, 6.2f, 22.6f, 3.9f, 20.3f)
-            curveTo(1.6f, 18f, 1.6f, 14.3f, 3.9f, 12f)
-            lineTo(13.1f, 2.8f)
-            curveTo(14.6f, 1.3f, 17f, 1.3f, 18.5f, 2.8f)
-            curveTo(20f, 4.3f, 20f, 6.7f, 18.5f, 8.2f)
-            lineTo(9.3f, 17.4f)
-            curveTo(8.5f, 18.2f, 7.2f, 18.2f, 6.4f, 17.4f)
-            curveTo(5.6f, 16.6f, 5.6f, 15.3f, 6.4f, 14.5f)
-            lineTo(14.9f, 6f)
-        }
+        lucideIcon(
+            "Paperclip",
+            "m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"
+        )
     }
 
     val Zap: ImageVector by lazy {
-        strokeIcon("Zap") {
-            moveTo(13f, 2f)
-            lineTo(4f, 14f)
-            horizontalLineTo(12f)
-            lineTo(11f, 22f)
-            lineTo(20f, 10f)
-            horizontalLineTo(12f)
-            close()
-        }
+        lucideIcon(
+            "Zap",
+            "M4 14a1 1 0 0 1-0.78-1.63l9.9-10.2a0.5 0.5 0 0 1 0.86 0.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 0.78 1.63l-9.9 10.2a0.5 0.5 0 0 1-0.86-0.46l1.92-6.02A1 1 0 0 0 11 14z"
+        )
     }
 
     val Code: ImageVector by lazy {
-        strokeIcon("Code") {
-            moveTo(16f, 18f)
-            lineTo(22f, 12f)
-            lineTo(16f, 6f)
-            moveTo(8f, 6f)
-            lineTo(2f, 12f)
-            lineTo(8f, 18f)
-        }
+        lucideIcon("Code", "m16 18 6-6-6-6", "m8 6-6 6 6 6")
     }
 
     val ChevronRight: ImageVector by lazy {
-        strokeIcon("ChevronRight") {
-            moveTo(9f, 6f)
-            lineTo(15f, 12f)
-            lineTo(9f, 18f)
-        }
+        lucideIcon("ChevronRight", "m9 18 6-6-6-6")
     }
 
     val ChevronDown: ImageVector by lazy {
-        strokeIcon("ChevronDown") {
-            moveTo(6f, 9f)
-            lineTo(12f, 15f)
-            lineTo(18f, 9f)
-        }
+        lucideIcon("ChevronDown", "m6 9 6 6 6-6")
     }
 
     val Upload: ImageVector by lazy {
-        strokeIcon("Upload") {
-            moveTo(12f, 15f)
-            verticalLineTo(3f)
-            moveTo(7f, 8f)
-            lineTo(12f, 3f)
-            lineTo(17f, 8f)
-            moveTo(4f, 19f)
-            horizontalLineTo(20f)
-        }
+        lucideIcon(
+            "Upload",
+            "M12 3v12",
+            "m17 8-5-5-5 5",
+            "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"
+        )
     }
 
     val Link: ImageVector by lazy {
-        strokeIcon("Link") {
-            moveTo(10f, 13f)
-            curveTo(11f, 14.3f, 13f, 14.4f, 14.2f, 13.2f)
-            lineTo(17.2f, 10.2f)
-            curveTo(18.6f, 8.8f, 18.6f, 6.5f, 17.2f, 5.1f)
-            curveTo(15.8f, 3.7f, 13.5f, 3.7f, 12.1f, 5.1f)
-            lineTo(10.5f, 6.7f)
-            moveTo(14f, 11f)
-            curveTo(13f, 9.7f, 11f, 9.6f, 9.8f, 10.8f)
-            lineTo(6.8f, 13.8f)
-            curveTo(5.4f, 15.2f, 5.4f, 17.5f, 6.8f, 18.9f)
-            curveTo(8.2f, 20.3f, 10.5f, 20.3f, 11.9f, 18.9f)
-            lineTo(13.5f, 17.3f)
-        }
+        lucideIcon(
+            "Link",
+            "M9 17H7A5 5 0 0 1 7 7h2",
+            "M15 7h2a5 5 0 1 1 0 10h-2",
+            "M8 12h8"
+        )
     }
 
     val Info: ImageVector by lazy {
-        strokeIcon("Info") {
-            moveTo(12f, 2f)
-            curveTo(17.5f, 2f, 22f, 6.5f, 22f, 12f)
-            curveTo(22f, 17.5f, 17.5f, 22f, 12f, 22f)
-            curveTo(6.5f, 22f, 2f, 17.5f, 2f, 12f)
-            curveTo(2f, 6.5f, 6.5f, 2f, 12f, 2f)
-            moveTo(12f, 16f)
-            verticalLineTo(12f)
-            moveTo(12f, 8f)
-            horizontalLineTo(12.01f)
-        }
+        lucideIcon(
+            "Info",
+            "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0",
+            "M12 16v-4",
+            "M12 8h0.01"
+        )
     }
 
     val Image: ImageVector by lazy {
-        strokeIcon("Image") {
-            moveTo(5f, 3f)
-            horizontalLineTo(19f)
-            curveTo(20.1f, 3f, 21f, 3.9f, 21f, 5f)
-            verticalLineTo(19f)
-            curveTo(21f, 20.1f, 20.1f, 21f, 19f, 21f)
-            horizontalLineTo(5f)
-            curveTo(3.9f, 21f, 3f, 20.1f, 3f, 19f)
-            verticalLineTo(5f)
-            curveTo(3f, 3.9f, 3.9f, 3f, 5f, 3f)
-            close()
-            moveTo(9f, 9f)
-            curveTo(9.55f, 9f, 10f, 8.55f, 10f, 8f)
-            curveTo(10f, 7.45f, 9.55f, 7f, 9f, 7f)
-            curveTo(8.45f, 7f, 8f, 7.45f, 8f, 8f)
-            curveTo(8f, 8.55f, 8.45f, 9f, 9f, 9f)
-            close()
-            moveTo(21f, 15f)
-            lineTo(16f, 10f)
-            lineTo(5f, 21f)
-        }
+        lucideIcon(
+            "Image",
+            "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z",
+            "M7 9a2 2 0 1 0 4 0a2 2 0 1 0 -4 0",
+            "m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"
+        )
     }
 
     val Settings: ImageVector by lazy {
-        strokeIcon("Settings") {
-            moveTo(12f, 15f)
-            curveTo(13.66f, 15f, 15f, 13.66f, 15f, 12f)
-            curveTo(15f, 10.34f, 13.66f, 9f, 12f, 9f)
-            curveTo(10.34f, 9f, 9f, 10.34f, 9f, 12f)
-            curveTo(9f, 13.66f, 10.34f, 15f, 12f, 15f)
-            close()
-            moveTo(12f, 3f)
-            verticalLineTo(5f)
-            moveTo(12f, 19f)
-            verticalLineTo(21f)
-            moveTo(3f, 12f)
-            horizontalLineTo(5f)
-            moveTo(19f, 12f)
-            horizontalLineTo(21f)
-            moveTo(5.64f, 5.64f)
-            lineTo(7.05f, 7.05f)
-            moveTo(16.95f, 16.95f)
-            lineTo(18.36f, 18.36f)
-            moveTo(18.36f, 5.64f)
-            lineTo(16.95f, 7.05f)
-            moveTo(7.05f, 16.95f)
-            lineTo(5.64f, 18.36f)
-        }
+        lucideIcon(
+            "Settings",
+            "M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915",
+            "M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"
+        )
     }
 
     val Copy: ImageVector by lazy {
-        strokeIcon("Copy") {
-            moveTo(9f, 9f)
-            horizontalLineTo(19f)
-            curveTo(20.1f, 9f, 21f, 9.9f, 21f, 11f)
-            verticalLineTo(19f)
-            curveTo(21f, 20.1f, 20.1f, 21f, 19f, 21f)
-            horizontalLineTo(9f)
-            curveTo(7.9f, 21f, 7f, 20.1f, 7f, 19f)
-            verticalLineTo(11f)
-            curveTo(7f, 9.9f, 7.9f, 9f, 9f, 9f)
-            close()
-            moveTo(5f, 15f)
-            horizontalLineTo(4f)
-            curveTo(2.9f, 15f, 2f, 14.1f, 2f, 13f)
-            verticalLineTo(5f)
-            curveTo(2f, 3.9f, 2.9f, 3f, 4f, 3f)
-            horizontalLineTo(12f)
-            curveTo(13.1f, 3f, 14f, 3.9f, 14f, 5f)
-            verticalLineTo(6f)
-        }
+        lucideIcon(
+            "Copy",
+            "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2z",
+            "M4 16c-1.1 0-2-0.9-2-2V4c0-1.1 0.9-2 2-2h10c1.1 0 2 0.9 2 2"
+        )
     }
 
     val History: ImageVector by lazy {
-        strokeIcon("History") {
-            moveTo(3f, 12f)
-            curveTo(3f, 7.03f, 7.03f, 3f, 12f, 3f)
-            curveTo(16.97f, 3f, 21f, 7.03f, 21f, 12f)
-            curveTo(21f, 16.97f, 16.97f, 21f, 12f, 21f)
-            curveTo(8.7f, 21f, 5.82f, 19.22f, 4.26f, 16.56f)
-            moveTo(3f, 7f)
-            verticalLineTo(12f)
-            horizontalLineTo(8f)
-            moveTo(12f, 7f)
-            verticalLineTo(12f)
-            lineTo(15f, 14f)
-        }
+        lucideIcon(
+            "History",
+            "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8",
+            "M3 3v5h5",
+            "M12 7v5l4 2"
+        )
     }
 
     val Terminal: ImageVector by lazy {
-        strokeIcon("Terminal") {
-            moveTo(4f, 17f)
-            lineTo(10f, 11f)
-            lineTo(4f, 5f)
-            moveTo(12f, 19f)
-            horizontalLineTo(20f)
-        }
+        lucideIcon("Terminal", "M12 19h8", "m4 17 6-6-6-6")
     }
 
     val Scissors: ImageVector by lazy {
-        strokeIcon("Scissors") {
-            moveTo(6f, 6f)
-            lineTo(18f, 18f)
-            moveTo(18f, 6f)
-            lineTo(6f, 18f)
-            moveTo(4f, 6f)
-            horizontalLineTo(8f)
-            moveTo(16f, 18f)
-            horizontalLineTo(20f)
-        }
+        lucideIcon(
+            "Scissors",
+            "M3 6a3 3 0 1 0 6 0a3 3 0 1 0 -6 0",
+            "M8.12 8.12 12 12",
+            "M20 4 8.12 15.88",
+            "M3 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0",
+            "M14.8 14.8 20 20"
+        )
+    }
+
+    val Play: ImageVector by lazy {
+        lucideIcon(
+            "Play",
+            "M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 0.003 3.458l-12 7A2 2 0 0 1 5 19z"
+        )
+    }
+
+    val Plus: ImageVector by lazy {
+        lucideIcon("Plus", "M5 12h14", "M12 5v14")
+    }
+
+    val Close: ImageVector by lazy {
+        lucideIcon("Close", "M18 6 6 18", "m6 6 12 12")
+    }
+
+    val Check: ImageVector by lazy {
+        lucideIcon("Check", "M20 6 9 17l-5-5")
+    }
+
+    val Trash: ImageVector by lazy {
+        lucideIcon(
+            "Trash",
+            "M10 11v6",
+            "M14 11v6",
+            "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6",
+            "M3 6h18",
+            "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
+        )
+    }
+
+    val Search: ImageVector by lazy {
+        lucideIcon(
+            "Search",
+            "m21 21-4.34-4.34",
+            "M3 11a8 8 0 1 0 16 0a8 8 0 1 0 -16 0"
+        )
+    }
+
+    val ArrowUp: ImageVector by lazy {
+        lucideIcon("ArrowUp", "m5 12 7-7 7 7", "M12 19V5")
+    }
+
+    val ArrowDown: ImageVector by lazy {
+        lucideIcon("ArrowDown", "M12 5v14", "m19 12-7 7-7-7")
+    }
+
+    val Refresh: ImageVector by lazy {
+        lucideIcon(
+            "Refresh",
+            "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8",
+            "M21 3v5h-5",
+            "M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16",
+            "M8 16H3v5"
+        )
+    }
+
+    val Warning: ImageVector by lazy {
+        lucideIcon(
+            "Warning",
+            "m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3",
+            "M12 9v4",
+            "M12 17h0.01"
+        )
     }
 }
 `;
@@ -837,10 +743,6 @@ import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -868,6 +770,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -876,7 +779,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -886,6 +788,8 @@ import androidx.compose.ui.unit.sp
 import ${pkg}.ui.theme.ExpressiveMotion
 import ${pkg}.ui.theme.LocalHapticsEnabled
 import ${pkg}.ui.theme.LocalStreamPalette
+import ${pkg}.ui.theme.StudioBodyFont
+import ${pkg}.ui.theme.StudioMonoFont
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -925,7 +829,28 @@ fun softBurstShape(lobes: Int = 10, depth: Float = 0.085f): Shape = GenericShape
 val ExpressiveCloverShape: Shape = softBurstShape(lobes = 4, depth = 0.12f)
 val ExpressiveCookieShape: Shape = softBurstShape(lobes = 8, depth = 0.085f)
 val ExpressiveSoftBurstShape: Shape = softBurstShape(lobes = 10, depth = 0.08f)
-val ExpressiveDiamondShape: Shape = softBurstShape(lobes = 4, depth = 0.07f)
+val ExpressiveDiamondShape: Shape = GenericShape { size, _ ->
+    val w = size.width
+    val h = size.height
+    val insetX = w * (4.2f / 24f)
+    val insetY = h * (4.2f / 24f)
+    val corner = minOf(w, h) * (4.2f / 24f)
+    val nativePath = android.graphics.Path().apply {
+        addRoundRect(
+            insetX,
+            insetY,
+            w - insetX,
+            h - insetY,
+            corner,
+            corner,
+            android.graphics.Path.Direction.CW
+        )
+        val matrix = android.graphics.Matrix()
+        matrix.setRotate(45f, w / 2f, h / 2f)
+        transform(matrix)
+    }
+    addPath(nativePath.asComposePath())
+}
 
 @Composable
 fun rememberExpressiveHaptic(): () -> Unit {
@@ -1007,7 +932,7 @@ fun StudioLogoMark(
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
-        val radius = w * 0.27f
+        val radius = w * (8.5f / 32f)
 
         drawRoundRect(
             brush = Brush.linearGradient(
@@ -1020,41 +945,33 @@ fun StudioLogoMark(
         drawRoundRect(
             color = Color.White.copy(alpha = 0.14f),
             cornerRadius = CornerRadius(radius, radius),
-            style = Stroke(width = w * 0.032f)
+            style = Stroke(width = w * (1f / 32f))
         )
 
-        val strokeW = w * 0.105f
-        val leftX = w * 0.25f
-        val rightX = w * 0.75f
-        val topY = h * 0.27f
-        val botY = h * 0.67f
-        val midY = h * 0.50f
-
-        // Minimal geometric M monogram
+        // Exact M-Stream vector proportions matching StudioLogoSvg (viewBox 32x32)
         val mPath = Path().apply {
-            moveTo(leftX, botY)
-            lineTo(leftX, topY)
-            lineTo(w * 0.50f, midY)
-            lineTo(rightX, topY)
-            lineTo(rightX, botY)
+            moveTo(w * (8.5f / 32f), h * (21.5f / 32f))
+            lineTo(w * (8.5f / 32f), h * (9.2f / 32f))
+            lineTo(w * (16f / 32f), h * (16.2f / 32f))
+            lineTo(w * (23.5f / 32f), h * (9.2f / 32f))
+            lineTo(w * (23.5f / 32f), h * (21.5f / 32f))
         }
         drawPath(
             path = mPath,
             color = Color(0xFFF8FAFC),
             style = Stroke(
-                width = strokeW,
+                width = w * (3.1f / 32f),
                 cap = StrokeCap.Round,
                 join = StrokeJoin.Round
             )
         )
 
-        // Centered accent stream baseline bar
-        val barY = h * 0.78f
+        val barY = h * (25.2f / 32f)
         drawLine(
             color = accent,
-            start = Offset(w * 0.30f, barY),
-            end = Offset(w * 0.70f, barY),
-            strokeWidth = strokeW * 0.78f,
+            start = Offset(w * (10f / 32f), barY),
+            end = Offset(w * (22f / 32f), barY),
+            strokeWidth = w * (2.4f / 32f),
             cap = StrokeCap.Round
         )
     }
@@ -1269,7 +1186,7 @@ fun ExpressiveSearchPill(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Icon(
-            imageVector = Icons.Rounded.Search,
+            imageVector = StudioIcons.Search,
             contentDescription = null,
             tint = cs.primary,
             modifier = Modifier.size(16.dp)
@@ -1290,8 +1207,8 @@ fun ExpressiveSearchPill(
                 singleLine = true,
                 textStyle = TextStyle(
                     color = cs.onSurface,
-                    fontSize = 12.5.sp,
-                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    fontFamily = StudioMonoFont,
                     fontWeight = FontWeight.Medium
                 ),
                 cursorBrush = SolidColor(cs.primary),
@@ -1316,7 +1233,7 @@ fun ExpressiveSearchPill(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Close,
+                    imageVector = StudioIcons.Close,
                     contentDescription = "Clear search",
                     tint = cs.onSurfaceVariant,
                     modifier = Modifier.size(12.dp)
@@ -1358,7 +1275,7 @@ fun MicroChip(
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = if (monospace) FontFamily.Monospace else FontFamily.SansSerif,
+                fontFamily = if (monospace) StudioMonoFont else StudioBodyFont,
                 fontWeight = if (emphasized) FontWeight.Bold else FontWeight.SemiBold,
                 fontSize = 9.5.sp
             ),
@@ -1866,7 +1783,7 @@ fun ExpressiveSplitButton(
                         trailingIcon = if (opt.selected) {
                             {
                                 Icon(
-                                    imageVector = Icons.Rounded.Check,
+                                    imageVector = StudioIcons.Check,
                                     contentDescription = null,
                                     tint = cs.primary,
                                     modifier = Modifier.size(16.dp)
@@ -2206,7 +2123,7 @@ fun StudioTextField(
                 Text(
                     text = placeholder,
                     style = MaterialTheme.typography.bodyMedium.copy(
-                        fontFamily = if (monospace) FontFamily.Monospace else FontFamily.SansSerif
+                        fontFamily = if (monospace) StudioMonoFont else StudioBodyFont
                     ),
                     color = cs.onSurfaceVariant.copy(alpha = 0.6f),
                     maxLines = 1,
@@ -2220,7 +2137,7 @@ fun StudioTextField(
                 textStyle = TextStyle(
                     color = cs.onSurface,
                     fontSize = 13.sp,
-                    fontFamily = if (monospace) FontFamily.Monospace else FontFamily.SansSerif,
+                    fontFamily = if (monospace) StudioMonoFont else StudioBodyFont,
                     fontWeight = FontWeight.Medium,
                     fontFeatureSettings = "tnum"
                 ),
@@ -2290,7 +2207,7 @@ fun ExpressiveCheckBox(
     ) {
         if (checked) {
             Icon(
-                imageVector = Icons.Rounded.Check,
+                imageVector = StudioIcons.Check,
                 contentDescription = null,
                 tint = cs.onPrimary,
                 modifier = Modifier.size(13.dp)
@@ -2430,7 +2347,7 @@ fun TrackSizeButton(
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = FontFamily.Monospace,
+                fontFamily = StudioMonoFont,
                 fontWeight = FontWeight.SemiBold,
                 fontFeatureSettings = "tnum"
             ),
@@ -2541,9 +2458,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -2555,7 +2469,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -2569,6 +2482,7 @@ import ${pkg}.ui.components.*
 import ${pkg}.ui.screens.*
 import ${pkg}.ui.theme.ExpressiveMotion
 import ${pkg}.ui.theme.MkvStudioTheme
+import ${pkg}.ui.theme.StudioMonoFont
 import ${pkg}.viewmodel.MkvStudioUiState
 import ${pkg}.viewmodel.MkvStudioViewModel
 
@@ -2594,6 +2508,16 @@ private data class ChangelogRelease(
 private val APP_CHANGELOG = listOf(
     ChangelogRelease(
         version = "v${config.versionName}",
+        title = "Web Preview Visual Parity — Exact Fonts & Lucide Icons",
+        highlights = listOf(
+            "Bundled Plus Jakarta Sans, DM Sans & JetBrains Mono fonts offline in APK for crisp typographic hierarchy",
+            "Replaced every system icon across all screens with exact 1:1 Lucide 2px stroke vectors",
+            "Matched rotated rounded-diamond subtitle badges, M-Stream logo geometry & Amethyst accent palette",
+            "Aligned Mux Floating Pill Action Toolbar (vertical icon-over-label + external rotating +) & Welcome capability chips"
+        )
+    ),
+    ChangelogRelease(
+        version = "v1.5.0",
         title = "Complete Material 3 Expressive Edition",
         highlights = listOf(
             "Organic M3 Expressive shapes: shape-coded stream icons (Squircle, Clover, Diamond, Cookie) & rotating Welcome SoftBurst halo",
@@ -3272,7 +3196,7 @@ private fun SettingsBottomSheet(
                 )
                 IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        imageVector = StudioIcons.Close,
                         contentDescription = "Close Settings",
                         tint = cs.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
@@ -3318,10 +3242,10 @@ private fun SettingsBottomSheet(
                         val selected = state.accentPalette == palette
                         val (pCol, sCol, tCol) = when (palette) {
                             AppAccentPalette.DYNAMIC -> Triple(cs.primary, cs.secondaryContainer, cs.tertiary)
-                            AppAccentPalette.COBALT -> Triple(Color(0xFF60A5FA), Color(0xFF1E3A5F), Color(0xFF818CF8))
-                            AppAccentPalette.EMERALD -> Triple(Color(0xFF34D399), Color(0xFF14382A), Color(0xFF38BDF8))
-                            AppAccentPalette.CRIMSON -> Triple(Color(0xFFFB7185), Color(0xFF471B25), Color(0xFFFBBF24))
-                            AppAccentPalette.AMBER -> Triple(Color(0xFFFBBF24), Color(0xFF443112), Color(0xFF34D399))
+                            AppAccentPalette.COBALT -> Triple(Color(0xFF60A5FA), Color(0xFF1E3A5F), Color(0xFFA5B4FC))
+                            AppAccentPalette.EMERALD -> Triple(Color(0xFF34D399), Color(0xFF123B2B), Color(0xFF5EEAD4))
+                            AppAccentPalette.CRIMSON -> Triple(Color(0xFFFB7185), Color(0xFF4C1D2A), Color(0xFFFDBA74))
+                            AppAccentPalette.AMETHYST -> Triple(Color(0xFFC084FC), Color(0xFF3B1E54), Color(0xFFF0ABFC))
                         }
                         Column(
                             modifier = Modifier
@@ -3358,7 +3282,7 @@ private fun SettingsBottomSheet(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Check,
+                                            imageVector = StudioIcons.Check,
                                             contentDescription = null,
                                             tint = Color.White,
                                             modifier = Modifier.size(10.dp)
@@ -3551,7 +3475,7 @@ private fun SettingsBottomSheet(
                         Text(
                             text = "v\${BuildConfig.VERSION_NAME} (Build \${BuildConfig.VERSION_CODE})",
                             style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = StudioMonoFont,
                             color = cs.primary
                         )
                     }
@@ -3587,7 +3511,7 @@ private fun SettingsBottomSheet(
                                 Text(
                                     text = tool.displayName,
                                     style = MaterialTheme.typography.labelMedium,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = StudioMonoFont,
                                     color = cs.onSurface
                                 )
                                 Text(
@@ -3638,15 +3562,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -3659,7 +3574,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -3860,7 +3774,7 @@ fun MultiplexerScreen(
                                     .background(cs.errorContainer.copy(alpha = 0.72f))
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Close,
+                                    imageVector = StudioIcons.Close,
                                     contentDescription = "Remove input",
                                     tint = cs.onErrorContainer,
                                     modifier = Modifier.size(16.dp)
@@ -3988,7 +3902,7 @@ fun MultiplexerScreen(
                     label = "MoreAngle"
                 )
                 val moreRadius by animateDpAsState(
-                    targetValue = if (moreActionsOpen) 20.dp else 12.dp,
+                    targetValue = if (moreActionsOpen) 22.dp else 15.dp,
                     animationSpec = ExpressiveMotion.fastSpatial(),
                     label = "MoreRadius"
                 )
@@ -4000,47 +3914,53 @@ fun MultiplexerScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(CircleShape)
-                            .background(cs.surfaceContainer)
-                            .border(1.dp, cardHairlineColor(), CircleShape)
-                            .padding(horizontal = 5.dp, vertical = 5.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        ToolstripButton(
-                            label = "Audio",
-                            icon = StudioIcons.Audio,
-                            tint = sp.audioFg,
-                            onClick = onAddAudio,
-                            modifier = Modifier.weight(1f)
-                        )
-                        ToolstripButton(
-                            label = "Sub",
-                            icon = StudioIcons.Subtitles,
-                            tint = sp.subtitleFg,
-                            onClick = onAddSubtitle,
-                            modifier = Modifier.weight(1f)
-                        )
-                        ToolstripButton(
-                            label = "File",
-                            icon = StudioIcons.Video,
-                            tint = sp.videoFg,
-                            onClick = onAddMediaFile,
-                            modifier = Modifier.weight(1f)
-                        )
-                        ToolstripButton(
-                            label = "Append",
-                            icon = StudioIcons.Link,
-                            tint = cs.primary,
-                            onClick = onAppendFile,
-                            modifier = Modifier.weight(1f)
-                        )
-                        // Expressive squircle-to-circle morphing + More toggle
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(CircleShape)
+                                .background(cs.surfaceContainerHigh)
+                                .border(1.dp, cardHairlineColor(), CircleShape)
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ToolstripButton(
+                                label = "Audio",
+                                icon = StudioIcons.Audio,
+                                tint = sp.audioFg,
+                                onClick = onAddAudio,
+                                modifier = Modifier.weight(1f)
+                            )
+                            ToolstripButton(
+                                label = "Sub",
+                                icon = StudioIcons.Subtitles,
+                                tint = sp.subtitleFg,
+                                onClick = onAddSubtitle,
+                                modifier = Modifier.weight(1f)
+                            )
+                            ToolstripButton(
+                                label = "File",
+                                icon = StudioIcons.Video,
+                                tint = sp.videoFg,
+                                onClick = onAddMediaFile,
+                                modifier = Modifier.weight(1f)
+                            )
+                            ToolstripButton(
+                                label = "Append",
+                                icon = StudioIcons.Link,
+                                tint = cs.primary,
+                                onClick = onAppendFile,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        // Detached Expressive squircle-to-circle morphing + More toggle
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(44.dp)
                                 .clip(RoundedCornerShape(moreRadius))
                                 .background(if (moreActionsOpen) cs.primary else cs.primaryContainer)
                                 .clickable {
@@ -4050,7 +3970,7 @@ fun MultiplexerScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Add,
+                                imageVector = StudioIcons.Plus,
                                 contentDescription = "More actions",
                                 tint = if (moreActionsOpen) cs.onPrimary else cs.onPrimaryContainer,
                                 modifier = Modifier
@@ -4317,10 +4237,10 @@ fun MultiplexerScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                                        imageVector = StudioIcons.ArrowUp,
                                         contentDescription = "Move up",
                                         tint = if (fullIdx > 0) cs.onSurfaceVariant else cs.outlineVariant.copy(alpha = 0.4f),
-                                        modifier = Modifier.size(15.dp)
+                                        modifier = Modifier.size(13.dp)
                                     )
                                 }
                                 Box(
@@ -4333,10 +4253,10 @@ fun MultiplexerScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        imageVector = StudioIcons.ArrowDown,
                                         contentDescription = "Move down",
                                         tint = if (fullIdx >= 0 && fullIdx < state.tracks.lastIndex) cs.onSurfaceVariant else cs.outlineVariant.copy(alpha = 0.4f),
-                                        modifier = Modifier.size(15.dp)
+                                        modifier = Modifier.size(13.dp)
                                     )
                                 }
                             }
@@ -4349,7 +4269,7 @@ fun MultiplexerScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Delete,
+                                        imageVector = StudioIcons.Trash,
                                         contentDescription = "Remove external track",
                                         tint = cs.error,
                                         modifier = Modifier.size(13.dp)
@@ -4409,7 +4329,7 @@ fun MultiplexerScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(Icons.Rounded.Add, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(14.dp))
+                            Icon(StudioIcons.Plus, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(14.dp))
                             Text("Append", style = MaterialTheme.typography.labelMedium, color = cs.onSecondaryContainer)
                         }
                     }
@@ -4447,20 +4367,20 @@ fun MultiplexerScreen(
                                         enabled = idx > 0,
                                         modifier = Modifier.size(26.dp)
                                     ) {
-                                        Icon(Icons.Rounded.KeyboardArrowUp, "Up", tint = cs.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                                        Icon(StudioIcons.ArrowUp, "Up", tint = cs.onSurfaceVariant, modifier = Modifier.size(14.dp))
                                     }
                                     IconButton(
                                         onClick = { onMoveAppendedFile(idx, 1) },
                                         enabled = idx < state.appendedFiles.lastIndex,
                                         modifier = Modifier.size(26.dp)
                                     ) {
-                                        Icon(Icons.Rounded.KeyboardArrowDown, "Down", tint = cs.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                                        Icon(StudioIcons.ArrowDown, "Down", tint = cs.onSurfaceVariant, modifier = Modifier.size(14.dp))
                                     }
                                     IconButton(
                                         onClick = { onRemoveAppendedFile(part.id) },
                                         modifier = Modifier.size(26.dp)
                                     ) {
-                                        Icon(Icons.Rounded.Delete, "Remove", tint = cs.error, modifier = Modifier.size(15.dp))
+                                        Icon(StudioIcons.Trash, "Remove", tint = cs.error, modifier = Modifier.size(14.dp))
                                     }
                                 }
                             }
@@ -4528,7 +4448,7 @@ fun MultiplexerScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Add, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(14.dp))
+                                    Icon(StudioIcons.Plus, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(14.dp))
                                     Text("+ File", style = MaterialTheme.typography.labelMedium, color = cs.onSecondaryContainer)
                                 }
                             }
@@ -4582,7 +4502,7 @@ fun MultiplexerScreen(
                                             onClick = { onRemoveAttachment(att.id) },
                                             modifier = Modifier.size(26.dp)
                                         ) {
-                                            Icon(Icons.Rounded.Delete, "Remove", tint = cs.error, modifier = Modifier.size(15.dp))
+                                            Icon(StudioIcons.Trash, "Remove", tint = cs.error, modifier = Modifier.size(14.dp))
                                         }
                                     }
                                 }
@@ -4722,7 +4642,7 @@ fun MultiplexerScreen(
                                     .clip(CircleShape)
                                     .background(cs.surfaceContainerHigh)
                             ) {
-                                Icon(Icons.Rounded.Refresh, "Refresh", tint = cs.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                                Icon(StudioIcons.Refresh, "Refresh", tint = cs.onSurfaceVariant, modifier = Modifier.size(15.dp))
                             }
                             if (state.cacheUsageBytes > 0L) {
                                 Box(
@@ -4751,7 +4671,7 @@ fun MultiplexerScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Rounded.Warning, null, tint = cs.onErrorContainer, modifier = Modifier.size(16.dp))
+                            Icon(StudioIcons.Warning, null, tint = cs.onErrorContainer, modifier = Modifier.size(16.dp))
                             Text(
                                 text = "Not enough free space for safe muxing. Free up at least \${formatBytes(requiredBytes - state.availableStorageBytes)}.",
                                 style = MaterialTheme.typography.bodySmall,
@@ -4786,7 +4706,7 @@ fun MultiplexerScreen(
             summaryTitle = muxSummaryTitle,
             summarySubtitle = muxSummarySub,
             buttonLabel = muxBtnLabel,
-            buttonIcon = Icons.Rounded.PlayArrow,
+            buttonIcon = StudioIcons.Play,
             enabled = hasInputLoaded && selectedCount > 0 && !lowSpaceWarning,
             isError = lowSpaceWarning,
             bottomClearance = bottomNavInset,
@@ -4855,7 +4775,7 @@ fun MultiplexerScreen(
                         )
                     }
                     IconButton(onClick = { editingTrackId = null }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Rounded.Close, "Close", tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        Icon(StudioIcons.Close, "Close", tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
                     }
                 }
 
@@ -5002,25 +4922,23 @@ private fun ToolstripButton(
 ) {
     val cs = MaterialTheme.colorScheme
     val fireHaptic = rememberExpressiveHaptic()
-    Row(
+    Column(
         modifier = modifier
             .clip(CircleShape)
-            .background(cs.surfaceContainerLow)
             .clickable {
                 fireHaptic()
                 onClick()
             }
-            .padding(vertical = 9.dp, horizontal = 6.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
+            .padding(vertical = 6.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = tint,
-            modifier = Modifier.size(14.dp)
+            modifier = Modifier.size(15.dp)
         )
-        Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
@@ -5053,24 +4971,24 @@ private fun WelcomeCanvas(
     ) {
         Spacer(modifier = Modifier.height(6.dp))
 
-        // Hero Open Card with rotating M3 Expressive SoftBurst Halo
+        // Hero Open Card with rotating M3 Expressive SoftBurst Halo & capability chips
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(CardShape24)
                 .background(cs.surfaceContainer)
                 .border(1.dp, cardHairlineColor(), CardShape24)
-                .padding(horizontal = 22.dp, vertical = 28.dp),
+                .padding(horizontal = 22.dp, vertical = 26.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             ExpressiveSoftBurstBadge(
                 containerColor = cs.primaryContainer.copy(alpha = 0.55f),
                 contentColor = cs.primary,
-                size = 84.dp,
+                size = 82.dp,
                 rotateSlowly = true
             ) {
-                StudioLogoMark(size = 52.dp)
+                StudioLogoMark(size = 48.dp)
             }
             Text(
                 text = "Open a Media Container",
@@ -5085,18 +5003,27 @@ private fun WelcomeCanvas(
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(4.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                MicroChip(label = "Lossless Remux", emphasized = true)
+                MicroChip(label = "In-Place Edit", emphasized = true)
+                MicroChip(label = "Stream Extract", emphasized = true)
+            }
+
+            Spacer(modifier = Modifier.height(2.dp))
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(16.dp))
                     .background(cs.primary)
                     .clickable {
                         fireHaptic()
                         onOpenFile()
                     }
-                    .padding(vertical = 14.dp),
+                    .padding(vertical = 13.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -5189,7 +5116,7 @@ private fun WelcomeCanvas(
                                 modifier = Modifier.size(28.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Close,
+                                    imageVector = StudioIcons.Close,
                                     contentDescription = "Remove from recents",
                                     tint = cs.onSurfaceVariant,
                                     modifier = Modifier.size(14.dp)
@@ -5219,13 +5146,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ${pkg}.core.engine.MkvCommandBuilder
 import ${pkg}.ui.components.*
+import ${pkg}.ui.theme.StudioMonoFont
 import ${pkg}.viewmodel.MkvStudioUiState
 
 @Composable
@@ -5418,7 +5345,7 @@ fun ExtractorScreen(
                         Text(
                             text = ext,
                             style = MaterialTheme.typography.labelMedium,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = StudioMonoFont,
                             fontWeight = FontWeight.Bold,
                             color = if (checked) cs.onPrimary else cs.primary
                         )
@@ -6030,15 +5957,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -6046,6 +5969,7 @@ import androidx.compose.ui.unit.dp
 import ${pkg}.ui.components.*
 import ${pkg}.ui.theme.ExpressiveMotion
 import ${pkg}.ui.theme.LocalStreamPalette
+import ${pkg}.ui.theme.StudioMonoFont
 import ${pkg}.viewmodel.MkvStudioUiState
 import java.util.Locale
 
@@ -6163,7 +6087,7 @@ fun ChapterEditorScreen(
                             Text(
                                 text = "\${state.chapters.size} markers · \${formatDuration(timelineTotalSec)}",
                                 style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = StudioMonoFont,
                                 color = cs.onSurfaceVariant
                             )
                         }
@@ -6238,7 +6162,7 @@ fun ChapterEditorScreen(
                                         Text(
                                             text = "\${ch.startTime} → \${ch.endTime}",
                                             style = MaterialTheme.typography.labelSmall,
-                                            fontFamily = FontFamily.Monospace,
+                                            fontFamily = StudioMonoFont,
                                             color = cs.onPrimaryContainer.copy(alpha = 0.82f)
                                         )
                                     }
@@ -6354,7 +6278,7 @@ fun ChapterEditorScreen(
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.Add, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(16.dp))
+                        Icon(StudioIcons.Plus, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Add Chapter",
@@ -6397,7 +6321,7 @@ fun ChapterEditorScreen(
                         Text(
                             text = "\${ch.startTime} → \${ch.endTime} · \${ch.language.uppercase()}",
                             style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = StudioMonoFont,
                             color = cs.onSurfaceVariant
                         )
                     }
@@ -6405,7 +6329,7 @@ fun ChapterEditorScreen(
                         onClick = { onRemoveChapter(ch.uid) },
                         modifier = Modifier.size(28.dp)
                     ) {
-                        Icon(Icons.Rounded.Delete, "Delete chapter", tint = cs.error, modifier = Modifier.size(16.dp))
+                        Icon(StudioIcons.Trash, "Delete chapter", tint = cs.error, modifier = Modifier.size(15.dp))
                     }
                 }
             }
@@ -6463,7 +6387,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -6472,6 +6395,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ${pkg}.ui.components.*
 import ${pkg}.ui.theme.LocalStreamPalette
+import ${pkg}.ui.theme.StudioMonoFont
 import ${pkg}.viewmodel.MkvStudioUiState
 
 @Composable
@@ -6649,14 +6573,14 @@ fun InspectorScreen(
             if (viewMode == "json") {
                 Text(
                     text = coloredJson,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = StudioMonoFont,
                     fontSize = 11.sp,
                     lineHeight = 16.sp
                 )
             } else {
                 Text(
                     text = filteredTextPair.first,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = StudioMonoFont,
                     fontSize = 11.sp,
                     lineHeight = 16.sp,
                     color = cs.onSurface
@@ -6750,10 +6674,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -6763,7 +6683,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -6775,6 +6694,7 @@ import ${pkg}.data.model.MkvTool
 import ${pkg}.ui.components.*
 import ${pkg}.ui.theme.ExpressiveMotion
 import ${pkg}.ui.theme.LocalStreamPalette
+import ${pkg}.ui.theme.StudioMonoFont
 import ${pkg}.viewmodel.MkvStudioUiState
 
 @Composable
@@ -6863,7 +6783,7 @@ fun JobQueueScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Icon(Icons.Rounded.Delete, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(13.dp))
+                        Icon(StudioIcons.Trash, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(13.dp))
                         Text(
                             text = "Clear Finished ($finishedCount)",
                             style = MaterialTheme.typography.labelMedium,
@@ -6987,7 +6907,7 @@ private fun JobCard(
                     size = 26.dp
                 ) { tint ->
                     Icon(
-                        imageVector = Icons.Rounded.Check,
+                        imageVector = StudioIcons.Check,
                         contentDescription = "Completed",
                         tint = tint,
                         modifier = Modifier.size(14.dp)
@@ -7090,7 +7010,7 @@ private fun JobCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Icons.Rounded.Close, null, tint = cs.onErrorContainer, modifier = Modifier.size(14.dp))
+                    Icon(StudioIcons.Close, null, tint = cs.onErrorContainer, modifier = Modifier.size(14.dp))
                     Text("Cancel", style = MaterialTheme.typography.labelMedium, color = cs.onErrorContainer)
                 }
             } else if (job.status == JobStatus.COMPLETED &&
@@ -7118,7 +7038,7 @@ private fun JobCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Icons.Rounded.Check, null, tint = sp.successFg, modifier = Modifier.size(14.dp))
+                    Icon(StudioIcons.Check, null, tint = sp.successFg, modifier = Modifier.size(14.dp))
                     Text(
                         text = if (job.overwriteOriginal) "In-place" else "\${job.savedCount} saved",
                         style = MaterialTheme.typography.labelSmall,
@@ -7164,7 +7084,7 @@ private fun JobCard(
                 }
                 Text(
                     text = job.commandPreview,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = StudioMonoFont,
                     fontSize = 10.sp,
                     lineHeight = 14.sp,
                     color = cs.onSurface,
@@ -7174,7 +7094,7 @@ private fun JobCard(
                     HorizontalDivider(color = cardHairlineColor(), thickness = 1.dp)
                     Text(
                         text = job.logs.takeLast(14).joinToString("\\n"),
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = StudioMonoFont,
                         fontSize = 10.sp,
                         lineHeight = 14.sp,
                         color = cs.onSurfaceVariant

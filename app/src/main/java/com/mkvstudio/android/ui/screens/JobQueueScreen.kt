@@ -15,10 +15,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -28,7 +24,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -40,6 +35,7 @@ import com.mkvstudio.android.data.model.MkvTool
 import com.mkvstudio.android.ui.components.*
 import com.mkvstudio.android.ui.theme.ExpressiveMotion
 import com.mkvstudio.android.ui.theme.LocalStreamPalette
+import com.mkvstudio.android.ui.theme.StudioMonoFont
 import com.mkvstudio.android.viewmodel.MkvStudioUiState
 
 @Composable
@@ -128,7 +124,7 @@ fun JobQueueScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Icon(Icons.Rounded.Delete, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(13.dp))
+                        Icon(StudioIcons.Trash, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(13.dp))
                         Text(
                             text = "Clear Finished ($finishedCount)",
                             style = MaterialTheme.typography.labelMedium,
@@ -252,7 +248,7 @@ private fun JobCard(
                     size = 26.dp
                 ) { tint ->
                     Icon(
-                        imageVector = Icons.Rounded.Check,
+                        imageVector = StudioIcons.Check,
                         contentDescription = "Completed",
                         tint = tint,
                         modifier = Modifier.size(14.dp)
@@ -355,7 +351,7 @@ private fun JobCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Icons.Rounded.Close, null, tint = cs.onErrorContainer, modifier = Modifier.size(14.dp))
+                    Icon(StudioIcons.Close, null, tint = cs.onErrorContainer, modifier = Modifier.size(14.dp))
                     Text("Cancel", style = MaterialTheme.typography.labelMedium, color = cs.onErrorContainer)
                 }
             } else if (job.status == JobStatus.COMPLETED &&
@@ -383,7 +379,7 @@ private fun JobCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Icons.Rounded.Check, null, tint = sp.successFg, modifier = Modifier.size(14.dp))
+                    Icon(StudioIcons.Check, null, tint = sp.successFg, modifier = Modifier.size(14.dp))
                     Text(
                         text = if (job.overwriteOriginal) "In-place" else "${job.savedCount} saved",
                         style = MaterialTheme.typography.labelSmall,
@@ -429,7 +425,7 @@ private fun JobCard(
                 }
                 Text(
                     text = job.commandPreview,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = StudioMonoFont,
                     fontSize = 10.sp,
                     lineHeight = 14.sp,
                     color = cs.onSurface,
@@ -439,7 +435,7 @@ private fun JobCard(
                     HorizontalDivider(color = cardHairlineColor(), thickness = 1.dp)
                     Text(
                         text = job.logs.takeLast(14).joinToString("\n"),
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = StudioMonoFont,
                         fontSize = 10.sp,
                         lineHeight = 14.sp,
                         color = cs.onSurfaceVariant

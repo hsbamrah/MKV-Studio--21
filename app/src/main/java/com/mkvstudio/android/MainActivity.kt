@@ -27,9 +27,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -41,7 +38,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,6 +51,7 @@ import com.mkvstudio.android.ui.components.*
 import com.mkvstudio.android.ui.screens.*
 import com.mkvstudio.android.ui.theme.ExpressiveMotion
 import com.mkvstudio.android.ui.theme.MkvStudioTheme
+import com.mkvstudio.android.ui.theme.StudioMonoFont
 import com.mkvstudio.android.viewmodel.MkvStudioUiState
 import com.mkvstudio.android.viewmodel.MkvStudioViewModel
 
@@ -78,6 +75,16 @@ private data class ChangelogRelease(
 )
 
 private val APP_CHANGELOG = listOf(
+    ChangelogRelease(
+        version = "v1.5.1",
+        title = "Web Preview Visual Parity — Exact Fonts & Lucide Icons",
+        highlights = listOf(
+            "Bundled Plus Jakarta Sans, DM Sans & JetBrains Mono fonts offline in APK for crisp typographic hierarchy",
+            "Replaced every system icon across all screens with exact 1:1 Lucide 2px stroke vectors",
+            "Matched rotated rounded-diamond subtitle badges, M-Stream logo geometry & Amethyst accent palette",
+            "Aligned Mux Floating Pill Action Toolbar (vertical icon-over-label + external rotating +) & Welcome capability chips"
+        )
+    ),
     ChangelogRelease(
         version = "v1.5.0",
         title = "Complete Material 3 Expressive Edition",
@@ -758,7 +765,7 @@ private fun SettingsBottomSheet(
                 )
                 IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        imageVector = StudioIcons.Close,
                         contentDescription = "Close Settings",
                         tint = cs.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
@@ -804,10 +811,10 @@ private fun SettingsBottomSheet(
                         val selected = state.accentPalette == palette
                         val (pCol, sCol, tCol) = when (palette) {
                             AppAccentPalette.DYNAMIC -> Triple(cs.primary, cs.secondaryContainer, cs.tertiary)
-                            AppAccentPalette.COBALT -> Triple(Color(0xFF60A5FA), Color(0xFF1E3A5F), Color(0xFF818CF8))
-                            AppAccentPalette.EMERALD -> Triple(Color(0xFF34D399), Color(0xFF14382A), Color(0xFF38BDF8))
-                            AppAccentPalette.CRIMSON -> Triple(Color(0xFFFB7185), Color(0xFF471B25), Color(0xFFFBBF24))
-                            AppAccentPalette.AMBER -> Triple(Color(0xFFFBBF24), Color(0xFF443112), Color(0xFF34D399))
+                            AppAccentPalette.COBALT -> Triple(Color(0xFF60A5FA), Color(0xFF1E3A5F), Color(0xFFA5B4FC))
+                            AppAccentPalette.EMERALD -> Triple(Color(0xFF34D399), Color(0xFF123B2B), Color(0xFF5EEAD4))
+                            AppAccentPalette.CRIMSON -> Triple(Color(0xFFFB7185), Color(0xFF4C1D2A), Color(0xFFFDBA74))
+                            AppAccentPalette.AMETHYST -> Triple(Color(0xFFC084FC), Color(0xFF3B1E54), Color(0xFFF0ABFC))
                         }
                         Column(
                             modifier = Modifier
@@ -844,7 +851,7 @@ private fun SettingsBottomSheet(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Check,
+                                            imageVector = StudioIcons.Check,
                                             contentDescription = null,
                                             tint = Color.White,
                                             modifier = Modifier.size(10.dp)
@@ -1037,7 +1044,7 @@ private fun SettingsBottomSheet(
                         Text(
                             text = "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
                             style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = StudioMonoFont,
                             color = cs.primary
                         )
                     }
@@ -1073,7 +1080,7 @@ private fun SettingsBottomSheet(
                                 Text(
                                     text = tool.displayName,
                                     style = MaterialTheme.typography.labelMedium,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = StudioMonoFont,
                                     color = cs.onSurface
                                 )
                                 Text(

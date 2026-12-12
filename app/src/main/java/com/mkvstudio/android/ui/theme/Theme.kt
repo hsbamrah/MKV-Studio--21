@@ -21,12 +21,34 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mkvstudio.android.R
 import com.mkvstudio.android.data.model.AppAccentPalette
 import com.mkvstudio.android.data.model.AppThemeMode
+
+val StudioDisplayFont = FontFamily(
+    Font(R.font.plus_jakarta_sans_semibold, FontWeight.SemiBold),
+    Font(R.font.plus_jakarta_sans_bold, FontWeight.Bold),
+    Font(R.font.plus_jakarta_sans_extrabold, FontWeight.ExtraBold)
+)
+
+val StudioBodyFont = FontFamily(
+    Font(R.font.dm_sans_regular, FontWeight.Normal),
+    Font(R.font.dm_sans_medium, FontWeight.Medium),
+    Font(R.font.dm_sans_semibold, FontWeight.SemiBold),
+    Font(R.font.dm_sans_bold, FontWeight.Bold)
+)
+
+val StudioMonoFont = FontFamily(
+    Font(R.font.jetbrains_mono_regular, FontWeight.Normal),
+    Font(R.font.jetbrains_mono_regular, FontWeight.Medium),
+    Font(R.font.jetbrains_mono_semibold, FontWeight.SemiBold),
+    Font(R.font.jetbrains_mono_semibold, FontWeight.Bold)
+)
 
 /**
  * Material 3 Expressive motion physics: spatial springs carry slight playful overshoot,
@@ -124,8 +146,8 @@ private val CobaltDarkColors = darkColorScheme(
     surfaceContainer = Color(0xFF19212E),
     surfaceContainerHigh = Color(0xFF212B3B),
     surfaceContainerHighest = Color(0xFF2B374B),
-    onSurface = Color(0xFFE6ECF5),
-    onSurfaceVariant = Color(0xFF9BA8BE),
+    onSurface = Color(0xFFE3E2EC),
+    onSurfaceVariant = Color(0xFFC4C6D6),
     outlineVariant = Color(0xFF334157),
     error = Color(0xFFFFB4AB),
     onError = Color(0xFF690005),
@@ -195,24 +217,24 @@ private val CrimsonLightColors = CobaltLightColors.copy(
     tertiary = Color(0xFF835418)
 )
 
-private val AmberDarkColors = CobaltDarkColors.copy(
-    primary = Color(0xFFFFC95C),
-    onPrimary = Color(0xFF452B00),
-    primaryContainer = Color(0xFF644000),
-    onPrimaryContainer = Color(0xFFFFE0A6),
-    secondaryContainer = Color(0xFF53452E),
-    onSecondaryContainer = Color(0xFFF5E0BB),
-    tertiary = Color(0xFF9CD4A3)
+private val AmethystDarkColors = CobaltDarkColors.copy(
+    primary = Color(0xFFDCB8FF),
+    onPrimary = Color(0xFF45127B),
+    primaryContainer = Color(0xFF5D2F93),
+    onPrimaryContainer = Color(0xFFF0DBFF),
+    secondaryContainer = Color(0xFF4C4159),
+    onSecondaryContainer = Color(0xFFEBDDF7),
+    tertiary = Color(0xFFF3B7C3)
 )
 
-private val AmberLightColors = CobaltLightColors.copy(
-    primary = Color(0xFF8A5A00),
+private val AmethystLightColors = CobaltLightColors.copy(
+    primary = Color(0xFF7546AC),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFFFE0A6),
-    onPrimaryContainer = Color(0xFF2C1900),
-    secondaryContainer = Color(0xFFF2E2C4),
-    onSecondaryContainer = Color(0xFF281D0A),
-    tertiary = Color(0xFF33683E)
+    primaryContainer = Color(0xFFF0DBFF),
+    onPrimaryContainer = Color(0xFF2A0054),
+    secondaryContainer = Color(0xFFEBDDF7),
+    onSecondaryContainer = Color(0xFF20182A),
+    tertiary = Color(0xFF80515C)
 )
 
 private fun ColorScheme.asOled(): ColorScheme = copy(
@@ -235,67 +257,67 @@ val ExpressiveShapes = Shapes(
 
 val ExpressiveTypography = Typography(
     displaySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = StudioDisplayFont,
         fontWeight = FontWeight.ExtraBold,
-        fontSize = 25.sp,
-        lineHeight = 31.sp,
-        letterSpacing = (-0.6).sp,
-        fontFeatureSettings = "tnum"
-    ),
-    headlineMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.ExtraBold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
+        fontSize = 23.sp,
+        lineHeight = 29.sp,
         letterSpacing = (-0.5).sp,
         fontFeatureSettings = "tnum"
     ),
-    titleLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+    headlineMedium = TextStyle(
+        fontFamily = StudioDisplayFont,
         fontWeight = FontWeight.ExtraBold,
-        fontSize = 18.sp,
-        lineHeight = 24.sp,
-        letterSpacing = (-0.3).sp,
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
+        letterSpacing = (-0.4).sp,
+        fontFeatureSettings = "tnum"
+    ),
+    titleLarge = TextStyle(
+        fontFamily = StudioDisplayFont,
+        fontWeight = FontWeight.Bold,
+        fontSize = 17.sp,
+        lineHeight = 22.sp,
+        letterSpacing = (-0.25).sp,
         fontFeatureSettings = "tnum"
     ),
     titleMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = StudioBodyFont,
         fontWeight = FontWeight.Bold,
-        fontSize = 14.5.sp,
-        lineHeight = 20.sp,
-        letterSpacing = (-0.15).sp,
+        fontSize = 14.sp,
+        lineHeight = 19.sp,
+        letterSpacing = (-0.12).sp,
         fontFeatureSettings = "tnum"
     ),
     bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = StudioBodyFont,
         fontWeight = FontWeight.Normal,
         fontSize = 13.sp,
         lineHeight = 18.sp,
         fontFeatureSettings = "tnum"
     ),
     bodySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = StudioBodyFont,
         fontWeight = FontWeight.Normal,
         fontSize = 11.5.sp,
         lineHeight = 16.sp,
         fontFeatureSettings = "tnum"
     ),
     labelLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = StudioBodyFont,
         fontWeight = FontWeight.Bold,
-        fontSize = 13.sp,
-        lineHeight = 17.sp,
+        fontSize = 12.5.sp,
+        lineHeight = 16.sp,
         fontFeatureSettings = "tnum"
     ),
     labelMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = StudioBodyFont,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 11.5.sp,
-        lineHeight = 15.sp,
+        fontSize = 11.sp,
+        lineHeight = 14.5.sp,
         fontFeatureSettings = "tnum"
     ),
     labelSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = StudioBodyFont,
         fontWeight = FontWeight.Medium,
         fontSize = 10.sp,
         lineHeight = 13.sp,
@@ -327,7 +349,7 @@ fun MkvStudioTheme(
         }
         accentPalette == AppAccentPalette.EMERALD -> if (useDark) EmeraldDarkColors else EmeraldLightColors
         accentPalette == AppAccentPalette.CRIMSON -> if (useDark) CrimsonDarkColors else CrimsonLightColors
-        accentPalette == AppAccentPalette.AMBER -> if (useDark) AmberDarkColors else AmberLightColors
+        accentPalette == AppAccentPalette.AMETHYST -> if (useDark) AmethystDarkColors else AmethystLightColors
         else -> if (useDark) CobaltDarkColors else CobaltLightColors
     }
 

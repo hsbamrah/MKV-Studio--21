@@ -13,13 +13,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mkvstudio.android.core.engine.MkvCommandBuilder
 import com.mkvstudio.android.ui.components.*
+import com.mkvstudio.android.ui.theme.StudioMonoFont
 import com.mkvstudio.android.viewmodel.MkvStudioUiState
 
 @Composable
@@ -212,7 +212,7 @@ fun ExtractorScreen(
                         Text(
                             text = ext,
                             style = MaterialTheme.typography.labelMedium,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = StudioMonoFont,
                             fontWeight = FontWeight.Bold,
                             color = if (checked) cs.onPrimary else cs.primary
                         )
