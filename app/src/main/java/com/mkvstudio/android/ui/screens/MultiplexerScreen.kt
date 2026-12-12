@@ -141,18 +141,28 @@ fun MultiplexerScreen(
     }
 
     val coverAmbient = rememberCoverAmbientColor(state.coverPreviewPath)
+    val hasEmbeddedImage = remember(state.attachments) {
+        state.attachments.any {
+            it.contentType.startsWith("image/", ignoreCase = true) ||
+                it.fileName.startsWith("cover.", ignoreCase = true)
+        }
+    }
+    val heroAmbientTint = coverAmbient ?: if (hasEmbeddedImage) cs.primary else null
     val videoBytes = remember(state.tracks) { state.tracks.filter { it.type == "video" }.sumOf { it.sizeBytes ?: 0L } }
     val audioBytes = remember(state.tracks) { state.tracks.filter { it.type == "audio" }.sumOf { it.sizeBytes ?: 0L } }
     val subBytes = remember(state.tracks) { state.tracks.filter { it.type == "subtitles" }.sumOf { it.sizeBytes ?: 0L } }
     val attBytes = remember(state.attachments) { state.attachments.sumOf { it.sizeBytes } }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 14.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 14.dp,
+                end = 14.dp,
+                top = 8.dp,
+                bottom = bottomNavInset + 92.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             // 1. Expressive Media Summary Hero Card with Cover-Art Ambient Glow & Composition Bar
@@ -163,11 +173,11 @@ fun MultiplexerScreen(
                         .clip(CardShape24)
                         .background(cs.surfaceContainer)
                         .then(
-                            if (coverAmbient != null) {
+                            if (heroAmbientTint != null) {
                                 Modifier.background(
                                     Brush.radialGradient(
                                         colors = listOf(
-                                            coverAmbient.copy(alpha = if (sp.isDark) 0.26f else 0.16f),
+                                            heroAmbientTint.copy(alpha = if (sp.isDark) 0.24f else 0.15f),
                                             Color.Transparent
                                         ),
                                         center = Offset(110f, 95f),
@@ -178,7 +188,7 @@ fun MultiplexerScreen(
                         )
                         .border(
                             1.dp,
-                            coverAmbient?.copy(alpha = 0.34f) ?: cardHairlineColor(),
+                            heroAmbientTint?.copy(alpha = 0.34f) ?: cardHairlineColor(),
                             CardShape24
                         )
                         .padding(14.dp)
@@ -221,21 +231,21 @@ fun MultiplexerScreen(
                                     MicroChip(label = "${state.tracks.size} tracks")
                                 }
                             }
-                            IconButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onClearInput()
-                                },
+                            Box(
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .size(24.dp)
                                     .clip(CircleShape)
-                                    .background(cs.errorContainer.copy(alpha = 0.72f))
+                                    .background(cs.errorContainer.copy(alpha = 0.78f))
+                                    .expressivePressClickable(pressedScale = 0.88f) {
+                                        onClearInput()
+                                    },
+                                contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = StudioIcons.Close,
                                     contentDescription = "Remove input",
                                     tint = cs.onErrorContainer,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(12.dp)
                                 )
                             }
                         }
@@ -421,8 +431,7 @@ fun MultiplexerScreen(
                                 .size(44.dp)
                                 .clip(RoundedCornerShape(moreRadius))
                                 .background(if (moreActionsOpen) cs.primary else cs.primaryContainer)
-                                .clickable {
-                                    fireHaptic()
+                                .expressivePressClickable(pressedScale = 0.92f) {
                                     moreActionsOpen = !moreActionsOpen
                                 },
                             contentAlignment = Alignment.Center
@@ -820,23 +829,46 @@ fun MultiplexerScreen(
                                             color = cs.onSurfaceVariant
                                         )
                                     }
-                                    IconButton(
-                                        onClick = { onMoveAppendedFile(idx, -1) },
-                                        enabled = idx > 0,
-                                        modifier = Modifier.size(26.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                            .expressivePressClickable(enabled = idx > 0, pressedScale = 0.90f) {
+                                                onMoveAppendedFile(idx, -1)
+                                            },
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(StudioIcons.ArrowUp, "Up", tint = cs.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                                        Icon(
+                                            StudioIcons.ArrowUp,
+                                            "Up",
+                                            tint = if (idx > 0) cs.onSurfaceVariant else cs.onSurfaceVariant.copy(alpha = 0.35f),
+                                            modifier = Modifier.size(14.dp)
+                                        )
                                     }
-                                    IconButton(
-                                        onClick = { onMoveAppendedFile(idx, 1) },
-                                        enabled = idx < state.appendedFiles.lastIndex,
-                                        modifier = Modifier.size(26.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                            .expressivePressClickable(enabled = idx < state.appendedFiles.lastIndex, pressedScale = 0.90f) {
+                                                onMoveAppendedFile(idx, 1)
+                                            },
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(StudioIcons.ArrowDown, "Down", tint = cs.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                                        Icon(
+                                            StudioIcons.ArrowDown,
+                                            "Down",
+                                            tint = if (idx < state.appendedFiles.lastIndex) cs.onSurfaceVariant else cs.onSurfaceVariant.copy(alpha = 0.35f),
+                                            modifier = Modifier.size(14.dp)
+                                        )
                                     }
-                                    IconButton(
-                                        onClick = { onRemoveAppendedFile(part.id) },
-                                        modifier = Modifier.size(26.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                            .expressivePressClickable(pressedScale = 0.90f) {
+                                                onRemoveAppendedFile(part.id)
+                                            },
+                                        contentAlignment = Alignment.Center
                                     ) {
                                         Icon(StudioIcons.Trash, "Remove", tint = cs.error, modifier = Modifier.size(14.dp))
                                     }
@@ -956,9 +988,14 @@ fun MultiplexerScreen(
                                         )
                                     }
                                     if (att.isExternal) {
-                                        IconButton(
-                                            onClick = { onRemoveAttachment(att.id) },
-                                            modifier = Modifier.size(26.dp)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(26.dp)
+                                                .clip(CircleShape)
+                                                .expressivePressClickable(pressedScale = 0.90f) {
+                                                    onRemoveAttachment(att.id)
+                                                },
+                                            contentAlignment = Alignment.Center
                                         ) {
                                             Icon(StudioIcons.Trash, "Remove", tint = cs.error, modifier = Modifier.size(14.dp))
                                         }
@@ -1093,14 +1130,15 @@ fun MultiplexerScreen(
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            IconButton(
-                                onClick = onRefreshStorage,
+                            Box(
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .size(30.dp)
                                     .clip(CircleShape)
                                     .background(cs.surfaceContainerHigh)
+                                    .expressivePressClickable(pressedScale = 0.90f) { onRefreshStorage() },
+                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(StudioIcons.Refresh, "Refresh", tint = cs.onSurfaceVariant, modifier = Modifier.size(15.dp))
+                                Icon(StudioIcons.Refresh, "Refresh", tint = cs.onSurfaceVariant, modifier = Modifier.size(14.dp))
                             }
                             if (state.cacheUsageBytes > 0L) {
                                 Box(
@@ -1141,7 +1179,7 @@ fun MultiplexerScreen(
             }
         }
 
-        // Floating Action Dock with Material 3 Expressive SplitButton
+        // Floating Expressive Action Dock (single full-pill CTA, no extra chevron dropdown)
         val muxBtnLabel = when {
             lowSpaceWarning -> "Low Storage"
             effectiveOverwrite -> "Mux & Overwrite"
@@ -1168,29 +1206,7 @@ fun MultiplexerScreen(
             enabled = hasInputLoaded && selectedCount > 0 && !lowSpaceWarning,
             isError = lowSpaceWarning,
             bottomClearance = bottomNavInset,
-            splitMenuItems = listOf(
-                SplitMenuOption(
-                    label = "Overwrite Original MKV",
-                    subtitle = if (canOverwrite) "Replace source file in-place" else "Requires MKV without splitting",
-                    selected = effectiveOverwrite,
-                    enabled = canOverwrite,
-                    onClick = { onToggleOverwriteOriginal(true) }
-                ),
-                SplitMenuOption(
-                    label = "Save as New MKV File",
-                    subtitle = state.outputFileName,
-                    selected = !effectiveOverwrite,
-                    enabled = true,
-                    onClick = { onToggleOverwriteOriginal(false) }
-                ),
-                SplitMenuOption(
-                    label = "Configure Output Splitting",
-                    subtitle = if (isSplitActive) "Active: ${state.splitConfig.mode.label}" else "Currently off",
-                    selected = isSplitActive,
-                    enabled = true,
-                    onClick = { splittingExpanded = true }
-                )
-            ),
+            modifier = Modifier.align(Alignment.BottomCenter),
             onClick = onStartMux
         )
     }
@@ -1201,7 +1217,10 @@ fun MultiplexerScreen(
         ModalBottomSheet(
             onDismissRequest = { editingTrackId = null },
             containerColor = cs.surfaceContainerLow,
-            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = {
+                BottomSheetDefaults.DragHandle(color = cs.onSurfaceVariant.copy(alpha = 0.35f))
+            }
         ) {
             Column(
                 modifier = Modifier
@@ -1232,8 +1251,15 @@ fun MultiplexerScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(onClick = { editingTrackId = null }, modifier = Modifier.size(32.dp)) {
-                        Icon(StudioIcons.Close, "Close", tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(cs.surfaceContainerHigh)
+                            .expressivePressClickable(pressedScale = 0.90f) { editingTrackId = null },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(StudioIcons.Close, "Close", tint = cs.onSurfaceVariant, modifier = Modifier.size(14.dp))
                     }
                 }
 
@@ -1379,12 +1405,10 @@ private fun ToolstripButton(
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
-    val fireHaptic = rememberExpressiveHaptic()
     Column(
         modifier = modifier
             .clip(CircleShape)
-            .clickable {
-                fireHaptic()
+            .expressivePressClickable(pressedScale = 0.92f) {
                 onClick()
             }
             .padding(vertical = 6.dp, horizontal = 4.dp),
@@ -1475,10 +1499,9 @@ private fun WelcomeCanvas(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(CircleShape)
                     .background(cs.primary)
-                    .clickable {
-                        fireHaptic()
+                    .expressivePressClickable(pressedScale = 0.96f) {
                         onOpenFile()
                     }
                     .padding(vertical = 13.dp),
@@ -1533,8 +1556,7 @@ private fun WelcomeCanvas(
                                 .clip(shape)
                                 .background(cs.surfaceContainer)
                                 .border(1.dp, cardHairlineColor(), shape)
-                                .clickable {
-                                    fireHaptic()
+                                .expressivePressClickable(pressedScale = 0.98f) {
                                     onOpenRecent(entry)
                                 }
                                 .padding(horizontal = 12.dp, vertical = 11.dp),
@@ -1569,15 +1591,20 @@ private fun WelcomeCanvas(
                                     color = cs.onSurfaceVariant
                                 )
                             }
-                            IconButton(
-                                onClick = { onRemoveRecent(entry.uriString) },
-                                modifier = Modifier.size(28.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .expressivePressClickable(pressedScale = 0.90f) {
+                                        onRemoveRecent(entry.uriString)
+                                    },
+                                contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = StudioIcons.Close,
                                     contentDescription = "Remove from recents",
                                     tint = cs.onSurfaceVariant,
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(13.dp)
                                 )
                             }
                         }

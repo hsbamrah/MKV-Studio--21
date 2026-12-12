@@ -19,9 +19,12 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -30,8 +33,6 @@ import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -61,6 +62,7 @@ import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -402,7 +404,40 @@ fun ExpressiveSoftBurstBadge(
 }
 
 /**
- * Android 16 Wallpaper & Style 3-tone palette swatch circle.
+ * Material 3 Expressive tactile spring press-scale + click modifier.
+ */
+@Composable
+fun Modifier.expressivePressClickable(
+    enabled: Boolean = true,
+    pressedScale: Float = 0.96f,
+    hapticFeedback: Boolean = true,
+    onClick: () -> Unit
+): Modifier {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) pressedScale else 1f,
+        animationSpec = ExpressiveMotion.fastSpatial(),
+        label = "ExpressivePressScale"
+    )
+    val fireHaptic = rememberExpressiveHaptic()
+    return this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .clickable(
+            interactionSource = interactionSource,
+            indication = LocalIndication.current,
+            enabled = enabled
+        ) {
+            if (hapticFeedback) fireHaptic()
+            onClick()
+        }
+}
+
+/**
+ * Android 16 Wallpaper & Style 3-tone palette swatch circle with crisp outer selection ring.
  */
 @Composable
 fun ExpressiveTriToneSwatch(
@@ -414,39 +449,49 @@ fun ExpressiveTriToneSwatch(
     modifier: Modifier = Modifier
 ) {
     val scale by animateFloatAsState(
-        targetValue = if (selected) 1.08f else 1f,
+        targetValue = if (selected) 1.06f else 1f,
         animationSpec = ExpressiveMotion.fastSpatial(),
         label = "SwatchScale"
     )
-    Canvas(
+    val ringColor = if (selected) primary else Color.Transparent
+    Box(
         modifier = modifier
             .size(size)
             .scale(scale)
             .clip(CircleShape)
+            .border(width = if (selected) 2.dp else 0.dp, color = ringColor, shape = CircleShape)
+            .padding(if (selected) 3.dp else 1.dp),
+        contentAlignment = Alignment.Center
     ) {
-        val diameter = minOf(this.size.width, this.size.height)
-        val arcSize = Size(diameter, diameter)
-        drawArc(
-            color = primary,
-            startAngle = 180f,
-            sweepAngle = 180f,
-            useCenter = true,
-            size = arcSize
-        )
-        drawArc(
-            color = secondary,
-            startAngle = 90f,
-            sweepAngle = 90f,
-            useCenter = true,
-            size = arcSize
-        )
-        drawArc(
-            color = tertiary,
-            startAngle = 0f,
-            sweepAngle = 90f,
-            useCenter = true,
-            size = arcSize
-        )
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+        ) {
+            val diameter = minOf(this.size.width, this.size.height)
+            val arcSize = Size(diameter, diameter)
+            drawArc(
+                color = primary,
+                startAngle = 180f,
+                sweepAngle = 180f,
+                useCenter = true,
+                size = arcSize
+            )
+            drawArc(
+                color = secondary,
+                startAngle = 90f,
+                sweepAngle = 90f,
+                useCenter = true,
+                size = arcSize
+            )
+            drawArc(
+                color = tertiary,
+                startAngle = 0f,
+                sweepAngle = 90f,
+                useCenter = true,
+                size = arcSize
+            )
+        }
     }
 }
 
@@ -837,7 +882,7 @@ fun ExpressiveMorphingLoader(
 
 /**
  * Material 3 Expressive Connected Morphing Button Group:
- * Tight 5dp inner seams, 20dp outer ends, while the selected segment springs wider & morphs to a full pill.
+ * Tight 6dp inner seams, 22dp outer ends, while the selected segment springs wider (1.22f) & morphs into a primaryContainer pill.
  */
 @Composable
 fun ExpressiveConnectedButtonGroup(
@@ -848,7 +893,6 @@ fun ExpressiveConnectedButtonGroup(
     icons: List<ImageVector?> = emptyList()
 ) {
     val cs = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(2.5.dp),
@@ -860,27 +904,27 @@ fun ExpressiveConnectedButtonGroup(
             val isLast = idx == items.lastIndex
 
             val itemWeight by animateFloatAsState(
-                targetValue = if (selected) 1.16f else 0.94f,
+                targetValue = if (selected) 1.22f else 0.93f,
                 animationSpec = ExpressiveMotion.fastSpatial(),
                 label = "ConnBtnWeight_$idx"
             )
             val startRadius by animateDpAsState(
-                targetValue = if (selected || isFirst) 20.dp else 5.dp,
+                targetValue = if (selected || isFirst) 22.dp else 6.dp,
                 animationSpec = ExpressiveMotion.fastSpatial(),
                 label = "ConnBtnStartR_$idx"
             )
             val endRadius by animateDpAsState(
-                targetValue = if (selected || isLast) 20.dp else 5.dp,
+                targetValue = if (selected || isLast) 22.dp else 6.dp,
                 animationSpec = ExpressiveMotion.fastSpatial(),
                 label = "ConnBtnEndR_$idx"
             )
             val bg by animateColorAsState(
-                targetValue = if (selected) cs.secondaryContainer else cs.surfaceContainerHigh,
+                targetValue = if (selected) cs.primaryContainer else cs.surfaceContainerHigh,
                 animationSpec = ExpressiveMotion.defaultEffects(),
                 label = "ConnBtnBg_$idx"
             )
             val fg by animateColorAsState(
-                targetValue = if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                targetValue = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
                 animationSpec = ExpressiveMotion.defaultEffects(),
                 label = "ConnBtnFg_$idx"
             )
@@ -897,16 +941,10 @@ fun ExpressiveConnectedButtonGroup(
                     .weight(itemWeight)
                     .clip(shape)
                     .background(bg)
-                    .border(
-                        width = 1.dp,
-                        color = if (selected) cs.primary.copy(alpha = 0.28f) else cardHairlineColor(),
-                        shape = shape
-                    )
-                    .clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    .expressivePressClickable(pressedScale = 0.96f) {
                         onSelect(idx)
                     }
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .padding(horizontal = 8.dp, vertical = 8.5.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -927,163 +965,6 @@ fun ExpressiveConnectedButtonGroup(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
-        }
-    }
-}
-
-data class SplitMenuOption(
-    val label: String,
-    val subtitle: String? = null,
-    val selected: Boolean = false,
-    val enabled: Boolean = true,
-    val onClick: () -> Unit
-)
-
-/**
- * Material 3 Expressive SplitButton:
- * Primary action pill + 2dp gap + attached chevron pill that morphs into a circle when expanded.
- */
-@Composable
-fun ExpressiveSplitButton(
-    label: String,
-    icon: ImageVector,
-    enabled: Boolean,
-    menuItems: List<SplitMenuOption>,
-    onPrimaryClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    isError: Boolean = false
-) {
-    val cs = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
-    var menuExpanded by remember { mutableStateOf(false) }
-
-    val bg = when {
-        !enabled -> cs.surfaceContainerHigh
-        isError -> cs.errorContainer
-        else -> cs.primary
-    }
-    val fg = when {
-        !enabled -> cs.onSurfaceVariant.copy(alpha = 0.5f)
-        isError -> cs.onErrorContainer
-        else -> cs.onPrimary
-    }
-
-    val chevronInnerCorner by animateDpAsState(
-        targetValue = if (menuExpanded) 24.dp else 6.dp,
-        animationSpec = ExpressiveMotion.fastSpatial(),
-        label = "SplitChevronCorner"
-    )
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (menuExpanded) 180f else 0f,
-        animationSpec = ExpressiveMotion.fastSpatial(),
-        label = "SplitChevronRotate"
-    )
-
-    val leadingShape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp, topEnd = 6.dp, bottomEnd = 6.dp)
-    val trailingShape = RoundedCornerShape(
-        topStart = chevronInnerCorner,
-        bottomStart = chevronInnerCorner,
-        topEnd = 24.dp,
-        bottomEnd = 24.dp
-    )
-
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .clip(leadingShape)
-                .background(bg)
-                .clickable(enabled = enabled) {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onPrimaryClick()
-                }
-                .padding(start = 15.dp, end = 12.dp, top = 11.dp, bottom = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = fg,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = fg,
-                maxLines = 1
-            )
-        }
-
-        Box {
-            Box(
-                modifier = Modifier
-                    .clip(trailingShape)
-                    .background(if (enabled) bg else cs.surfaceContainerHigh)
-                    .clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        menuExpanded = !menuExpanded
-                    }
-                    .padding(horizontal = 11.dp, vertical = 11.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = StudioIcons.ChevronDown,
-                    contentDescription = "Output options",
-                    tint = if (enabled) fg else cs.onSurfaceVariant,
-                    modifier = Modifier
-                        .size(16.dp)
-                        .rotate(chevronRotation)
-                )
-            }
-
-            DropdownMenu(
-                expanded = menuExpanded,
-                onDismissRequest = { menuExpanded = false },
-                shape = RoundedCornerShape(18.dp),
-                containerColor = cs.surfaceContainerHigh
-            ) {
-                menuItems.forEach { opt ->
-                    DropdownMenuItem(
-                        enabled = opt.enabled,
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                Text(
-                                    text = opt.label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (opt.selected) cs.primary else cs.onSurface
-                                )
-                                if (!opt.subtitle.isNullOrBlank()) {
-                                    Text(
-                                        text = opt.subtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = cs.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        },
-                        trailingIcon = if (opt.selected) {
-                            {
-                                Icon(
-                                    imageVector = StudioIcons.Check,
-                                    contentDescription = null,
-                                    tint = cs.primary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        } else null,
-                        onClick = {
-                            menuExpanded = false
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            opt.onClick()
-                        }
-                    )
-                }
             }
         }
     }
@@ -1259,6 +1140,10 @@ fun StudioAccordionCard(
     }
 }
 
+/**
+ * Material 3 Expressive Floating Action Dock hovering cleanly above the Detached Floating Pill Nav Bar.
+ * Uses a single full-pill primary CTA button with tactile spring press feedback.
+ */
 @Composable
 fun StickyActionBar(
     summaryTitle: String,
@@ -1269,27 +1154,20 @@ fun StickyActionBar(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     isError: Boolean = false,
-    splitMenuItems: List<SplitMenuOption> = emptyList(),
     bottomClearance: Dp = 0.dp
 ) {
     val cs = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, cs.surface.copy(alpha = 0.96f))
-                )
-            )
-            .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = bottomClearance + 6.dp)
+            .padding(start = 12.dp, end = 12.dp, bottom = bottomClearance + 4.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(elevation = 6.dp, shape = RoundedCornerShape(24.dp))
+                .shadow(elevation = 10.dp, shape = RoundedCornerShape(24.dp))
                 .clip(RoundedCornerShape(24.dp))
-                .background(cs.surfaceContainerHigh)
+                .background(cs.surfaceContainerHigh.copy(alpha = 0.95f))
                 .border(1.dp, cardHairlineColor(), RoundedCornerShape(24.dp))
                 .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1311,56 +1189,47 @@ fun StickyActionBar(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            if (splitMenuItems.isNotEmpty()) {
-                ExpressiveSplitButton(
-                    label = buttonLabel,
-                    icon = buttonIcon,
-                    enabled = enabled,
-                    isError = isError,
-                    menuItems = splitMenuItems,
-                    onPrimaryClick = onClick
-                )
-            } else {
-                Row(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                !enabled -> cs.surfaceContainer
-                                isError -> cs.errorContainer
-                                else -> cs.primary
-                            }
-                        )
-                        .clickable(enabled = enabled) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onClick()
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(
+                        when {
+                            !enabled -> cs.surfaceContainer
+                            isError -> cs.errorContainer
+                            else -> cs.primary
                         }
-                        .padding(horizontal = 16.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = buttonIcon,
-                        contentDescription = null,
-                        tint = when {
-                            !enabled -> cs.onSurfaceVariant.copy(alpha = 0.5f)
-                            isError -> cs.onErrorContainer
-                            else -> cs.onPrimary
-                        },
-                        modifier = Modifier.size(16.dp)
                     )
-                    Text(
-                        text = buttonLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = when {
-                            !enabled -> cs.onSurfaceVariant.copy(alpha = 0.5f)
-                            isError -> cs.onErrorContainer
-                            else -> cs.onPrimary
-                        },
-                        maxLines = 1
-                    )
-                }
+                    .expressivePressClickable(
+                        enabled = enabled,
+                        pressedScale = 0.95f
+                    ) {
+                        onClick()
+                    }
+                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = buttonIcon,
+                    contentDescription = null,
+                    tint = when {
+                        !enabled -> cs.onSurfaceVariant.copy(alpha = 0.5f)
+                        isError -> cs.onErrorContainer
+                        else -> cs.onPrimary
+                    },
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = buttonLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = when {
+                        !enabled -> cs.onSurfaceVariant.copy(alpha = 0.5f)
+                        isError -> cs.onErrorContainer
+                        else -> cs.onPrimary
+                    },
+                    maxLines = 1
+                )
             }
         }
     }
@@ -1453,7 +1322,6 @@ fun ExpressiveCheckBox(
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
-    val fireHaptic = rememberExpressiveHaptic()
     val fillBg by animateColorAsState(
         targetValue = if (checked) cs.primary else cs.surface.copy(alpha = 0f),
         animationSpec = ExpressiveMotion.fastEffects(),
@@ -1486,8 +1354,7 @@ fun ExpressiveCheckBox(
                 color = borderColor,
                 shape = morphShape
             )
-            .clickable {
-                fireHaptic()
+            .expressivePressClickable(pressedScale = 0.88f) {
                 onCheckedChange(!checked)
             },
         contentAlignment = Alignment.Center
@@ -1512,7 +1379,6 @@ fun TonalTogglePill(
     useSecondary: Boolean = false
 ) {
     val cs = MaterialTheme.colorScheme
-    val fireHaptic = rememberExpressiveHaptic()
     val bg by animateColorAsState(
         targetValue = when {
             selected && useSecondary -> cs.secondaryContainer
@@ -1546,8 +1412,7 @@ fun TonalTogglePill(
                 color = if (selected) Color.Transparent else cardHairlineColor(),
                 shape = morphShape
             )
-            .clickable {
-                fireHaptic()
+            .expressivePressClickable(pressedScale = 0.95f) {
                 onClick()
             }
             .padding(horizontal = 12.dp, vertical = 6.5.dp),

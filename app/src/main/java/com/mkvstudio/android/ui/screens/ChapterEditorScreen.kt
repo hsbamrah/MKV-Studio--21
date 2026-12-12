@@ -109,13 +109,16 @@ fun ChapterEditorScreen(
         maxOf(state.durationSeconds, maxChapterEnd, 1L)
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 14.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 14.dp,
+                end = 14.dp,
+                top = 4.dp,
+                bottom = bottomNavInset + 92.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             if (state.chapters.isNotEmpty()) {
@@ -381,9 +384,12 @@ fun ChapterEditorScreen(
                             color = cs.onSurfaceVariant
                         )
                     }
-                    IconButton(
-                        onClick = { onRemoveChapter(ch.uid) },
-                        modifier = Modifier.size(28.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .expressivePressClickable(pressedScale = 0.90f) { onRemoveChapter(ch.uid) },
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(StudioIcons.Trash, "Delete chapter", tint = cs.error, modifier = Modifier.size(15.dp))
                     }
@@ -398,22 +404,7 @@ fun ChapterEditorScreen(
             buttonIcon = StudioIcons.Bookmark,
             enabled = state.isMatroskaContainer,
             bottomClearance = bottomNavInset,
-            splitMenuItems = listOf(
-                SplitMenuOption(
-                    label = "Overwrite Original MKV",
-                    subtitle = "Update chapters directly in-place",
-                    selected = effectiveOverwrite,
-                    enabled = canOverwrite,
-                    onClick = { onToggleOverwriteOriginal(true) }
-                ),
-                SplitMenuOption(
-                    label = "Save as New MKV Copy",
-                    subtitle = "Keep original file untouched",
-                    selected = !effectiveOverwrite,
-                    enabled = true,
-                    onClick = { onToggleOverwriteOriginal(false) }
-                )
-            ),
+            modifier = Modifier.align(Alignment.BottomCenter),
             onClick = onWriteChapters
         )
     }

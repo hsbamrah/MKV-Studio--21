@@ -369,8 +369,8 @@ export const EXPRESSIVE_PALETTES: Record<ExpressiveSeedId, ExpressivePalette> = 
 export const DEFAULT_PACKAGE_CONFIG: AndroidPackageConfig = {
   appName: 'MKV Studio',
   applicationId: 'com.mkvstudio.android',
-  versionName: '1.5.1',
-  versionCode: 7,
+  versionName: '1.5.2',
+  versionCode: 8,
   minSdk: 26,
   targetSdk: 35,
   compileSdk: 35,

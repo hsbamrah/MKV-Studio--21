@@ -3,10 +3,10 @@ package com.mkvstudio.android.ui.screens
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -14,24 +14,25 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mkvstudio.android.ui.components.*
-import com.mkvstudio.android.ui.theme.LocalStreamPalette
 import com.mkvstudio.android.ui.theme.StudioMonoFont
 import com.mkvstudio.android.viewmodel.MkvStudioUiState
+import java.util.Locale
 
+private data class InspectorRowItem(
+    val label: String,
+    val value: String,
+    val monospace: Boolean = false
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InspectorScreen(
     state: MkvStudioUiState,
@@ -40,21 +41,19 @@ fun InspectorScreen(
     onOpenFile: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val sp = LocalStreamPalette.current
     val clipboard = LocalClipboardManager.current
-    val haptic = LocalHapticFeedback.current
 
     if (state.activeFilePath == null) {
         EmptyToolPlaceholder(
             icon = StudioIcons.Database,
             title = "Container & EBML Inspector",
-            subtitle = "Inspect container specs, syntax-colored mkvmerge JSON, and the raw mkvinfo EBML element tree.",
+            subtitle = "Inspect structured container metadata, elementary stream details, attachments, chapters, and the raw mkvinfo EBML element tree.",
             onOpenFile = onOpenFile
         )
         return
     }
 
-    var viewMode by remember { mutableStateOf("json") }
+    var viewMode by remember { mutableStateOf("structured") }
     var searchQuery by remember { mutableStateOf("") }
     var copiedFeedback by remember { mutableStateOf(false) }
 
@@ -65,40 +64,133 @@ fun InspectorScreen(
         }
     }
 
-    val rawDisplayText = if (viewMode == "json") {
-        state.rawIdentifyJson.ifBlank { "{}" }
-    } else {
-        state.ebmlTreeDump.ifBlank { "No EBML tree data available." }
-    }
-
-    val filteredTextPair = remember(rawDisplayText, searchQuery) {
-        val q = searchQuery.trim()
-        if (q.isEmpty()) {
-            rawDisplayText.take(18000) to null
-        } else {
-            val matched = rawDisplayText.lineSequence()
-                .filter { it.contains(q, ignoreCase = true) }
-                .take(220)
-                .toList()
-            val body = if (matched.isEmpty()) "No matching lines for \"$q\"." else matched.joinToString("\n")
-            body to "${matched.size} matches"
-        }
-    }
-
-    val coloredJson = remember(filteredTextPair.first, sp.isDark) {
-        highlightJson(filteredTextPair.first, sp.isDark)
-    }
-
     val videoBytes = remember(state.tracks) { state.tracks.filter { it.type == "video" }.sumOf { it.sizeBytes ?: 0L } }
     val audioBytes = remember(state.tracks) { state.tracks.filter { it.type == "audio" }.sumOf { it.sizeBytes ?: 0L } }
     val subBytes = remember(state.tracks) { state.tracks.filter { it.type == "subtitles" }.sumOf { it.sizeBytes ?: 0L } }
     val attBytes = remember(state.attachments) { state.attachments.sumOf { it.sizeBytes } }
 
+    val containerRows = remember(
+        state.activeFileName,
+        state.segmentTitle,
+        state.containerType,
+        state.durationSeconds,
+        state.fileSizeBytes,
+        state.muxingApp,
+        state.writingApp,
+        state.dateUtc,
+        state.segmentUid,
+        state.globalTagsCount
+    ) {
+        buildList {
+            add(InspectorRowItem("File Name", state.activeFileName, monospace = true))
+            if (state.segmentTitle.isNotBlank()) add(InspectorRowItem("Segment Title", state.segmentTitle))
+            add(InspectorRowItem("Container Format", state.containerType.ifBlank { "Matroska" }))
+            if (state.durationSeconds > 0L) add(InspectorRowItem("Duration", formatDuration(state.durationSeconds), monospace = true))
+            if (state.fileSizeBytes > 0L) add(InspectorRowItem("File Size", formatBytes(state.fileSizeBytes), monospace = true))
+            if (state.muxingApp.isNotBlank()) add(InspectorRowItem("Muxing App", state.muxingApp, monospace = true))
+            if (state.writingApp.isNotBlank()) add(InspectorRowItem("Writing App", state.writingApp, monospace = true))
+            if (state.dateUtc.isNotBlank()) add(InspectorRowItem("Date UTC", state.dateUtc, monospace = true))
+            if (state.segmentUid.isNotBlank()) add(InspectorRowItem("Segment UID", state.segmentUid, monospace = true))
+            if (state.globalTagsCount > 0) add(InspectorRowItem("Global Tags", "${state.globalTagsCount} entries", monospace = true))
+        }
+    }
+
+    val q = searchQuery.trim()
+
+    val filteredContainerRows = remember(containerRows, q) {
+        if (q.isEmpty()) containerRows
+        else containerRows.filter { it.label.contains(q, true) || it.value.contains(q, true) }
+    }
+    val filteredTracks = remember(state.tracks, q) {
+        if (q.isEmpty()) state.tracks
+        else state.tracks.filter { tr ->
+            tr.name.contains(q, true) ||
+                tr.codec.contains(q, true) ||
+                tr.codecId.contains(q, true) ||
+                tr.language.contains(q, true) ||
+                tr.type.contains(q, true) ||
+                (tr.pixelDimensions?.contains(q, true) == true) ||
+                (tr.displayDimensions?.contains(q, true) == true) ||
+                "#${tr.sourceTrackId}".contains(q, true)
+        }
+    }
+    val filteredAttachments = remember(state.attachments, q) {
+        if (q.isEmpty()) state.attachments
+        else state.attachments.filter { att ->
+            att.fileName.contains(q, true) ||
+                att.contentType.contains(q, true) ||
+                att.description.contains(q, true)
+        }
+    }
+    val filteredChapters = remember(state.chapters, q) {
+        if (q.isEmpty()) state.chapters
+        else state.chapters.filter { ch ->
+            ch.title.contains(q, true) ||
+                ch.startTime.contains(q, true) ||
+                ch.endTime.contains(q, true) ||
+                ch.language.contains(q, true)
+        }
+    }
+
+    val structuredMatchCount = filteredContainerRows.size + filteredTracks.size + filteredAttachments.size + filteredChapters.size
+
+    val rawEbmlText = state.ebmlTreeDump.ifBlank { "No EBML tree data available." }
+    val filteredEbmlPair = remember(rawEbmlText, q) {
+        if (q.isEmpty()) {
+            rawEbmlText.take(18000) to null
+        } else {
+            val matched = rawEbmlText.lineSequence()
+                .filter { it.contains(q, ignoreCase = true) }
+                .take(220)
+                .toList()
+            val body = if (matched.isEmpty()) "No matching EBML elements for \"$q\"." else matched.joinToString("\n")
+            body to "${matched.size} matches"
+        }
+    }
+
+    val structuredReportText = remember(containerRows, state.tracks, state.attachments, state.chapters) {
+        buildString {
+            appendLine("=== Container & Segment ===")
+            containerRows.forEach { appendLine("${it.label}: ${it.value}") }
+            appendLine()
+            appendLine("=== Media Streams (${state.tracks.size}) ===")
+            state.tracks.forEach { tr ->
+                val details = buildList {
+                    add(tr.type.uppercase())
+                    add(tr.codec)
+                    if (tr.codecId.isNotBlank()) add(tr.codecId)
+                    add(tr.language.uppercase())
+                    tr.pixelDimensions?.let { add(it) }
+                    tr.audioChannels?.let { ch ->
+                        val hz = tr.audioSamplingFrequency?.let { " ${it / 1000.0}kHz" } ?: ""
+                        add("${ch}ch$hz")
+                    }
+                    tr.sizeBytes?.let { add(formatBytes(it)) }
+                }.joinToString(" · ")
+                appendLine("#${tr.sourceTrackId} ${tr.name.ifBlank { tr.codec }} — $details")
+            }
+            if (state.attachments.isNotEmpty()) {
+                appendLine()
+                appendLine("=== Attachments (${state.attachments.size}) ===")
+                state.attachments.forEach { att ->
+                    appendLine("${att.fileName} (${att.contentType}, ${formatBytes(att.sizeBytes)})")
+                }
+            }
+            if (state.chapters.isNotEmpty()) {
+                appendLine()
+                appendLine("=== Chapters (${state.chapters.size}) ===")
+                state.chapters.forEachIndexed { idx, ch ->
+                    appendLine("${String.format(Locale.US, "%02d", idx + 1)}. ${ch.title} [${ch.startTime} → ${ch.endTime}]")
+                }
+            }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
-            .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = bottomNavInset + 18.dp),
+            .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = bottomNavInset + 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // 2x3 Media Spec Grid + Visual Composition Breakdown
@@ -132,43 +224,31 @@ fun InspectorScreen(
                 subtitleBytes = subBytes,
                 attachmentBytes = attBytes
             )
-            if (state.muxingApp.isNotBlank() || state.writingApp.isNotBlank()) {
-                Text(
-                    text = listOfNotNull(
-                        state.muxingApp.takeIf { it.isNotBlank() }?.let { "Muxer: $it" },
-                        state.writingApp.takeIf { it.isNotBlank() }?.let { "Writer: $it" }
-                    ).joinToString("  ·  "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cs.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
         }
 
-        // Connected Morphing ButtonGroup + One-Tap Copy Bar
+        // Connected Morphing ButtonGroup (Structured | EBML Tree) + One-Tap Copy
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             ExpressiveConnectedButtonGroup(
-                items = listOf("Identify JSON", "EBML Tree"),
-                selectedIndex = if (viewMode == "json") 0 else 1,
-                onSelect = { idx -> viewMode = if (idx == 0) "json" else "ebml" },
+                items = listOf("Structured", "EBML Tree"),
+                selectedIndex = if (viewMode == "structured") 0 else 1,
+                onSelect = { idx -> viewMode = if (idx == 0) "structured" else "ebml" },
                 modifier = Modifier.weight(1f)
             )
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(CircleShape)
                     .background(if (copiedFeedback) cs.primaryContainer else cs.surfaceContainerHigh)
-                    .border(1.dp, cardHairlineColor(), RoundedCornerShape(20.dp))
-                    .clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        clipboard.setText(AnnotatedString(rawDisplayText))
+                    .border(1.dp, cardHairlineColor(), CircleShape)
+                    .expressivePressClickable(pressedScale = 0.94f) {
+                        val payload = if (viewMode == "structured") structuredReportText else rawEbmlText
+                        clipboard.setText(AnnotatedString(payload))
                         copiedFeedback = true
                     }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
@@ -181,6 +261,7 @@ fun InspectorScreen(
                 Text(
                     text = if (copiedFeedback) "Copied" else "Copy",
                     style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
                     color = if (copiedFeedback) cs.onPrimaryContainer else cs.onSurfaceVariant
                 )
             }
@@ -190,30 +271,298 @@ fun InspectorScreen(
         ExpressiveSearchPill(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            placeholder = "Filter codec, language, HDR, UID...",
-            matchSummary = filteredTextPair.second
+            placeholder = "Filter codec, language, resolution, tag...",
+            matchSummary = if (q.isEmpty()) null else {
+                if (viewMode == "structured") "$structuredMatchCount matches" else filteredEbmlPair.second
+            }
         )
 
-        // Syntax-Colored JSON or EBML Code Surface
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(CardShape20)
-                .background(cs.surfaceContainerLow)
-                .border(1.dp, cardHairlineColor(), CardShape20)
-                .horizontalScroll(rememberScrollState())
-                .padding(14.dp)
-        ) {
-            if (viewMode == "json") {
-                Text(
-                    text = coloredJson,
-                    fontFamily = StudioMonoFont,
-                    fontSize = 11.sp,
-                    lineHeight = 16.sp
-                )
+        if (viewMode == "structured") {
+            if (q.isNotEmpty() && structuredMatchCount == 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CardShape20)
+                        .background(cs.surfaceContainer)
+                        .border(1.dp, cardHairlineColor(), CardShape20)
+                        .padding(20.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No matching container fields or streams for \"$q\".",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant
+                    )
+                }
             } else {
+                // 1. Container & Segment Metadata Stack
+                if (filteredContainerRows.isNotEmpty()) {
+                    InspectorSectionHeader("Container & Segment", "${filteredContainerRows.size}")
+                    Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                        filteredContainerRows.forEachIndexed { idx, row ->
+                            val shape = segmentedItemShape(idx, filteredContainerRows.size, outer = 20.dp, inner = 5.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(shape)
+                                    .background(cs.surfaceContainer)
+                                    .border(1.dp, cardHairlineColor(), shape)
+                                    .padding(horizontal = 13.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = row.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = cs.onSurfaceVariant,
+                                    modifier = Modifier.width(104.dp),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = row.value,
+                                    style = if (row.monospace) {
+                                        MaterialTheme.typography.bodySmall.copy(fontFamily = StudioMonoFont)
+                                    } else {
+                                        MaterialTheme.typography.bodySmall
+                                    },
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = cs.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 2. Media Streams Structured Cards
+                if (filteredTracks.isNotEmpty()) {
+                    InspectorSectionHeader("Media Streams", "${filteredTracks.size}")
+                    Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                        filteredTracks.forEachIndexed { idx, tr ->
+                            val shape = segmentedItemShape(idx, filteredTracks.size, outer = 22.dp, inner = 5.dp)
+                            val sharePct = if (state.fileSizeBytes > 0L && (tr.sizeBytes ?: 0L) > 0L) {
+                                val pct = ((tr.sizeBytes!! * 100.0) / state.fileSizeBytes).coerceIn(0.0, 100.0)
+                                if (pct < 1.0) "<1%" else String.format(Locale.US, "%.1f%%", pct)
+                            } else null
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(shape)
+                                    .background(cs.surfaceContainer)
+                                    .border(1.dp, cardHairlineColor(), shape)
+                                    .padding(13.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    StreamTypeBadge(type = tr.type, size = 34.dp)
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = tr.name.ifBlank { tr.codec },
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = cs.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            MicroChip(label = "#${tr.sourceTrackId}", monospace = true)
+                                        }
+                                        Text(
+                                            text = "${tr.codec}${if (tr.codecId.isNotBlank()) " · ${tr.codecId}" else ""}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontFamily = StudioMonoFont,
+                                            color = cs.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                // Track Flags & Language Chips
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    MicroChip(label = tr.type.uppercase(), emphasized = true)
+                                    MicroChip(label = tr.language.uppercase(), monospace = true)
+                                    if (tr.defaultTrack) MicroChip(label = "DEFAULT", emphasized = true)
+                                    if (tr.forcedTrack) MicroChip(label = "FORCED", emphasized = true)
+                                    if (tr.hearingImpairedFlag) MicroChip(label = "SDH / HI")
+                                    if (tr.commentaryFlag) MicroChip(label = "COMMENTARY")
+                                    if (!tr.trackEnabledFlag) MicroChip(label = "DISABLED")
+                                }
+
+                                // Structured Technical Fields Grid
+                                val techFields = buildList {
+                                    tr.pixelDimensions?.takeIf { it.isNotBlank() }?.let { add("Resolution" to it) }
+                                    tr.displayDimensions?.takeIf { it.isNotBlank() && it != tr.pixelDimensions }?.let { add("Display" to it) }
+                                    tr.audioChannels?.let { add("Channels" to "${it}ch") }
+                                    tr.audioSamplingFrequency?.let { hz ->
+                                        val khz = String.format(Locale.US, "%.1f kHz", hz / 1000.0)
+                                        add("Sample Rate" to khz)
+                                    }
+                                    tr.sizeBytes?.let { sz ->
+                                        val share = sharePct?.let { " ($it)" } ?: ""
+                                        add("Stream Size" to "${formatBytes(sz)}$share")
+                                    }
+                                    if (tr.delayMs != 0) add("Delay" to "${tr.delayMs} ms")
+                                    if (tr.stretchFactor.isNotBlank()) add("Stretch" to tr.stretchFactor)
+                                    if (tr.compression != "default") add("Compression" to tr.compression)
+                                }
+                                if (techFields.isNotEmpty()) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(cs.surfaceContainerLow)
+                                            .border(1.dp, cardHairlineColor(), RoundedCornerShape(12.dp))
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        techFields.forEach { (k, v) ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = k,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = cs.onSurfaceVariant
+                                                )
+                                                Text(
+                                                    text = v,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontFamily = StudioMonoFont,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = cs.onSurface
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. Embedded Attachments Structured Stack
+                if (filteredAttachments.isNotEmpty()) {
+                    InspectorSectionHeader("Embedded Attachments", "${filteredAttachments.size}")
+                    Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                        filteredAttachments.forEachIndexed { idx, att ->
+                            val shape = segmentedItemShape(idx, filteredAttachments.size, outer = 20.dp, inner = 5.dp)
+                            val isCover = att.fileName.startsWith("cover.", ignoreCase = true)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(shape)
+                                    .background(cs.surfaceContainer)
+                                    .border(1.dp, cardHairlineColor(), shape)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                StreamTypeBadge(type = "attachment", size = 32.dp)
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = att.fileName,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = cs.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (isCover) MicroChip(label = "COVER", emphasized = true)
+                                    }
+                                    Text(
+                                        text = listOfNotNull(
+                                            att.contentType.takeIf { it.isNotBlank() },
+                                            formatBytes(att.sizeBytes),
+                                            att.description.takeIf { it.isNotBlank() }
+                                        ).joinToString(" · "),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = StudioMonoFont,
+                                        color = cs.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 4. Chapters Structured Stack
+                if (filteredChapters.isNotEmpty()) {
+                    InspectorSectionHeader("Chapters", "${filteredChapters.size}")
+                    Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                        filteredChapters.forEachIndexed { idx, ch ->
+                            val shape = segmentedItemShape(idx, filteredChapters.size, outer = 20.dp, inner = 5.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(shape)
+                                    .background(cs.surfaceContainer)
+                                    .border(1.dp, cardHairlineColor(), shape)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                MicroChip(
+                                    label = String.format(Locale.US, "%02d", idx + 1),
+                                    emphasized = true,
+                                    monospace = true
+                                )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = ch.title,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = cs.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${ch.startTime} → ${ch.endTime}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = StudioMonoFont,
+                                        color = cs.onSurfaceVariant
+                                    )
+                                }
+                                MicroChip(label = ch.language.uppercase(), monospace = true)
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            // Raw EBML Element Tree Code Surface
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(CardShape20)
+                    .background(cs.surfaceContainerLow)
+                    .border(1.dp, cardHairlineColor(), CardShape20)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(14.dp)
+            ) {
                 Text(
-                    text = filteredTextPair.first,
+                    text = filteredEbmlPair.first,
                     fontFamily = StudioMonoFont,
                     fontSize = 11.sp,
                     lineHeight = 16.sp,
@@ -221,6 +570,25 @@ fun InspectorScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun InspectorSectionHeader(title: String, countBadge: String) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp, start = 2.dp, end = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = cs.onSurface
+        )
+        MicroChip(label = countBadge, emphasized = true, monospace = true)
     }
 }
 
@@ -249,43 +617,5 @@ private fun SpecTile(label: String, value: String, modifier: Modifier = Modifier
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-    }
-}
-
-private fun highlightJson(source: String, isDark: Boolean): AnnotatedString {
-    val keyColor = if (isDark) Color(0xFF7CB8FF) else Color(0xFF1D4ED8)
-    val strColor = if (isDark) Color(0xFF4ADE80) else Color(0xFF047857)
-    val numColor = if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
-    val boolColor = if (isDark) Color(0xFFC084FC) else Color(0xFF7E22CE)
-    val punctColor = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B)
-
-    val tokenRegex = Regex("""("([^"\\]|\\.)*"\s*:)|("([^"\\]|\\.)*")|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|(\btrue\b|\bfalse\b|\bnull\b)""")
-
-    return buildAnnotatedString {
-        var lastIdx = 0
-        tokenRegex.findAll(source).forEach { match ->
-            if (match.range.first > lastIdx) {
-                withStyle(SpanStyle(color = punctColor)) {
-                    append(source.substring(lastIdx, match.range.first))
-                }
-            }
-            val token = match.value
-            val color = when {
-                match.groups[1] != null -> keyColor
-                match.groups[3] != null -> strColor
-                match.groups[5] != null -> numColor
-                match.groups[6] != null -> boolColor
-                else -> punctColor
-            }
-            withStyle(SpanStyle(color = color)) {
-                append(token)
-            }
-            lastIdx = match.range.last + 1
-        }
-        if (lastIdx < source.length) {
-            withStyle(SpanStyle(color = punctColor)) {
-                append(source.substring(lastIdx))
-            }
-        }
     }
 }

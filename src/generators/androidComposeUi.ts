@@ -732,9 +732,12 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -743,8 +746,6 @@ import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -774,6 +775,7 @@ import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -1115,7 +1117,40 @@ fun ExpressiveSoftBurstBadge(
 }
 
 /**
- * Android 16 Wallpaper & Style 3-tone palette swatch circle.
+ * Material 3 Expressive tactile spring press-scale + click modifier.
+ */
+@Composable
+fun Modifier.expressivePressClickable(
+    enabled: Boolean = true,
+    pressedScale: Float = 0.96f,
+    hapticFeedback: Boolean = true,
+    onClick: () -> Unit
+): Modifier {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) pressedScale else 1f,
+        animationSpec = ExpressiveMotion.fastSpatial(),
+        label = "ExpressivePressScale"
+    )
+    val fireHaptic = rememberExpressiveHaptic()
+    return this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .clickable(
+            interactionSource = interactionSource,
+            indication = LocalIndication.current,
+            enabled = enabled
+        ) {
+            if (hapticFeedback) fireHaptic()
+            onClick()
+        }
+}
+
+/**
+ * Android 16 Wallpaper & Style 3-tone palette swatch circle with crisp outer selection ring.
  */
 @Composable
 fun ExpressiveTriToneSwatch(
@@ -1127,39 +1162,49 @@ fun ExpressiveTriToneSwatch(
     modifier: Modifier = Modifier
 ) {
     val scale by animateFloatAsState(
-        targetValue = if (selected) 1.08f else 1f,
+        targetValue = if (selected) 1.06f else 1f,
         animationSpec = ExpressiveMotion.fastSpatial(),
         label = "SwatchScale"
     )
-    Canvas(
+    val ringColor = if (selected) primary else Color.Transparent
+    Box(
         modifier = modifier
             .size(size)
             .scale(scale)
             .clip(CircleShape)
+            .border(width = if (selected) 2.dp else 0.dp, color = ringColor, shape = CircleShape)
+            .padding(if (selected) 3.dp else 1.dp),
+        contentAlignment = Alignment.Center
     ) {
-        val diameter = minOf(this.size.width, this.size.height)
-        val arcSize = Size(diameter, diameter)
-        drawArc(
-            color = primary,
-            startAngle = 180f,
-            sweepAngle = 180f,
-            useCenter = true,
-            size = arcSize
-        )
-        drawArc(
-            color = secondary,
-            startAngle = 90f,
-            sweepAngle = 90f,
-            useCenter = true,
-            size = arcSize
-        )
-        drawArc(
-            color = tertiary,
-            startAngle = 0f,
-            sweepAngle = 90f,
-            useCenter = true,
-            size = arcSize
-        )
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+        ) {
+            val diameter = minOf(this.size.width, this.size.height)
+            val arcSize = Size(diameter, diameter)
+            drawArc(
+                color = primary,
+                startAngle = 180f,
+                sweepAngle = 180f,
+                useCenter = true,
+                size = arcSize
+            )
+            drawArc(
+                color = secondary,
+                startAngle = 90f,
+                sweepAngle = 90f,
+                useCenter = true,
+                size = arcSize
+            )
+            drawArc(
+                color = tertiary,
+                startAngle = 0f,
+                sweepAngle = 90f,
+                useCenter = true,
+                size = arcSize
+            )
+        }
     }
 }
 
@@ -1550,7 +1595,7 @@ fun ExpressiveMorphingLoader(
 
 /**
  * Material 3 Expressive Connected Morphing Button Group:
- * Tight 5dp inner seams, 20dp outer ends, while the selected segment springs wider & morphs to a full pill.
+ * Tight 6dp inner seams, 22dp outer ends, while the selected segment springs wider (1.22f) & morphs into a primaryContainer pill.
  */
 @Composable
 fun ExpressiveConnectedButtonGroup(
@@ -1561,7 +1606,6 @@ fun ExpressiveConnectedButtonGroup(
     icons: List<ImageVector?> = emptyList()
 ) {
     val cs = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(2.5.dp),
@@ -1573,27 +1617,27 @@ fun ExpressiveConnectedButtonGroup(
             val isLast = idx == items.lastIndex
 
             val itemWeight by animateFloatAsState(
-                targetValue = if (selected) 1.16f else 0.94f,
+                targetValue = if (selected) 1.22f else 0.93f,
                 animationSpec = ExpressiveMotion.fastSpatial(),
                 label = "ConnBtnWeight_$idx"
             )
             val startRadius by animateDpAsState(
-                targetValue = if (selected || isFirst) 20.dp else 5.dp,
+                targetValue = if (selected || isFirst) 22.dp else 6.dp,
                 animationSpec = ExpressiveMotion.fastSpatial(),
                 label = "ConnBtnStartR_$idx"
             )
             val endRadius by animateDpAsState(
-                targetValue = if (selected || isLast) 20.dp else 5.dp,
+                targetValue = if (selected || isLast) 22.dp else 6.dp,
                 animationSpec = ExpressiveMotion.fastSpatial(),
                 label = "ConnBtnEndR_$idx"
             )
             val bg by animateColorAsState(
-                targetValue = if (selected) cs.secondaryContainer else cs.surfaceContainerHigh,
+                targetValue = if (selected) cs.primaryContainer else cs.surfaceContainerHigh,
                 animationSpec = ExpressiveMotion.defaultEffects(),
                 label = "ConnBtnBg_$idx"
             )
             val fg by animateColorAsState(
-                targetValue = if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                targetValue = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
                 animationSpec = ExpressiveMotion.defaultEffects(),
                 label = "ConnBtnFg_$idx"
             )
@@ -1610,16 +1654,10 @@ fun ExpressiveConnectedButtonGroup(
                     .weight(itemWeight)
                     .clip(shape)
                     .background(bg)
-                    .border(
-                        width = 1.dp,
-                        color = if (selected) cs.primary.copy(alpha = 0.28f) else cardHairlineColor(),
-                        shape = shape
-                    )
-                    .clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    .expressivePressClickable(pressedScale = 0.96f) {
                         onSelect(idx)
                     }
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .padding(horizontal = 8.dp, vertical = 8.5.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1640,163 +1678,6 @@ fun ExpressiveConnectedButtonGroup(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
-        }
-    }
-}
-
-data class SplitMenuOption(
-    val label: String,
-    val subtitle: String? = null,
-    val selected: Boolean = false,
-    val enabled: Boolean = true,
-    val onClick: () -> Unit
-)
-
-/**
- * Material 3 Expressive SplitButton:
- * Primary action pill + 2dp gap + attached chevron pill that morphs into a circle when expanded.
- */
-@Composable
-fun ExpressiveSplitButton(
-    label: String,
-    icon: ImageVector,
-    enabled: Boolean,
-    menuItems: List<SplitMenuOption>,
-    onPrimaryClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    isError: Boolean = false
-) {
-    val cs = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
-    var menuExpanded by remember { mutableStateOf(false) }
-
-    val bg = when {
-        !enabled -> cs.surfaceContainerHigh
-        isError -> cs.errorContainer
-        else -> cs.primary
-    }
-    val fg = when {
-        !enabled -> cs.onSurfaceVariant.copy(alpha = 0.5f)
-        isError -> cs.onErrorContainer
-        else -> cs.onPrimary
-    }
-
-    val chevronInnerCorner by animateDpAsState(
-        targetValue = if (menuExpanded) 24.dp else 6.dp,
-        animationSpec = ExpressiveMotion.fastSpatial(),
-        label = "SplitChevronCorner"
-    )
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (menuExpanded) 180f else 0f,
-        animationSpec = ExpressiveMotion.fastSpatial(),
-        label = "SplitChevronRotate"
-    )
-
-    val leadingShape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp, topEnd = 6.dp, bottomEnd = 6.dp)
-    val trailingShape = RoundedCornerShape(
-        topStart = chevronInnerCorner,
-        bottomStart = chevronInnerCorner,
-        topEnd = 24.dp,
-        bottomEnd = 24.dp
-    )
-
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .clip(leadingShape)
-                .background(bg)
-                .clickable(enabled = enabled) {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onPrimaryClick()
-                }
-                .padding(start = 15.dp, end = 12.dp, top = 11.dp, bottom = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = fg,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = fg,
-                maxLines = 1
-            )
-        }
-
-        Box {
-            Box(
-                modifier = Modifier
-                    .clip(trailingShape)
-                    .background(if (enabled) bg else cs.surfaceContainerHigh)
-                    .clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        menuExpanded = !menuExpanded
-                    }
-                    .padding(horizontal = 11.dp, vertical = 11.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = StudioIcons.ChevronDown,
-                    contentDescription = "Output options",
-                    tint = if (enabled) fg else cs.onSurfaceVariant,
-                    modifier = Modifier
-                        .size(16.dp)
-                        .rotate(chevronRotation)
-                )
-            }
-
-            DropdownMenu(
-                expanded = menuExpanded,
-                onDismissRequest = { menuExpanded = false },
-                shape = RoundedCornerShape(18.dp),
-                containerColor = cs.surfaceContainerHigh
-            ) {
-                menuItems.forEach { opt ->
-                    DropdownMenuItem(
-                        enabled = opt.enabled,
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                Text(
-                                    text = opt.label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (opt.selected) cs.primary else cs.onSurface
-                                )
-                                if (!opt.subtitle.isNullOrBlank()) {
-                                    Text(
-                                        text = opt.subtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = cs.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        },
-                        trailingIcon = if (opt.selected) {
-                            {
-                                Icon(
-                                    imageVector = StudioIcons.Check,
-                                    contentDescription = null,
-                                    tint = cs.primary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        } else null,
-                        onClick = {
-                            menuExpanded = false
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            opt.onClick()
-                        }
-                    )
-                }
             }
         }
     }
@@ -1972,6 +1853,10 @@ fun StudioAccordionCard(
     }
 }
 
+/**
+ * Material 3 Expressive Floating Action Dock hovering cleanly above the Detached Floating Pill Nav Bar.
+ * Uses a single full-pill primary CTA button with tactile spring press feedback.
+ */
 @Composable
 fun StickyActionBar(
     summaryTitle: String,
@@ -1982,27 +1867,20 @@ fun StickyActionBar(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     isError: Boolean = false,
-    splitMenuItems: List<SplitMenuOption> = emptyList(),
     bottomClearance: Dp = 0.dp
 ) {
     val cs = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, cs.surface.copy(alpha = 0.96f))
-                )
-            )
-            .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = bottomClearance + 6.dp)
+            .padding(start = 12.dp, end = 12.dp, bottom = bottomClearance + 4.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(elevation = 6.dp, shape = RoundedCornerShape(24.dp))
+                .shadow(elevation = 10.dp, shape = RoundedCornerShape(24.dp))
                 .clip(RoundedCornerShape(24.dp))
-                .background(cs.surfaceContainerHigh)
+                .background(cs.surfaceContainerHigh.copy(alpha = 0.95f))
                 .border(1.dp, cardHairlineColor(), RoundedCornerShape(24.dp))
                 .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -2024,56 +1902,47 @@ fun StickyActionBar(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            if (splitMenuItems.isNotEmpty()) {
-                ExpressiveSplitButton(
-                    label = buttonLabel,
-                    icon = buttonIcon,
-                    enabled = enabled,
-                    isError = isError,
-                    menuItems = splitMenuItems,
-                    onPrimaryClick = onClick
-                )
-            } else {
-                Row(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                !enabled -> cs.surfaceContainer
-                                isError -> cs.errorContainer
-                                else -> cs.primary
-                            }
-                        )
-                        .clickable(enabled = enabled) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onClick()
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(
+                        when {
+                            !enabled -> cs.surfaceContainer
+                            isError -> cs.errorContainer
+                            else -> cs.primary
                         }
-                        .padding(horizontal = 16.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = buttonIcon,
-                        contentDescription = null,
-                        tint = when {
-                            !enabled -> cs.onSurfaceVariant.copy(alpha = 0.5f)
-                            isError -> cs.onErrorContainer
-                            else -> cs.onPrimary
-                        },
-                        modifier = Modifier.size(16.dp)
                     )
-                    Text(
-                        text = buttonLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = when {
-                            !enabled -> cs.onSurfaceVariant.copy(alpha = 0.5f)
-                            isError -> cs.onErrorContainer
-                            else -> cs.onPrimary
-                        },
-                        maxLines = 1
-                    )
-                }
+                    .expressivePressClickable(
+                        enabled = enabled,
+                        pressedScale = 0.95f
+                    ) {
+                        onClick()
+                    }
+                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = buttonIcon,
+                    contentDescription = null,
+                    tint = when {
+                        !enabled -> cs.onSurfaceVariant.copy(alpha = 0.5f)
+                        isError -> cs.onErrorContainer
+                        else -> cs.onPrimary
+                    },
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = buttonLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = when {
+                        !enabled -> cs.onSurfaceVariant.copy(alpha = 0.5f)
+                        isError -> cs.onErrorContainer
+                        else -> cs.onPrimary
+                    },
+                    maxLines = 1
+                )
             }
         }
     }
@@ -2166,7 +2035,6 @@ fun ExpressiveCheckBox(
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
-    val fireHaptic = rememberExpressiveHaptic()
     val fillBg by animateColorAsState(
         targetValue = if (checked) cs.primary else cs.surface.copy(alpha = 0f),
         animationSpec = ExpressiveMotion.fastEffects(),
@@ -2199,8 +2067,7 @@ fun ExpressiveCheckBox(
                 color = borderColor,
                 shape = morphShape
             )
-            .clickable {
-                fireHaptic()
+            .expressivePressClickable(pressedScale = 0.88f) {
                 onCheckedChange(!checked)
             },
         contentAlignment = Alignment.Center
@@ -2225,7 +2092,6 @@ fun TonalTogglePill(
     useSecondary: Boolean = false
 ) {
     val cs = MaterialTheme.colorScheme
-    val fireHaptic = rememberExpressiveHaptic()
     val bg by animateColorAsState(
         targetValue = when {
             selected && useSecondary -> cs.secondaryContainer
@@ -2259,8 +2125,7 @@ fun TonalTogglePill(
                 color = if (selected) Color.Transparent else cardHairlineColor(),
                 shape = morphShape
             )
-            .clickable {
-                fireHaptic()
+            .expressivePressClickable(pressedScale = 0.95f) {
                 onClick()
             }
             .padding(horizontal = 12.dp, vertical = 6.5.dp),
@@ -2508,6 +2373,16 @@ private data class ChangelogRelease(
 private val APP_CHANGELOG = listOf(
     ChangelogRelease(
         version = "v${config.versionName}",
+        title = "Structured Inspector, Compact Controls & Full MD3E Parity",
+        highlights = listOf(
+            "Replaced raw JSON dump with Structured Container Inspection (Container, Streams, Attachments & Chapters) + live search",
+            "Replaced oversized red remove-input circle with a sleek compact 24dp close button",
+            "Removed extra chevron dropdown arrow from the floating primary action button above the navigation bar",
+            "Completed Material 3 Expressive APK parity: translucent overlay action docks, spring press-scale feedback, primaryContainer connected pills, unobscured Tri-Tone swatches, 28dp drag handles & pill snackbars"
+        )
+    ),
+    ChangelogRelease(
+        version = "v1.5.1",
         title = "Web Preview Visual Parity — Exact Fonts & Lucide Icons",
         highlights = listOf(
             "Bundled Plus Jakarta Sans, DM Sans & JetBrains Mono fonts offline in APK for crisp typographic hierarchy",
@@ -2752,12 +2627,12 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
         snackbarHost = {
             SnackbarHost(
                 hostState = snackbarHostState,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 78.dp)
             ) { data ->
                 val isErr = data.visuals.actionLabel == "Dismiss"
                 Snackbar(
                     snackbarData = data,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = CircleShape,
                     containerColor = if (isErr) cs.errorContainer else cs.inverseSurface,
                     contentColor = if (isErr) cs.onErrorContainer else cs.inverseOnSurface,
                     actionColor = if (isErr) cs.onErrorContainer else cs.inversePrimary
@@ -2805,8 +2680,7 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
                                 .clip(CircleShape)
                                 .background(cs.surfaceContainerHigh)
                                 .border(1.dp, cardHairlineColor(), CircleShape)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                .expressivePressClickable(pressedScale = 0.92f) {
                                     vm.refreshAvailableStorage()
                                     showSettingsSheet = true
                                 },
@@ -2821,10 +2695,9 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
                         }
                         Row(
                             modifier = Modifier
-                                .clip(PillShape16)
+                                .clip(CircleShape)
                                 .background(cs.secondaryContainer)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                .expressivePressClickable(pressedScale = 0.94f) {
                                     openContainerLauncher.launch(arrayOf("*/*"))
                                 }
                                 .padding(horizontal = 13.dp, vertical = 8.dp),
@@ -2902,10 +2775,10 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .shadow(elevation = 12.dp, shape = RoundedCornerShape(30.dp))
-                            .clip(RoundedCornerShape(30.dp))
-                            .background(cs.surfaceContainerHigh)
-                            .border(1.dp, cardHairlineColor(), RoundedCornerShape(30.dp))
+                            .shadow(elevation = 14.dp, shape = CircleShape)
+                            .clip(CircleShape)
+                            .background(cs.surfaceContainerHigh.copy(alpha = 0.95f))
+                            .border(1.dp, cardHairlineColor(), CircleShape)
                             .padding(horizontal = 6.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
@@ -2923,7 +2796,7 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
                                 label = "NavIconTint"
                             )
                             val pillWidth by animateDpAsState(
-                                targetValue = if (active) 58.dp else 44.dp,
+                                targetValue = if (active) 56.dp else 44.dp,
                                 animationSpec = ExpressiveMotion.fastSpatial(),
                                 label = "NavPillWidth"
                             )
@@ -2931,9 +2804,8 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(22.dp))
-                                    .clickable {
+                                    .expressivePressClickable(pressedScale = 0.93f) {
                                         if (currentTab != dest) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             currentTab = dest
                                         }
                                     }
@@ -3174,7 +3046,10 @@ private fun SettingsBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = cs.surfaceContainerLow,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = {
+            BottomSheetDefaults.DragHandle(color = cs.onSurfaceVariant.copy(alpha = 0.35f))
+        }
     ) {
         Column(
             modifier = Modifier
@@ -3194,12 +3069,19 @@ private fun SettingsBottomSheet(
                     style = MaterialTheme.typography.headlineMedium,
                     color = cs.onSurface
                 )
-                IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(cs.surfaceContainerHigh)
+                        .expressivePressClickable(pressedScale = 0.90f) { onDismiss() },
+                    contentAlignment = Alignment.Center
+                ) {
                     Icon(
                         imageVector = StudioIcons.Close,
                         contentDescription = "Close Settings",
                         tint = cs.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(14.dp)
                     )
                 }
             }
@@ -3265,31 +3147,13 @@ private fun SettingsBottomSheet(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                ExpressiveTriToneSwatch(
-                                    primary = pCol,
-                                    secondary = sCol,
-                                    tertiary = tCol,
-                                    selected = selected,
-                                    size = 28.dp
-                                )
-                                if (selected) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(14.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF0A0D13).copy(alpha = 0.72f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = StudioIcons.Check,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(10.dp)
-                                        )
-                                    }
-                                }
-                            }
+                            ExpressiveTriToneSwatch(
+                                primary = pCol,
+                                secondary = sCol,
+                                tertiary = tCol,
+                                selected = selected,
+                                size = 32.dp
+                            )
                             Text(
                                 text = palette.label,
                                 style = MaterialTheme.typography.labelSmall,
@@ -3683,18 +3547,28 @@ fun MultiplexerScreen(
     }
 
     val coverAmbient = rememberCoverAmbientColor(state.coverPreviewPath)
+    val hasEmbeddedImage = remember(state.attachments) {
+        state.attachments.any {
+            it.contentType.startsWith("image/", ignoreCase = true) ||
+                it.fileName.startsWith("cover.", ignoreCase = true)
+        }
+    }
+    val heroAmbientTint = coverAmbient ?: if (hasEmbeddedImage) cs.primary else null
     val videoBytes = remember(state.tracks) { state.tracks.filter { it.type == "video" }.sumOf { it.sizeBytes ?: 0L } }
     val audioBytes = remember(state.tracks) { state.tracks.filter { it.type == "audio" }.sumOf { it.sizeBytes ?: 0L } }
     val subBytes = remember(state.tracks) { state.tracks.filter { it.type == "subtitles" }.sumOf { it.sizeBytes ?: 0L } }
     val attBytes = remember(state.attachments) { state.attachments.sumOf { it.sizeBytes } }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 14.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 14.dp,
+                end = 14.dp,
+                top = 8.dp,
+                bottom = bottomNavInset + 92.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             // 1. Expressive Media Summary Hero Card with Cover-Art Ambient Glow & Composition Bar
@@ -3705,11 +3579,11 @@ fun MultiplexerScreen(
                         .clip(CardShape24)
                         .background(cs.surfaceContainer)
                         .then(
-                            if (coverAmbient != null) {
+                            if (heroAmbientTint != null) {
                                 Modifier.background(
                                     Brush.radialGradient(
                                         colors = listOf(
-                                            coverAmbient.copy(alpha = if (sp.isDark) 0.26f else 0.16f),
+                                            heroAmbientTint.copy(alpha = if (sp.isDark) 0.24f else 0.15f),
                                             Color.Transparent
                                         ),
                                         center = Offset(110f, 95f),
@@ -3720,7 +3594,7 @@ fun MultiplexerScreen(
                         )
                         .border(
                             1.dp,
-                            coverAmbient?.copy(alpha = 0.34f) ?: cardHairlineColor(),
+                            heroAmbientTint?.copy(alpha = 0.34f) ?: cardHairlineColor(),
                             CardShape24
                         )
                         .padding(14.dp)
@@ -3763,21 +3637,21 @@ fun MultiplexerScreen(
                                     MicroChip(label = "\${state.tracks.size} tracks")
                                 }
                             }
-                            IconButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onClearInput()
-                                },
+                            Box(
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .size(24.dp)
                                     .clip(CircleShape)
-                                    .background(cs.errorContainer.copy(alpha = 0.72f))
+                                    .background(cs.errorContainer.copy(alpha = 0.78f))
+                                    .expressivePressClickable(pressedScale = 0.88f) {
+                                        onClearInput()
+                                    },
+                                contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = StudioIcons.Close,
                                     contentDescription = "Remove input",
                                     tint = cs.onErrorContainer,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(12.dp)
                                 )
                             }
                         }
@@ -3963,8 +3837,7 @@ fun MultiplexerScreen(
                                 .size(44.dp)
                                 .clip(RoundedCornerShape(moreRadius))
                                 .background(if (moreActionsOpen) cs.primary else cs.primaryContainer)
-                                .clickable {
-                                    fireHaptic()
+                                .expressivePressClickable(pressedScale = 0.92f) {
                                     moreActionsOpen = !moreActionsOpen
                                 },
                             contentAlignment = Alignment.Center
@@ -4362,23 +4235,46 @@ fun MultiplexerScreen(
                                             color = cs.onSurfaceVariant
                                         )
                                     }
-                                    IconButton(
-                                        onClick = { onMoveAppendedFile(idx, -1) },
-                                        enabled = idx > 0,
-                                        modifier = Modifier.size(26.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                            .expressivePressClickable(enabled = idx > 0, pressedScale = 0.90f) {
+                                                onMoveAppendedFile(idx, -1)
+                                            },
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(StudioIcons.ArrowUp, "Up", tint = cs.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                                        Icon(
+                                            StudioIcons.ArrowUp,
+                                            "Up",
+                                            tint = if (idx > 0) cs.onSurfaceVariant else cs.onSurfaceVariant.copy(alpha = 0.35f),
+                                            modifier = Modifier.size(14.dp)
+                                        )
                                     }
-                                    IconButton(
-                                        onClick = { onMoveAppendedFile(idx, 1) },
-                                        enabled = idx < state.appendedFiles.lastIndex,
-                                        modifier = Modifier.size(26.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                            .expressivePressClickable(enabled = idx < state.appendedFiles.lastIndex, pressedScale = 0.90f) {
+                                                onMoveAppendedFile(idx, 1)
+                                            },
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(StudioIcons.ArrowDown, "Down", tint = cs.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                                        Icon(
+                                            StudioIcons.ArrowDown,
+                                            "Down",
+                                            tint = if (idx < state.appendedFiles.lastIndex) cs.onSurfaceVariant else cs.onSurfaceVariant.copy(alpha = 0.35f),
+                                            modifier = Modifier.size(14.dp)
+                                        )
                                     }
-                                    IconButton(
-                                        onClick = { onRemoveAppendedFile(part.id) },
-                                        modifier = Modifier.size(26.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                            .expressivePressClickable(pressedScale = 0.90f) {
+                                                onRemoveAppendedFile(part.id)
+                                            },
+                                        contentAlignment = Alignment.Center
                                     ) {
                                         Icon(StudioIcons.Trash, "Remove", tint = cs.error, modifier = Modifier.size(14.dp))
                                     }
@@ -4498,9 +4394,14 @@ fun MultiplexerScreen(
                                         )
                                     }
                                     if (att.isExternal) {
-                                        IconButton(
-                                            onClick = { onRemoveAttachment(att.id) },
-                                            modifier = Modifier.size(26.dp)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(26.dp)
+                                                .clip(CircleShape)
+                                                .expressivePressClickable(pressedScale = 0.90f) {
+                                                    onRemoveAttachment(att.id)
+                                                },
+                                            contentAlignment = Alignment.Center
                                         ) {
                                             Icon(StudioIcons.Trash, "Remove", tint = cs.error, modifier = Modifier.size(14.dp))
                                         }
@@ -4635,14 +4536,15 @@ fun MultiplexerScreen(
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            IconButton(
-                                onClick = onRefreshStorage,
+                            Box(
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .size(30.dp)
                                     .clip(CircleShape)
                                     .background(cs.surfaceContainerHigh)
+                                    .expressivePressClickable(pressedScale = 0.90f) { onRefreshStorage() },
+                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(StudioIcons.Refresh, "Refresh", tint = cs.onSurfaceVariant, modifier = Modifier.size(15.dp))
+                                Icon(StudioIcons.Refresh, "Refresh", tint = cs.onSurfaceVariant, modifier = Modifier.size(14.dp))
                             }
                             if (state.cacheUsageBytes > 0L) {
                                 Box(
@@ -4683,7 +4585,7 @@ fun MultiplexerScreen(
             }
         }
 
-        // Floating Action Dock with Material 3 Expressive SplitButton
+        // Floating Expressive Action Dock (single full-pill CTA, no extra chevron dropdown)
         val muxBtnLabel = when {
             lowSpaceWarning -> "Low Storage"
             effectiveOverwrite -> "Mux & Overwrite"
@@ -4710,29 +4612,7 @@ fun MultiplexerScreen(
             enabled = hasInputLoaded && selectedCount > 0 && !lowSpaceWarning,
             isError = lowSpaceWarning,
             bottomClearance = bottomNavInset,
-            splitMenuItems = listOf(
-                SplitMenuOption(
-                    label = "Overwrite Original MKV",
-                    subtitle = if (canOverwrite) "Replace source file in-place" else "Requires MKV without splitting",
-                    selected = effectiveOverwrite,
-                    enabled = canOverwrite,
-                    onClick = { onToggleOverwriteOriginal(true) }
-                ),
-                SplitMenuOption(
-                    label = "Save as New MKV File",
-                    subtitle = state.outputFileName,
-                    selected = !effectiveOverwrite,
-                    enabled = true,
-                    onClick = { onToggleOverwriteOriginal(false) }
-                ),
-                SplitMenuOption(
-                    label = "Configure Output Splitting",
-                    subtitle = if (isSplitActive) "Active: \${state.splitConfig.mode.label}" else "Currently off",
-                    selected = isSplitActive,
-                    enabled = true,
-                    onClick = { splittingExpanded = true }
-                )
-            ),
+            modifier = Modifier.align(Alignment.BottomCenter),
             onClick = onStartMux
         )
     }
@@ -4743,7 +4623,10 @@ fun MultiplexerScreen(
         ModalBottomSheet(
             onDismissRequest = { editingTrackId = null },
             containerColor = cs.surfaceContainerLow,
-            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = {
+                BottomSheetDefaults.DragHandle(color = cs.onSurfaceVariant.copy(alpha = 0.35f))
+            }
         ) {
             Column(
                 modifier = Modifier
@@ -4774,8 +4657,15 @@ fun MultiplexerScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(onClick = { editingTrackId = null }, modifier = Modifier.size(32.dp)) {
-                        Icon(StudioIcons.Close, "Close", tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(cs.surfaceContainerHigh)
+                            .expressivePressClickable(pressedScale = 0.90f) { editingTrackId = null },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(StudioIcons.Close, "Close", tint = cs.onSurfaceVariant, modifier = Modifier.size(14.dp))
                     }
                 }
 
@@ -4921,12 +4811,10 @@ private fun ToolstripButton(
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
-    val fireHaptic = rememberExpressiveHaptic()
     Column(
         modifier = modifier
             .clip(CircleShape)
-            .clickable {
-                fireHaptic()
+            .expressivePressClickable(pressedScale = 0.92f) {
                 onClick()
             }
             .padding(vertical = 6.dp, horizontal = 4.dp),
@@ -5017,10 +4905,9 @@ private fun WelcomeCanvas(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(CircleShape)
                     .background(cs.primary)
-                    .clickable {
-                        fireHaptic()
+                    .expressivePressClickable(pressedScale = 0.96f) {
                         onOpenFile()
                     }
                     .padding(vertical = 13.dp),
@@ -5075,8 +4962,7 @@ private fun WelcomeCanvas(
                                 .clip(shape)
                                 .background(cs.surfaceContainer)
                                 .border(1.dp, cardHairlineColor(), shape)
-                                .clickable {
-                                    fireHaptic()
+                                .expressivePressClickable(pressedScale = 0.98f) {
                                     onOpenRecent(entry)
                                 }
                                 .padding(horizontal = 12.dp, vertical = 11.dp),
@@ -5111,15 +4997,20 @@ private fun WelcomeCanvas(
                                     color = cs.onSurfaceVariant
                                 )
                             }
-                            IconButton(
-                                onClick = { onRemoveRecent(entry.uriString) },
-                                modifier = Modifier.size(28.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .expressivePressClickable(pressedScale = 0.90f) {
+                                        onRemoveRecent(entry.uriString)
+                                    },
+                                contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = StudioIcons.Close,
                                     contentDescription = "Remove from recents",
                                     tint = cs.onSurfaceVariant,
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(13.dp)
                                 )
                             }
                         }
@@ -5206,13 +5097,16 @@ fun ExtractorScreen(
         (if (extractCuesheet) 1 else 0) +
         (if (extractTimestamps) 1 else 0)
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 14.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 14.dp,
+                end = 14.dp,
+                top = 8.dp,
+                bottom = bottomNavInset + 92.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             if (!state.isMatroskaContainer) {
@@ -5462,6 +5356,7 @@ fun ExtractorScreen(
             buttonIcon = StudioIcons.Download,
             enabled = state.isMatroskaContainer && totalSelected > 0,
             bottomClearance = bottomNavInset,
+            modifier = Modifier.align(Alignment.BottomCenter),
             onClick = {
                 onExtract(
                     selectedTrackIds,
@@ -5640,13 +5535,16 @@ fun HeaderEditorScreen(
         (state.isDirectFilePath || !state.activeFileUri.isNullOrBlank())
     val effectiveOverwrite = state.overwriteOriginal && canOverwrite
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 14.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 14.dp,
+                end = 14.dp,
+                top = 4.dp,
+                bottom = bottomNavInset + 92.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             if (!state.isMatroskaContainer) {
@@ -5920,22 +5818,7 @@ fun HeaderEditorScreen(
             buttonIcon = StudioIcons.Zap,
             enabled = state.isMatroskaContainer,
             bottomClearance = bottomNavInset,
-            splitMenuItems = listOf(
-                SplitMenuOption(
-                    label = "Overwrite Original MKV",
-                    subtitle = "Instant in-place header patch",
-                    selected = effectiveOverwrite,
-                    enabled = canOverwrite,
-                    onClick = { onToggleOverwriteOriginal(true) }
-                ),
-                SplitMenuOption(
-                    label = "Save as New MKV Copy",
-                    subtitle = "Keep original file untouched",
-                    selected = !effectiveOverwrite,
-                    enabled = true,
-                    onClick = { onToggleOverwriteOriginal(false) }
-                )
-            ),
+            modifier = Modifier.align(Alignment.BottomCenter),
             onClick = onApplyInPlace
         )
     }
@@ -6053,13 +5936,16 @@ fun ChapterEditorScreen(
         maxOf(state.durationSeconds, maxChapterEnd, 1L)
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 14.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 14.dp,
+                end = 14.dp,
+                top = 4.dp,
+                bottom = bottomNavInset + 92.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             if (state.chapters.isNotEmpty()) {
@@ -6325,9 +6211,12 @@ fun ChapterEditorScreen(
                             color = cs.onSurfaceVariant
                         )
                     }
-                    IconButton(
-                        onClick = { onRemoveChapter(ch.uid) },
-                        modifier = Modifier.size(28.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .expressivePressClickable(pressedScale = 0.90f) { onRemoveChapter(ch.uid) },
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(StudioIcons.Trash, "Delete chapter", tint = cs.error, modifier = Modifier.size(15.dp))
                     }
@@ -6342,22 +6231,7 @@ fun ChapterEditorScreen(
             buttonIcon = StudioIcons.Bookmark,
             enabled = state.isMatroskaContainer,
             bottomClearance = bottomNavInset,
-            splitMenuItems = listOf(
-                SplitMenuOption(
-                    label = "Overwrite Original MKV",
-                    subtitle = "Update chapters directly in-place",
-                    selected = effectiveOverwrite,
-                    enabled = canOverwrite,
-                    onClick = { onToggleOverwriteOriginal(true) }
-                ),
-                SplitMenuOption(
-                    label = "Save as New MKV Copy",
-                    subtitle = "Keep original file untouched",
-                    selected = !effectiveOverwrite,
-                    enabled = true,
-                    onClick = { onToggleOverwriteOriginal(false) }
-                )
-            ),
+            modifier = Modifier.align(Alignment.BottomCenter),
             onClick = onWriteChapters
         )
     }
@@ -6369,10 +6243,10 @@ fun ChapterEditorScreen(
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -6380,24 +6254,25 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ${pkg}.ui.components.*
-import ${pkg}.ui.theme.LocalStreamPalette
 import ${pkg}.ui.theme.StudioMonoFont
 import ${pkg}.viewmodel.MkvStudioUiState
+import java.util.Locale
 
+private data class InspectorRowItem(
+    val label: String,
+    val value: String,
+    val monospace: Boolean = false
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InspectorScreen(
     state: MkvStudioUiState,
@@ -6406,21 +6281,19 @@ fun InspectorScreen(
     onOpenFile: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val sp = LocalStreamPalette.current
     val clipboard = LocalClipboardManager.current
-    val haptic = LocalHapticFeedback.current
 
     if (state.activeFilePath == null) {
         EmptyToolPlaceholder(
             icon = StudioIcons.Database,
             title = "Container & EBML Inspector",
-            subtitle = "Inspect container specs, syntax-colored mkvmerge JSON, and the raw mkvinfo EBML element tree.",
+            subtitle = "Inspect structured container metadata, elementary stream details, attachments, chapters, and the raw mkvinfo EBML element tree.",
             onOpenFile = onOpenFile
         )
         return
     }
 
-    var viewMode by remember { mutableStateOf("json") }
+    var viewMode by remember { mutableStateOf("structured") }
     var searchQuery by remember { mutableStateOf("") }
     var copiedFeedback by remember { mutableStateOf(false) }
 
@@ -6431,40 +6304,133 @@ fun InspectorScreen(
         }
     }
 
-    val rawDisplayText = if (viewMode == "json") {
-        state.rawIdentifyJson.ifBlank { "{}" }
-    } else {
-        state.ebmlTreeDump.ifBlank { "No EBML tree data available." }
-    }
-
-    val filteredTextPair = remember(rawDisplayText, searchQuery) {
-        val q = searchQuery.trim()
-        if (q.isEmpty()) {
-            rawDisplayText.take(18000) to null
-        } else {
-            val matched = rawDisplayText.lineSequence()
-                .filter { it.contains(q, ignoreCase = true) }
-                .take(220)
-                .toList()
-            val body = if (matched.isEmpty()) "No matching lines for \\\"\$q\\\"." else matched.joinToString("\\n")
-            body to "\${matched.size} matches"
-        }
-    }
-
-    val coloredJson = remember(filteredTextPair.first, sp.isDark) {
-        highlightJson(filteredTextPair.first, sp.isDark)
-    }
-
     val videoBytes = remember(state.tracks) { state.tracks.filter { it.type == "video" }.sumOf { it.sizeBytes ?: 0L } }
     val audioBytes = remember(state.tracks) { state.tracks.filter { it.type == "audio" }.sumOf { it.sizeBytes ?: 0L } }
     val subBytes = remember(state.tracks) { state.tracks.filter { it.type == "subtitles" }.sumOf { it.sizeBytes ?: 0L } }
     val attBytes = remember(state.attachments) { state.attachments.sumOf { it.sizeBytes } }
 
+    val containerRows = remember(
+        state.activeFileName,
+        state.segmentTitle,
+        state.containerType,
+        state.durationSeconds,
+        state.fileSizeBytes,
+        state.muxingApp,
+        state.writingApp,
+        state.dateUtc,
+        state.segmentUid,
+        state.globalTagsCount
+    ) {
+        buildList {
+            add(InspectorRowItem("File Name", state.activeFileName, monospace = true))
+            if (state.segmentTitle.isNotBlank()) add(InspectorRowItem("Segment Title", state.segmentTitle))
+            add(InspectorRowItem("Container Format", state.containerType.ifBlank { "Matroska" }))
+            if (state.durationSeconds > 0L) add(InspectorRowItem("Duration", formatDuration(state.durationSeconds), monospace = true))
+            if (state.fileSizeBytes > 0L) add(InspectorRowItem("File Size", formatBytes(state.fileSizeBytes), monospace = true))
+            if (state.muxingApp.isNotBlank()) add(InspectorRowItem("Muxing App", state.muxingApp, monospace = true))
+            if (state.writingApp.isNotBlank()) add(InspectorRowItem("Writing App", state.writingApp, monospace = true))
+            if (state.dateUtc.isNotBlank()) add(InspectorRowItem("Date UTC", state.dateUtc, monospace = true))
+            if (state.segmentUid.isNotBlank()) add(InspectorRowItem("Segment UID", state.segmentUid, monospace = true))
+            if (state.globalTagsCount > 0) add(InspectorRowItem("Global Tags", "\${state.globalTagsCount} entries", monospace = true))
+        }
+    }
+
+    val q = searchQuery.trim()
+
+    val filteredContainerRows = remember(containerRows, q) {
+        if (q.isEmpty()) containerRows
+        else containerRows.filter { it.label.contains(q, true) || it.value.contains(q, true) }
+    }
+    val filteredTracks = remember(state.tracks, q) {
+        if (q.isEmpty()) state.tracks
+        else state.tracks.filter { tr ->
+            tr.name.contains(q, true) ||
+                tr.codec.contains(q, true) ||
+                tr.codecId.contains(q, true) ||
+                tr.language.contains(q, true) ||
+                tr.type.contains(q, true) ||
+                (tr.pixelDimensions?.contains(q, true) == true) ||
+                (tr.displayDimensions?.contains(q, true) == true) ||
+                "#\${tr.sourceTrackId}".contains(q, true)
+        }
+    }
+    val filteredAttachments = remember(state.attachments, q) {
+        if (q.isEmpty()) state.attachments
+        else state.attachments.filter { att ->
+            att.fileName.contains(q, true) ||
+                att.contentType.contains(q, true) ||
+                att.description.contains(q, true)
+        }
+    }
+    val filteredChapters = remember(state.chapters, q) {
+        if (q.isEmpty()) state.chapters
+        else state.chapters.filter { ch ->
+            ch.title.contains(q, true) ||
+                ch.startTime.contains(q, true) ||
+                ch.endTime.contains(q, true) ||
+                ch.language.contains(q, true)
+        }
+    }
+
+    val structuredMatchCount = filteredContainerRows.size + filteredTracks.size + filteredAttachments.size + filteredChapters.size
+
+    val rawEbmlText = state.ebmlTreeDump.ifBlank { "No EBML tree data available." }
+    val filteredEbmlPair = remember(rawEbmlText, q) {
+        if (q.isEmpty()) {
+            rawEbmlText.take(18000) to null
+        } else {
+            val matched = rawEbmlText.lineSequence()
+                .filter { it.contains(q, ignoreCase = true) }
+                .take(220)
+                .toList()
+            val body = if (matched.isEmpty()) "No matching EBML elements for \\"\$q\\"." else matched.joinToString("\\n")
+            body to "\${matched.size} matches"
+        }
+    }
+
+    val structuredReportText = remember(containerRows, state.tracks, state.attachments, state.chapters) {
+        buildString {
+            appendLine("=== Container & Segment ===")
+            containerRows.forEach { appendLine("\${it.label}: \${it.value}") }
+            appendLine()
+            appendLine("=== Media Streams (\${state.tracks.size}) ===")
+            state.tracks.forEach { tr ->
+                val details = buildList {
+                    add(tr.type.uppercase())
+                    add(tr.codec)
+                    if (tr.codecId.isNotBlank()) add(tr.codecId)
+                    add(tr.language.uppercase())
+                    tr.pixelDimensions?.let { add(it) }
+                    tr.audioChannels?.let { ch ->
+                        val hz = tr.audioSamplingFrequency?.let { " \${it / 1000.0}kHz" } ?: ""
+                        add("\${ch}ch$hz")
+                    }
+                    tr.sizeBytes?.let { add(formatBytes(it)) }
+                }.joinToString(" · ")
+                appendLine("#\${tr.sourceTrackId} \${tr.name.ifBlank { tr.codec }} — $details")
+            }
+            if (state.attachments.isNotEmpty()) {
+                appendLine()
+                appendLine("=== Attachments (\${state.attachments.size}) ===")
+                state.attachments.forEach { att ->
+                    appendLine("\${att.fileName} (\${att.contentType}, \${formatBytes(att.sizeBytes)})")
+                }
+            }
+            if (state.chapters.isNotEmpty()) {
+                appendLine()
+                appendLine("=== Chapters (\${state.chapters.size}) ===")
+                state.chapters.forEachIndexed { idx, ch ->
+                    appendLine("\${String.format(Locale.US, "%02d", idx + 1)}. \${ch.title} [\${ch.startTime} → \${ch.endTime}]")
+                }
+            }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
-            .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = bottomNavInset + 18.dp),
+            .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = bottomNavInset + 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // 2x3 Media Spec Grid + Visual Composition Breakdown
@@ -6498,43 +6464,31 @@ fun InspectorScreen(
                 subtitleBytes = subBytes,
                 attachmentBytes = attBytes
             )
-            if (state.muxingApp.isNotBlank() || state.writingApp.isNotBlank()) {
-                Text(
-                    text = listOfNotNull(
-                        state.muxingApp.takeIf { it.isNotBlank() }?.let { "Muxer: $it" },
-                        state.writingApp.takeIf { it.isNotBlank() }?.let { "Writer: $it" }
-                    ).joinToString("  ·  "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cs.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
         }
 
-        // Connected Morphing ButtonGroup + One-Tap Copy Bar
+        // Connected Morphing ButtonGroup (Structured | EBML Tree) + One-Tap Copy
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             ExpressiveConnectedButtonGroup(
-                items = listOf("Identify JSON", "EBML Tree"),
-                selectedIndex = if (viewMode == "json") 0 else 1,
-                onSelect = { idx -> viewMode = if (idx == 0) "json" else "ebml" },
+                items = listOf("Structured", "EBML Tree"),
+                selectedIndex = if (viewMode == "structured") 0 else 1,
+                onSelect = { idx -> viewMode = if (idx == 0) "structured" else "ebml" },
                 modifier = Modifier.weight(1f)
             )
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(CircleShape)
                     .background(if (copiedFeedback) cs.primaryContainer else cs.surfaceContainerHigh)
-                    .border(1.dp, cardHairlineColor(), RoundedCornerShape(20.dp))
-                    .clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        clipboard.setText(AnnotatedString(rawDisplayText))
+                    .border(1.dp, cardHairlineColor(), CircleShape)
+                    .expressivePressClickable(pressedScale = 0.94f) {
+                        val payload = if (viewMode == "structured") structuredReportText else rawEbmlText
+                        clipboard.setText(AnnotatedString(payload))
                         copiedFeedback = true
                     }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
@@ -6547,6 +6501,7 @@ fun InspectorScreen(
                 Text(
                     text = if (copiedFeedback) "Copied" else "Copy",
                     style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
                     color = if (copiedFeedback) cs.onPrimaryContainer else cs.onSurfaceVariant
                 )
             }
@@ -6556,30 +6511,298 @@ fun InspectorScreen(
         ExpressiveSearchPill(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            placeholder = "Filter codec, language, HDR, UID...",
-            matchSummary = filteredTextPair.second
+            placeholder = "Filter codec, language, resolution, tag...",
+            matchSummary = if (q.isEmpty()) null else {
+                if (viewMode == "structured") "$structuredMatchCount matches" else filteredEbmlPair.second
+            }
         )
 
-        // Syntax-Colored JSON or EBML Code Surface
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(CardShape20)
-                .background(cs.surfaceContainerLow)
-                .border(1.dp, cardHairlineColor(), CardShape20)
-                .horizontalScroll(rememberScrollState())
-                .padding(14.dp)
-        ) {
-            if (viewMode == "json") {
-                Text(
-                    text = coloredJson,
-                    fontFamily = StudioMonoFont,
-                    fontSize = 11.sp,
-                    lineHeight = 16.sp
-                )
+        if (viewMode == "structured") {
+            if (q.isNotEmpty() && structuredMatchCount == 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CardShape20)
+                        .background(cs.surfaceContainer)
+                        .border(1.dp, cardHairlineColor(), CardShape20)
+                        .padding(20.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No matching container fields or streams for \\"$q\\".",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant
+                    )
+                }
             } else {
+                // 1. Container & Segment Metadata Stack
+                if (filteredContainerRows.isNotEmpty()) {
+                    InspectorSectionHeader("Container & Segment", "\${filteredContainerRows.size}")
+                    Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                        filteredContainerRows.forEachIndexed { idx, row ->
+                            val shape = segmentedItemShape(idx, filteredContainerRows.size, outer = 20.dp, inner = 5.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(shape)
+                                    .background(cs.surfaceContainer)
+                                    .border(1.dp, cardHairlineColor(), shape)
+                                    .padding(horizontal = 13.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = row.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = cs.onSurfaceVariant,
+                                    modifier = Modifier.width(104.dp),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = row.value,
+                                    style = if (row.monospace) {
+                                        MaterialTheme.typography.bodySmall.copy(fontFamily = StudioMonoFont)
+                                    } else {
+                                        MaterialTheme.typography.bodySmall
+                                    },
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = cs.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 2. Media Streams Structured Cards
+                if (filteredTracks.isNotEmpty()) {
+                    InspectorSectionHeader("Media Streams", "\${filteredTracks.size}")
+                    Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                        filteredTracks.forEachIndexed { idx, tr ->
+                            val shape = segmentedItemShape(idx, filteredTracks.size, outer = 22.dp, inner = 5.dp)
+                            val sharePct = if (state.fileSizeBytes > 0L && (tr.sizeBytes ?: 0L) > 0L) {
+                                val pct = ((tr.sizeBytes!! * 100.0) / state.fileSizeBytes).coerceIn(0.0, 100.0)
+                                if (pct < 1.0) "<1%" else String.format(Locale.US, "%.1f%%", pct)
+                            } else null
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(shape)
+                                    .background(cs.surfaceContainer)
+                                    .border(1.dp, cardHairlineColor(), shape)
+                                    .padding(13.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    StreamTypeBadge(type = tr.type, size = 34.dp)
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = tr.name.ifBlank { tr.codec },
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = cs.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            MicroChip(label = "#\${tr.sourceTrackId}", monospace = true)
+                                        }
+                                        Text(
+                                            text = "\${tr.codec}\${if (tr.codecId.isNotBlank()) " · \${tr.codecId}" else ""}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontFamily = StudioMonoFont,
+                                            color = cs.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                // Track Flags & Language Chips
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    MicroChip(label = tr.type.uppercase(), emphasized = true)
+                                    MicroChip(label = tr.language.uppercase(), monospace = true)
+                                    if (tr.defaultTrack) MicroChip(label = "DEFAULT", emphasized = true)
+                                    if (tr.forcedTrack) MicroChip(label = "FORCED", emphasized = true)
+                                    if (tr.hearingImpairedFlag) MicroChip(label = "SDH / HI")
+                                    if (tr.commentaryFlag) MicroChip(label = "COMMENTARY")
+                                    if (!tr.trackEnabledFlag) MicroChip(label = "DISABLED")
+                                }
+
+                                // Structured Technical Fields Grid
+                                val techFields = buildList {
+                                    tr.pixelDimensions?.takeIf { it.isNotBlank() }?.let { add("Resolution" to it) }
+                                    tr.displayDimensions?.takeIf { it.isNotBlank() && it != tr.pixelDimensions }?.let { add("Display" to it) }
+                                    tr.audioChannels?.let { add("Channels" to "\${it}ch") }
+                                    tr.audioSamplingFrequency?.let { hz ->
+                                        val khz = String.format(Locale.US, "%.1f kHz", hz / 1000.0)
+                                        add("Sample Rate" to khz)
+                                    }
+                                    tr.sizeBytes?.let { sz ->
+                                        val share = sharePct?.let { " ($it)" } ?: ""
+                                        add("Stream Size" to "\${formatBytes(sz)}$share")
+                                    }
+                                    if (tr.delayMs != 0) add("Delay" to "\${tr.delayMs} ms")
+                                    if (tr.stretchFactor.isNotBlank()) add("Stretch" to tr.stretchFactor)
+                                    if (tr.compression != "default") add("Compression" to tr.compression)
+                                }
+                                if (techFields.isNotEmpty()) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(cs.surfaceContainerLow)
+                                            .border(1.dp, cardHairlineColor(), RoundedCornerShape(12.dp))
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        techFields.forEach { (k, v) ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = k,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = cs.onSurfaceVariant
+                                                )
+                                                Text(
+                                                    text = v,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontFamily = StudioMonoFont,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = cs.onSurface
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. Embedded Attachments Structured Stack
+                if (filteredAttachments.isNotEmpty()) {
+                    InspectorSectionHeader("Embedded Attachments", "\${filteredAttachments.size}")
+                    Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                        filteredAttachments.forEachIndexed { idx, att ->
+                            val shape = segmentedItemShape(idx, filteredAttachments.size, outer = 20.dp, inner = 5.dp)
+                            val isCover = att.fileName.startsWith("cover.", ignoreCase = true)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(shape)
+                                    .background(cs.surfaceContainer)
+                                    .border(1.dp, cardHairlineColor(), shape)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                StreamTypeBadge(type = "attachment", size = 32.dp)
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = att.fileName,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = cs.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (isCover) MicroChip(label = "COVER", emphasized = true)
+                                    }
+                                    Text(
+                                        text = listOfNotNull(
+                                            att.contentType.takeIf { it.isNotBlank() },
+                                            formatBytes(att.sizeBytes),
+                                            att.description.takeIf { it.isNotBlank() }
+                                        ).joinToString(" · "),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = StudioMonoFont,
+                                        color = cs.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 4. Chapters Structured Stack
+                if (filteredChapters.isNotEmpty()) {
+                    InspectorSectionHeader("Chapters", "\${filteredChapters.size}")
+                    Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                        filteredChapters.forEachIndexed { idx, ch ->
+                            val shape = segmentedItemShape(idx, filteredChapters.size, outer = 20.dp, inner = 5.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(shape)
+                                    .background(cs.surfaceContainer)
+                                    .border(1.dp, cardHairlineColor(), shape)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                MicroChip(
+                                    label = String.format(Locale.US, "%02d", idx + 1),
+                                    emphasized = true,
+                                    monospace = true
+                                )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = ch.title,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = cs.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "\${ch.startTime} → \${ch.endTime}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = StudioMonoFont,
+                                        color = cs.onSurfaceVariant
+                                    )
+                                }
+                                MicroChip(label = ch.language.uppercase(), monospace = true)
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            // Raw EBML Element Tree Code Surface
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(CardShape20)
+                    .background(cs.surfaceContainerLow)
+                    .border(1.dp, cardHairlineColor(), CardShape20)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(14.dp)
+            ) {
                 Text(
-                    text = filteredTextPair.first,
+                    text = filteredEbmlPair.first,
                     fontFamily = StudioMonoFont,
                     fontSize = 11.sp,
                     lineHeight = 16.sp,
@@ -6587,6 +6810,25 @@ fun InspectorScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun InspectorSectionHeader(title: String, countBadge: String) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp, start = 2.dp, end = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = cs.onSurface
+        )
+        MicroChip(label = countBadge, emphasized = true, monospace = true)
     }
 }
 
@@ -6615,44 +6857,6 @@ private fun SpecTile(label: String, value: String, modifier: Modifier = Modifier
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-    }
-}
-
-private fun highlightJson(source: String, isDark: Boolean): AnnotatedString {
-    val keyColor = if (isDark) Color(0xFF7CB8FF) else Color(0xFF1D4ED8)
-    val strColor = if (isDark) Color(0xFF4ADE80) else Color(0xFF047857)
-    val numColor = if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
-    val boolColor = if (isDark) Color(0xFFC084FC) else Color(0xFF7E22CE)
-    val punctColor = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B)
-
-    val tokenRegex = Regex("""("([^"\\\\]|\\\\.)*"\\s*:)|("([^"\\\\]|\\\\.)*")|(-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)|(\\btrue\\b|\\bfalse\\b|\\bnull\\b)""")
-
-    return buildAnnotatedString {
-        var lastIdx = 0
-        tokenRegex.findAll(source).forEach { match ->
-            if (match.range.first > lastIdx) {
-                withStyle(SpanStyle(color = punctColor)) {
-                    append(source.substring(lastIdx, match.range.first))
-                }
-            }
-            val token = match.value
-            val color = when {
-                match.groups[1] != null -> keyColor
-                match.groups[3] != null -> strColor
-                match.groups[5] != null -> numColor
-                match.groups[6] != null -> boolColor
-                else -> punctColor
-            }
-            withStyle(SpanStyle(color = color)) {
-                append(token)
-            }
-            lastIdx = match.range.last + 1
-        }
-        if (lastIdx < source.length) {
-            withStyle(SpanStyle(color = punctColor)) {
-                append(source.substring(lastIdx))
-            }
-        }
     }
 }
 `;

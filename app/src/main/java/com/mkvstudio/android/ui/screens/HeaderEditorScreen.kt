@@ -73,13 +73,16 @@ fun HeaderEditorScreen(
         (state.isDirectFilePath || !state.activeFileUri.isNullOrBlank())
     val effectiveOverwrite = state.overwriteOriginal && canOverwrite
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 14.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 14.dp,
+                end = 14.dp,
+                top = 4.dp,
+                bottom = bottomNavInset + 92.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             if (!state.isMatroskaContainer) {
@@ -353,22 +356,7 @@ fun HeaderEditorScreen(
             buttonIcon = StudioIcons.Zap,
             enabled = state.isMatroskaContainer,
             bottomClearance = bottomNavInset,
-            splitMenuItems = listOf(
-                SplitMenuOption(
-                    label = "Overwrite Original MKV",
-                    subtitle = "Instant in-place header patch",
-                    selected = effectiveOverwrite,
-                    enabled = canOverwrite,
-                    onClick = { onToggleOverwriteOriginal(true) }
-                ),
-                SplitMenuOption(
-                    label = "Save as New MKV Copy",
-                    subtitle = "Keep original file untouched",
-                    selected = !effectiveOverwrite,
-                    enabled = true,
-                    onClick = { onToggleOverwriteOriginal(false) }
-                )
-            ),
+            modifier = Modifier.align(Alignment.BottomCenter),
             onClick = onApplyInPlace
         )
     }

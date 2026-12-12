@@ -73,13 +73,16 @@ fun ExtractorScreen(
         (if (extractCuesheet) 1 else 0) +
         (if (extractTimestamps) 1 else 0)
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 14.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 14.dp,
+                end = 14.dp,
+                top = 8.dp,
+                bottom = bottomNavInset + 92.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             if (!state.isMatroskaContainer) {
@@ -329,6 +332,7 @@ fun ExtractorScreen(
             buttonIcon = StudioIcons.Download,
             enabled = state.isMatroskaContainer && totalSelected > 0,
             bottomClearance = bottomNavInset,
+            modifier = Modifier.align(Alignment.BottomCenter),
             onClick = {
                 onExtract(
                     selectedTrackIds,

@@ -1007,7 +1007,22 @@ Push a tag like \`git tag v${config.versionName} && git push origin v${config.ve
 
 All notable changes to **${config.appName}** are documented in this file.
 
-## [v${config.versionName}] — Web Preview Visual Parity (Exact Fonts & Lucide Icons)
+## [v${config.versionName}] — Structured Inspector, Compact Controls & Full MD3E APK Parity
+
+### Added
+- **Structured Container Inspector**: Replaced raw JSON dump with a clean, scannable **Structured** inspection view grouped into Android 16 segmented cards (**Container & Segment**, **Media Streams**, **Embedded Attachments**, and **Chapters**) alongside **EBML Tree**, live real-time search filtering, and one-tap structured report copy.
+
+### Changed
+- **Compact Remove-Input Button**: Replaced the oversized Material 3 \`IconButton\` on the Media Summary card with a sleek, compact \`24dp\` red circular close button (and compacted sheet/list close controls) so Material 3 minimum-size inflation never bloats icon circles.
+- **Streamlined Floating Action Button**: Removed the extra chevron options dropdown arrow from the floating primary action bar on **Mux**, **Headers**, and **Chapters** for a clean, single full-pill action button.
+
+### Fixed
+- **Full Material 3 Expressive Parity in Android APK**:
+  - Switched **Mux**, **Extract**, **Headers**, and **Chapters** to true overlay floating action docks so scrolling content glides smoothly behind both the translucent action dock and the detached floating pill navigation bar.
+  - Added spring press-scale feedback (\`expressivePressClickable\`) across primary CTAs, connected button groups, toolstrip actions, checkboxes, toggle pills, and navigation tabs.
+  - Upgraded **Connected Morphing Button Groups** to borderless \`primaryContainer\` active pills with wider spring weight morphing (\`1.22f\` vs \`0.93f\`), aligned **Android 16 Tri-Tone Palette Swatches** with unobscured outer selection rings, standardized \`28dp\` bottom-sheet drag handles, added embedded cover-art radial ambient glow fallback, and upgraded Snackbars to full-pill \`CircleShape\`.
+
+## [v1.5.1] — Web Preview Visual Parity (Exact Fonts & Lucide Icons)
 
 ### Changed
 - **Bundled Custom Typography**: Bundled official **Plus Jakarta Sans** (display/titles), **DM Sans** (UI body/labels), and **JetBrains Mono** (technical codecs, sizes, timestamps, JSON/EBML) directly in \`app/src/main/res/font/\` for 100% offline typographic parity with the web preview.

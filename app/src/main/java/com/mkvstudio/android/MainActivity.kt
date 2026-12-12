@@ -76,6 +76,16 @@ private data class ChangelogRelease(
 
 private val APP_CHANGELOG = listOf(
     ChangelogRelease(
+        version = "v1.5.2",
+        title = "Structured Inspector, Compact Controls & Full MD3E Parity",
+        highlights = listOf(
+            "Replaced raw JSON dump with Structured Container Inspection (Container, Streams, Attachments & Chapters) + live search",
+            "Replaced oversized red remove-input circle with a sleek compact 24dp close button",
+            "Removed extra chevron dropdown arrow from the floating primary action button above the navigation bar",
+            "Completed Material 3 Expressive APK parity: translucent overlay action docks, spring press-scale feedback, primaryContainer connected pills, unobscured Tri-Tone swatches, 28dp drag handles & pill snackbars"
+        )
+    ),
+    ChangelogRelease(
         version = "v1.5.1",
         title = "Web Preview Visual Parity — Exact Fonts & Lucide Icons",
         highlights = listOf(
@@ -321,12 +331,12 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
         snackbarHost = {
             SnackbarHost(
                 hostState = snackbarHostState,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 78.dp)
             ) { data ->
                 val isErr = data.visuals.actionLabel == "Dismiss"
                 Snackbar(
                     snackbarData = data,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = CircleShape,
                     containerColor = if (isErr) cs.errorContainer else cs.inverseSurface,
                     contentColor = if (isErr) cs.onErrorContainer else cs.inverseOnSurface,
                     actionColor = if (isErr) cs.onErrorContainer else cs.inversePrimary
@@ -374,8 +384,7 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
                                 .clip(CircleShape)
                                 .background(cs.surfaceContainerHigh)
                                 .border(1.dp, cardHairlineColor(), CircleShape)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                .expressivePressClickable(pressedScale = 0.92f) {
                                     vm.refreshAvailableStorage()
                                     showSettingsSheet = true
                                 },
@@ -390,10 +399,9 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
                         }
                         Row(
                             modifier = Modifier
-                                .clip(PillShape16)
+                                .clip(CircleShape)
                                 .background(cs.secondaryContainer)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                .expressivePressClickable(pressedScale = 0.94f) {
                                     openContainerLauncher.launch(arrayOf("*/*"))
                                 }
                                 .padding(horizontal = 13.dp, vertical = 8.dp),
@@ -471,10 +479,10 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .shadow(elevation = 12.dp, shape = RoundedCornerShape(30.dp))
-                            .clip(RoundedCornerShape(30.dp))
-                            .background(cs.surfaceContainerHigh)
-                            .border(1.dp, cardHairlineColor(), RoundedCornerShape(30.dp))
+                            .shadow(elevation = 14.dp, shape = CircleShape)
+                            .clip(CircleShape)
+                            .background(cs.surfaceContainerHigh.copy(alpha = 0.95f))
+                            .border(1.dp, cardHairlineColor(), CircleShape)
                             .padding(horizontal = 6.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
@@ -492,7 +500,7 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
                                 label = "NavIconTint"
                             )
                             val pillWidth by animateDpAsState(
-                                targetValue = if (active) 58.dp else 44.dp,
+                                targetValue = if (active) 56.dp else 44.dp,
                                 animationSpec = ExpressiveMotion.fastSpatial(),
                                 label = "NavPillWidth"
                             )
@@ -500,9 +508,8 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(22.dp))
-                                    .clickable {
+                                    .expressivePressClickable(pressedScale = 0.93f) {
                                         if (currentTab != dest) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             currentTab = dest
                                         }
                                     }
@@ -743,7 +750,10 @@ private fun SettingsBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = cs.surfaceContainerLow,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = {
+            BottomSheetDefaults.DragHandle(color = cs.onSurfaceVariant.copy(alpha = 0.35f))
+        }
     ) {
         Column(
             modifier = Modifier
@@ -763,12 +773,19 @@ private fun SettingsBottomSheet(
                     style = MaterialTheme.typography.headlineMedium,
                     color = cs.onSurface
                 )
-                IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(cs.surfaceContainerHigh)
+                        .expressivePressClickable(pressedScale = 0.90f) { onDismiss() },
+                    contentAlignment = Alignment.Center
+                ) {
                     Icon(
                         imageVector = StudioIcons.Close,
                         contentDescription = "Close Settings",
                         tint = cs.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(14.dp)
                     )
                 }
             }
@@ -834,31 +851,13 @@ private fun SettingsBottomSheet(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                ExpressiveTriToneSwatch(
-                                    primary = pCol,
-                                    secondary = sCol,
-                                    tertiary = tCol,
-                                    selected = selected,
-                                    size = 28.dp
-                                )
-                                if (selected) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(14.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF0A0D13).copy(alpha = 0.72f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = StudioIcons.Check,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(10.dp)
-                                        )
-                                    }
-                                }
-                            }
+                            ExpressiveTriToneSwatch(
+                                primary = pCol,
+                                secondary = sCol,
+                                tertiary = tCol,
+                                selected = selected,
+                                size = 32.dp
+                            )
                             Text(
                                 text = palette.label,
                                 style = MaterialTheme.typography.labelSmall,
