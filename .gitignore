@@ -1,3 +1,4 @@
+# Web / AI Studio workspace
 node_modules/
 build/
 dist/
@@ -6,3 +7,16 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Android / Gradle
+*.iml
+.gradle
+/local.properties
+/.idea
+/build
+/app/build
+/captures
+.externalNativeBuild
+.cxx
+app/release-keystore.jks
+app/src/main/jniLibs/

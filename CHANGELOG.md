@@ -1,0 +1,73 @@
+# Changelog — MKV Studio
+
+All notable changes to **MKV Studio** are documented in this file.
+
+## [v1.5.0] — Complete Material 3 Expressive Edition
+
+### Added
+- **Material 3 Expressive Organic Shape System**: Added custom expressive geometric shapes (**Scalloped SoftBurst / Cookie**, **Clover**, **Slanted Pill**, and **Squircle**) powering shape-coded stream icons (Video squircle, Audio clover, Subtitles rounded diamond, Attachments scalloped cookie) and a slowly rotating SoftBurst halo on the Welcome Canvas.
+- **Tactile Press Shape-Morphing & Haptics Toggle**: Interactive buttons and checkboxes now spring-morph corner radii on press/check with crisp haptic feedback (with a persisted **Tactile Haptics** toggle in Settings).
+- **Floating Pill Action Toolbar on Mux**: Replaced the static 4-box toolstrip with a sleek floating Material 3 Expressive pill toolbar featuring an expandable **+ More** squircle-to-circle toggle revealing **+ Cover**, **+ Font**, and **+ Chapter** shortcuts without crowding the bottom dock.
+- **Interactive Chapter Timeline Scrubber**: Tapping any chapter segment on the **Chapter Timeline** springs open a floating callout pill with title, start/end time, and duration while highlighting the matching chapter row below.
+- **Inspector Instant Search Bar**: Added a pill-shaped real-time search bar to filter **Identify JSON** and **EBML Tree** output by codec, language, HDR, or UID with live match counts.
+- **Expressive Job Completion SoftBurst Badge**: Completed jobs now display a scalloped checkmark badge alongside elapsed time and input/output size delta.
+- **Android 16 Tri-Tone Palette Swatches**: Upgraded Settings Appearance swatches into 3-tone color rings (Primary, Secondary Container, Tertiary) alongside **Material You Dynamic Color** and **Tactile Haptics**.
+
+### Improved
+- **Collapsing Expressive Top Bar**: Smooth spring-driven tonal elevation and spacing transition when scrolling across all 5 tabs.
+- **Expressive Sheet Drag Handles**: Standardized bottom sheet drag pills, `28dp` top corners, and spring state transitions across Track Properties and Settings.
+
+## [v1.4.0] — Material 3 Expressive Foundation
+
+### Added
+- **Expressive Spring Motion & Predictive Back**: Replaced linear tweens with Material 3 Expressive spatial & effects spring physics across accordions, tabs, shape morphing, and progress transitions, plus `enableOnBackInvokedCallback` support for Android 14–16 predictive back gestures.
+- **Detached Floating Pill Navigation Bar**: Replaced the docked bottom bar with an elevated floating Material 3 Expressive pill hovering above gesture insets with a soft scrim fade underneath and automatic IME hide while typing.
+- **Expressive SplitButtons for Primary Actions**: Upgraded **Mux**, **Headers**, and **Chapters** sticky actions to a Material 3 Expressive SplitButton — tap the main pill to run immediately, or tap the attached chevron segment to toggle **Overwrite Original MKV** vs **Save as New MKV** (and **Configure Split** on Mux) in one tap.
+- **Connected Morphing Button Groups**: Upgraded Track Filters, Extractor Filters, Edit Sub-Tabs (**Headers | Chapters**), and Settings Theme Mode to Material 3 Expressive connected button groups where the active segment morphs smoothly into a wider pill via spring physics.
+- **Animated Wavy Progress & Shape-Morphing Loaders**: Added sinusoidal Material 3 Expressive Wavy Progress bars on active **Jobs** and file imports (which flatten smoothly at 100%) and contained shape-morphing clover/squircle/cookie loaders during media probing and track size scans.
+- **Android 16 Segmented Card Stacks**: Grouped adjacent rows in Tracks, Attachments, Appended Parts, Headers, Chapters, Jobs, and Settings with large `22dp` outer corners, tight `5dp` inner corners, and `2.5dp` structural seams.
+- **Cover-Art Ambient Glow & Visual Composition Breakdown Bar**: Automatically samples the vibrant dominant color from attached cover artwork to cast a subtle radial ambient tint behind the Mux hero card, paired with a multi-colored **Video / Audio / Subtitles / Attachments** storage composition bar on **Mux** and **Inspect**.
+
+### Improved
+- **Emphasized Variable Typography Scale**: Upgraded display, hero, and section headers with bolder weight contrast, tighter optical tracking, and crisp tabular numerals (`tnum`).
+
+## [v1.3.0] — Modern UI Overhaul, Settings & ARM64-Only Build
+
+### Added
+- **New Minimal Modern Logo**: Sleek architectural M-Stream adaptive & monochrome app icon with matching top-bar brand mark and notification icon.
+- **Full Settings Sheet (Appearance, About & In-App Changelog)**: Moved About & live MKVToolNix engine versions into Settings, added a full versioned Changelog viewer inside the app, plus live Appearance customization (**System / Dark / OLED Pure Black / Light** + **Material You Dynamic / Cobalt / Emerald / Crimson / Amber**).
+- **Sticky Bottom Action Bars & Collapsible Accordions**: Pinned one-thumb primary action bars on **Mux**, **Extract**, **Headers**, and **Chapters**, plus collapsible **Append**, **Attachments**, **Splitting**, and **Storage** cards.
+- **Welcome Canvas, Recent Files & Cover Art Previews**: Clean empty state with persisted Recent Files for 1-tap reopening and live cover artwork thumbnail previews inside the Container Summary and Attachments.
+- **Color-Coded Stream Cards & Pro Editor Upgrades**: Color-coded Video/Audio/Subtitle badges, crisp metadata micro-chips, proportional track size bars, quick ISO language picker chips, dirty **"Edited"** header indicators, visual chapter timeline bar with auto-incrementing timestamps, extractor filters/extension badges, syntax-colored Inspector JSON with Copy, and Jobs status chips, elapsed duration, size delta, pulsing active dots, expandable CLI logs, and Clear Finished.
+
+### Changed
+- **ARM64-Only Build (`arm64-v8a`)**: Streamlined native binary bundling and Gradle packaging to `arm64-v8a` exclusively for smaller APKs and faster GitHub Actions builds.
+- **Modern Surface Craft & Haptics**: Crisp hairline card borders, tabular numerals (`tnum`), scroll-aware top bar dividers, floating Material 3 Snackbars, smooth `Crossfade` tab transitions, tactile haptics, and automatic bottom-nav hiding while typing.
+
+## [v1.2.0] — Overwrite Original MKV Mode
+
+### Added
+- **Overwrite Original MKV Mode**: Replace the loaded Matroska file directly after multiplexing (`mkvmerge`) or editing headers/chapters (`mkvpropedit`) so repeated edits never fill device storage with duplicate copies. Persisted across sessions with one-tap toggle on **Mux**, **Headers**, and **Chapters**.
+- **Safe Atomic Write-Back & Failure Protection**: Multiplexes into an isolated temporary file first, verifies exit code `0`, writes back atomically via direct filesystem swap or Android SAF `"wt"` truncation with live progress/ETA, syncs the active staged copy, and deletes temporary files immediately. If a read-only document provider denies write access, the completed output is preserved so you can tap **Overwrite Blocked · Tap to Save Copy**.
+- **Duplicate-Free SAF Folder Export**: Manual **Save Output to Device Folder** checks for an existing file of the same name and overwrites it cleanly instead of creating `movie (1).mkv`, `movie (2).mkv` duplicates.
+
+## [v1.1.0] — Cover Art, Cache Cleanup & Smooth Animations
+
+### Added
+- **Cover Art Attachment Support**: Attach Matroska cover artwork (`cover.jpg`, `cover.png`, `cover.webp`) with canonical MIME types and `"Cover Art"` metadata directly from the Attachments card, plus one-tap removal for external attachments.
+- **Remove Input Action**: Unload the active container directly from the Multiplexer header card to clear tracks, appended parts, chapters, and staging cache cleanly.
+- **Automatic & On-Demand Cache Cleanup**: Automatically prunes orphaned staging files, temp chapter XMLs, and already-saved or failed job artifacts on startup, container switch/removal, and save completion, with live cache size display and a one-tap **Clear Cache** action.
+- **Top-Bar App & Engine Info Modal**: Added a compact `i` info button beside **Open** showing the installed app version, live `--version` output for bundled `mkvmerge`, `mkvextract`, `mkvpropedit`, and `mkvinfo` binaries, release notes, and cache management.
+- **GitHub Version Logging & Changelog CI**: Added `CHANGELOG.md`, versioned APK artifact naming, automatic `$GITHUB_STEP_SUMMARY` version reporting (app + MKVToolNix version), and automatic GitHub Release creation with changelog notes.
+
+### Improved
+- **Smoother 60/120fps Animations**: Replaced snapping linear progress tweens with momentum-preserving `Spring.DampingRatioNoBouncy` physics, added smooth `animateItem` transitions for track reordering and filtering, eliminated GPU offscreen `saveLayer` overhead from dimmed track rows, throttled rapid native stdout progress bursts, and animated tab/pill color transitions.
+
+## [v1.0.0] — Initial Release
+
+### Added
+- Native Android Material 3 Expressive GUI bundling `mkvmerge`, `mkvextract`, `mkvpropedit`, and `mkvinfo` (`v104.0`).
+- 5-tab navigation (**Mux**, **Extract**, **Edit** [Headers & Chapters], **Inspect**, **Jobs**) with keyboard IME scrolling fixes.
+- Automatic per-track stream size calculation across Matroska/WebM, MP4/ISO-BMFF, and general media containers.
+- Append / Join sequential files (`+`), XML & OGM chapter file import, track type filter chips with bulk actions, and pre-mux free storage checks via `StatFs`.
+- Foreground job queue with single-percentage progress, background-filled save progress pill with ETA, and Scoped Storage SAF export.

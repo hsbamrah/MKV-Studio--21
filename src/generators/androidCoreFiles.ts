@@ -169,7 +169,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${slug}-v\${{ env.APP_VERSION }}-apks-\${{ github.run_number }}
-          path: app/build/outputs/apk/**/*.apk
+          path: |
+            app/build/outputs/apk/**/*.apk
+            android-package/*.zip
           retention-days: 30
 ${
   config.includeReleasePublish
@@ -183,7 +185,8 @@ ${
           body_path: release-notes.md
           fail_on_unmatched_files: false
           files: |
-            app/build/outputs/apk/**/*.apk`
+            app/build/outputs/apk/**/*.apk
+            android-package/*.zip`
     : ''
 }
 `;

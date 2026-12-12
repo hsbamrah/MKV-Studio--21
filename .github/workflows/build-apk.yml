@@ -1,0 +1,171 @@
+name: Build MKV Studio Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'APK variant to build (debug only by default for faster CI)'
+        required: true
+        default: 'debug'
+        type: choice
+        options:
+          - debug
+          - all
+          - release
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Assemble MKVToolNix Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install native ELF packaging utilities
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3 curl patchelf binutils xz-utils zstd unzip
+
+      - name: Set up Android SDK and Platform 35
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "Using Android SDK at: $SDK_ROOT"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "Downloading official Android command-line tools..."
+            mkdir -p "$SDK_ROOT/cmdline-tools"
+            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdline-tools.zip
+            rm -rf /tmp/cmdline-tools-extract "$SDK_ROOT/cmdline-tools/latest"
+            unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools-extract
+            mv /tmp/cmdline-tools-extract/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          set -o pipefail
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Extract App Version & Release Metadata
+        id: version
+        run: |
+          APP_VER="$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          APP_CODE="$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')"
+          APP_VER="${APP_VER:-1.5.0}"
+          APP_CODE="${APP_CODE:-6}"
+          echo "APP_VERSION=$APP_VER" >> "$GITHUB_ENV"
+          echo "APP_VERSION_CODE=$APP_CODE" >> "$GITHUB_ENV"
+          echo "Detected App Version: v$APP_VER (Build $APP_CODE)"
+
+      - name: Bundle MKVToolNix native Android binaries (arm64-v8a)
+        env:
+          TARGET_ABIS: "arm64-v8a"
+          MKVTOOLNIX_VERSION: "104.0"
+        run: |
+          chmod +x scripts/prepare-mkvtoolnix-binaries.sh scripts/build-mkvtoolnix-ndk.sh
+          ./scripts/prepare-mkvtoolnix-binaries.sh
+          if [ -f ".mkvtoolnix-bundled-version" ]; then
+            BUNDLED_VER="$(cat .mkvtoolnix-bundled-version | tr -d '\r\n')"
+          else
+            BUNDLED_VER="104.0"
+          fi
+          echo "BUNDLED_MKVTOOLNIX_VERSION=$BUNDLED_VER" >> "$GITHUB_ENV"
+          echo "Bundled MKVToolNix Version: $BUNDLED_VER"
+
+      - name: Verify jniLibs executables and ELF dependencies
+        run: |
+          for abi in arm64-v8a; do
+            echo "Checking jniLibs/$abi..."
+            ls -lh "app/src/main/jniLibs/$abi"
+            for bin in libmkvmerge.so libmkvextract.so libmkvpropedit.so libmkvinfo.so; do
+              test -f "app/src/main/jniLibs/$abi/$bin" || { echo "Missing $bin for $abi"; exit 1; }
+            done
+          done
+
+      - name: Set up Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Build Debug APK
+        if: ${{ github.event.inputs.build_type != 'release' }}
+        run: gradle assembleDebug --stacktrace
+
+      - name: Build Release APK (tags or manual release dispatch only)
+        if: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.build_type == 'release' || github.event.inputs.build_type == 'all')) || startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > app/release-keystore.jks
+            gradle assembleRelease \
+              -Pandroid.injected.signing.store.file="$PWD/app/release-keystore.jks" \
+              -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$KEY_PASSWORD" \
+              --stacktrace
+          else
+            echo "No signing secrets configured; building unsigned release APK."
+            gradle assembleRelease --stacktrace
+          fi
+
+      - name: Log Version & Changelog Summary
+        run: |
+          {
+            echo "## MKV Studio v${APP_VERSION} (Build ${APP_VERSION_CODE})"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| **App Version** | `v${APP_VERSION}` (versionCode `${APP_VERSION_CODE}`) |"
+            echo "| **MKVToolNix Engine** | `${BUNDLED_MKVTOOLNIX_VERSION}` |"
+            echo "| **Target ABIs** | `arm64-v8a` |"
+            echo "| **Commit** | `${GITHUB_SHA::8}` |"
+            echo ""
+            if [ -f "CHANGELOG.md" ]; then
+              echo "### Changelog"
+              awk 'BEGIN{p=0} /^## \[v/{if(p) exit; p=1} p{print}' CHANGELOG.md
+            fi
+          } | tee release-notes.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mkv-studio-v${{ env.APP_VERSION }}-apks-${{ github.run_number }}
+          path: |
+            app/build/outputs/apk/**/*.apk
+            android-package/*.zip
+          retention-days: 30
+
+      - name: Log & Publish GitHub Release (v${{ env.APP_VERSION }})
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.APP_VERSION }}
+          name: MKV Studio v${{ env.APP_VERSION }}
+          body_path: release-notes.md
+          fail_on_unmatched_files: false
+          files: |
+            app/build/outputs/apk/**/*.apk
+            android-package/*.zip

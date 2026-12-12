@@ -76,8 +76,27 @@ base64 -w0 release.jks > keystore.base64.txt`;
           GitHub Actions APK Build Pipeline
         </h1>
         <p className="text-sm text-slate-600 max-w-3xl">
-          Zero local Android Studio or NDK installation required. Push the downloaded ZIP contents to any GitHub repository and GitHub Actions will assemble installable Android APKs automatically.
+          Zero local Android Studio or NDK installation required. The complete Android project, GitHub Actions workflow, and pre-packaged ZIP archive (<span className="font-mono text-slate-800">android-package/{slug}-android-v{config.versionName}.zip</span>) are automatically synced into this workspace root—just use AI Studio&apos;s built-in GitHub sync button to push directly and trigger APK compilation.
         </p>
+      </div>
+
+      {/* AI Studio GitHub Link Auto-Sync Banner */}
+      <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="space-y-0.5">
+          <div className="text-sm font-semibold text-emerald-950">
+            AI Studio GitHub Link Auto-Sync Enabled
+          </div>
+          <p className="text-xs text-emerald-800 leading-relaxed">
+            Every build automatically writes <span className="font-mono">app/</span>, <span className="font-mono">gradle/</span>, <span className="font-mono">scripts/</span>, <span className="font-mono">.github/workflows/build-apk.yml</span>, and <span className="font-mono">android-package/{slug}-android-v{config.versionName}.zip</span> to the repository root so pushing from AI Studio immediately builds and releases the APK on GitHub.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => onInspectFile('.github/workflows/build-apk.yml')}
+          className="px-3 py-1.5 rounded-lg bg-emerald-900 text-white text-xs font-semibold hover:bg-emerald-800 whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          View Workflow
+        </button>
       </div>
 
       {/* Pipeline Stages Grid */}

@@ -1,0 +1,524 @@
+package com.mkvstudio.android.core.storage
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Environment
+import android.os.StatFs
+import android.os.SystemClock
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
+import androidx.documentfile.provider.DocumentFile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+data class UriMeta(
+    val displayName: String,
+    val sizeBytes: Long
+)
+
+data class StagedFile(
+    val file: File,
+    val displayName: String,
+    val sizeBytes: Long,
+    val isDirectPath: Boolean
+)
+
+/**
+ * Bridges Android Storage Access Framework (SAF) URIs with native POSIX file paths
+ * required by mkvmerge, mkvextract, mkvpropedit, and mkvinfo.
+ */
+class SafStorageHelper(private val context: Context) {
+
+    val stagingDir: File
+        get() = File(context.cacheDir, "mkv_staging").apply { mkdirs() }
+
+    val outputDir: File
+        get() = File(context.getExternalFilesDir(null) ?: context.filesDir, "MKVStudio").apply { mkdirs() }
+
+    fun queryMeta(uri: Uri): UriMeta {
+        var name: String? = null
+        var size = -1L
+        runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIdx >= 0) name = c.getString(nameIdx)
+                    val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
+                    if (sizeIdx >= 0 && !c.isNull(sizeIdx)) size = c.getLong(sizeIdx)
+                }
+            }
+        }
+        val fallbackName = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: "media.mkv"
+        return UriMeta(
+            displayName = name?.takeIf { it.isNotBlank() } ?: fallbackName,
+            sizeBytes = size
+        )
+    }
+
+    private fun tryResolveDirectReadableFile(uri: Uri): File? {
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            val path = uri.path ?: return null
+            val f = File(path)
+            if (f.exists() && f.isFile && f.canRead()) return f
+        }
+        // Fast zero-copy path for primary external storage when readable by the app
+        runCatching {
+            if (DocumentsContract.isDocumentUri(context, uri) &&
+                uri.authority == "com.android.externalstorage.documents"
+            ) {
+                val docId = DocumentsContract.getDocumentId(uri)
+                val parts = docId.split(":", limit = 2)
+                if (parts.size == 2 && parts[0].equals("primary", ignoreCase = true)) {
+                    val candidate = File(Environment.getExternalStorageDirectory(), parts[1])
+                    if (candidate.exists() && candidate.isFile && candidate.canRead()) {
+                        return candidate
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    fun getAvailableOutputSpaceBytes(): Long = runCatching {
+        StatFs(outputDir.absolutePath).availableBytes
+    }.getOrDefault(0L)
+
+    private fun fileTreeSize(file: File): Long {
+        if (!file.exists()) return 0L
+        if (file.isFile) return file.length()
+        return file.listFiles()?.sumOf { fileTreeSize(it) } ?: 0L
+    }
+
+    private fun deleteRecursivelyAndMeasure(file: File): Long {
+        if (!file.exists()) return 0L
+        val sz = fileTreeSize(file)
+        return if (file.deleteRecursively()) sz else 0L
+    }
+
+    fun clearStagedContainers() {
+        stagingDir.listFiles()?.forEach { f ->
+            if (f.isFile && f.name.startsWith("primary_")) {
+                f.delete()
+            }
+        }
+    }
+
+    fun getCacheUsageBytes(
+        keepPaths: Set<String> = emptySet(),
+        deletableOutputPaths: Set<String> = emptySet()
+    ): Long {
+        var total = 0L
+        stagingDir.listFiles()?.forEach { f ->
+            if (f.absolutePath !in keepPaths) {
+                total += fileTreeSize(f)
+            }
+        }
+        // Stray temp files placed directly in app cacheDir by native MKVToolNix tools
+        context.cacheDir.listFiles()?.forEach { f ->
+            if (f.isFile && f.absolutePath !in keepPaths) {
+                total += f.length()
+            }
+        }
+        // Completed outputs already safely saved to device storage or failed/cancelled outputs
+        deletableOutputPaths.forEach { path ->
+            if (path !in keepPaths) {
+                val f = File(path)
+                if (f.exists() && f.absolutePath.startsWith(outputDir.absolutePath)) {
+                    total += fileTreeSize(f)
+                }
+            }
+        }
+        return total
+    }
+
+    fun clearUnnecessaryCaches(
+        keepPaths: Set<String> = emptySet(),
+        deletableOutputPaths: Set<String> = emptySet()
+    ): Long {
+        var freed = 0L
+        stagingDir.listFiles()?.forEach { f ->
+            if (f.absolutePath !in keepPaths) {
+                freed += deleteRecursivelyAndMeasure(f)
+            }
+        }
+        context.cacheDir.listFiles()?.forEach { f ->
+            if (f.isFile && f.absolutePath !in keepPaths) {
+                val len = f.length()
+                if (f.delete()) freed += len
+            }
+        }
+        deletableOutputPaths.forEach { path ->
+            if (path !in keepPaths) {
+                val f = File(path)
+                if (f.exists() && f.absolutePath.startsWith(outputDir.absolutePath)) {
+                    freed += deleteRecursivelyAndMeasure(f)
+                }
+            }
+        }
+        return freed
+    }
+
+    fun deleteSavedOutputIfInternal(outputPath: String, protectedPaths: Set<String>): Long {
+        if (outputPath in protectedPaths) return 0L
+        val f = File(outputPath)
+        if (!f.exists() || !f.absolutePath.startsWith(outputDir.absolutePath)) return 0L
+        return deleteRecursivelyAndMeasure(f)
+    }
+
+    fun clearTemporaryCache(keepPaths: Set<String> = emptySet()): Long {
+        return clearUnnecessaryCaches(keepPaths = keepPaths)
+    }
+
+    suspend fun readTextFromUri(uri: Uri): String = withContext(Dispatchers.IO) {
+        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            ?: error("Android denied read access to the selected chapter file.")
+    }
+
+    fun isInsideStagingDir(path: String): Boolean {
+        return File(path).absolutePath.startsWith(stagingDir.absolutePath)
+    }
+
+    suspend fun stageInputUri(
+        uri: Uri,
+        isPrimaryContainer: Boolean = false,
+        onProgress: ((Int) -> Unit)? = null
+    ): StagedFile = withContext(Dispatchers.IO) {
+        // Request READ | WRITE persistable permission so we can overwrite the original MKV later;
+        // fall back cleanly to READ-only if the document provider rejects write grants.
+        val writeGranted = runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+            true
+        }.getOrDefault(false)
+        if (!writeGranted) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+        }
+
+        val meta = queryMeta(uri)
+
+        val direct = tryResolveDirectReadableFile(uri)
+        if (direct != null) {
+            onProgress?.invoke(100)
+            return@withContext StagedFile(
+                file = direct,
+                displayName = meta.displayName,
+                sizeBytes = if (meta.sizeBytes > 0) meta.sizeBytes else direct.length(),
+                isDirectPath = true
+            )
+        }
+
+        if (isPrimaryContainer) {
+            clearStagedContainers()
+        }
+
+        val safeName = meta.displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val prefix = if (isPrimaryContainer) "primary_" else "ext_"
+        val target = File(stagingDir, "${prefix}${System.currentTimeMillis()}_$safeName")
+
+        val input = context.contentResolver.openInputStream(uri)
+            ?: error("Android denied read access to ${meta.displayName}. Please pick the file via the system file picker.")
+
+        var copied = 0L
+        var lastPct = -1
+        var lastReportMs = 0L
+        input.use { inp ->
+            target.outputStream().use { out ->
+                val buffer = ByteArray(1024 * 1024)
+                while (true) {
+                    val read = inp.read(buffer)
+                    if (read <= 0) break
+                    out.write(buffer, 0, read)
+                    copied += read
+                    if (meta.sizeBytes > 0) {
+                        val pct = ((copied * 100L) / meta.sizeBytes).toInt().coerceIn(0, 100)
+                        val nowMs = SystemClock.elapsedRealtime()
+                        if ((pct != lastPct && nowMs - lastReportMs >= 80L) || pct == 100) {
+                            lastPct = pct
+                            lastReportMs = nowMs
+                            onProgress?.invoke(pct)
+                        }
+                    }
+                }
+            }
+        }
+        onProgress?.invoke(100)
+        StagedFile(
+            file = target,
+            displayName = meta.displayName,
+            sizeBytes = if (copied > 0) copied else target.length(),
+            isDirectPath = false
+        )
+    }
+
+    /**
+     * Copies a read-only container into app-writable output storage so mkvpropedit
+     * can modify headers/chapters even on Android 11+ Scoped Storage files.
+     */
+    suspend fun makeWritableCopy(sourcePath: String, displayName: String): File =
+        withContext(Dispatchers.IO) {
+            val src = File(sourcePath)
+            val safeBase = displayName.substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            val ext = displayName.substringAfterLast('.', "mkv").lowercase()
+            val target = File(outputDir, "${safeBase}_edited.$ext")
+            src.inputStream().use { inp ->
+                target.outputStream().use { out ->
+                    inp.copyTo(out, bufferSize = 1024 * 1024)
+                }
+            }
+            target
+        }
+
+    /**
+     * Safely overwrites the original MKV file from a completed temporary output file.
+     * Supports both direct filesystem paths (atomic rename/swap or truncate write) and
+     * Android Scoped Storage SAF content:// URIs using "wt" truncation mode.
+     */
+    suspend fun overwriteOriginalFile(
+        sourceFile: File,
+        originalDirectPath: String?,
+        originalUriString: String?,
+        onProgress: ((percent: Int, etaSeconds: Long?) -> Unit)? = null
+    ): Result<Long> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(sourceFile.exists() && sourceFile.length() > 0L) {
+                "Completed output file is missing or empty."
+            }
+            val totalBytes = sourceFile.length()
+            val startMs = SystemClock.elapsedRealtime()
+            var lastPct = -1
+            var lastReportMs = 0L
+            onProgress?.invoke(0, null)
+
+            fun reportProgress(copied: Long) {
+                val nowMs = SystemClock.elapsedRealtime()
+                val pct = ((copied * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                if (pct != lastPct || nowMs - lastReportMs >= 200L) {
+                    lastPct = pct
+                    lastReportMs = nowMs
+                    val elapsedSec = (nowMs - startMs) / 1000.0
+                    val etaSec = if (elapsedSec >= 0.25 && copied > 0L) {
+                        val bytesPerSec = copied / elapsedSec
+                        val remaining = (totalBytes - copied).coerceAtLeast(0L)
+                        if (remaining == 0L) 0L
+                        else (remaining / bytesPerSec).toLong().coerceAtLeast(1L)
+                    } else null
+                    onProgress?.invoke(pct, etaSec)
+                }
+            }
+
+            // Path A: Direct writable file on external storage outside internal staging cache
+            if (!originalDirectPath.isNullOrBlank()) {
+                val target = File(originalDirectPath)
+                if (target.absolutePath == sourceFile.absolutePath) {
+                    onProgress?.invoke(100, 0L)
+                    return@runCatching totalBytes
+                }
+                if (target.exists() && target.canWrite() && !isInsideStagingDir(target.absolutePath)) {
+                    // Attempt fast same-filesystem atomic swap first
+                    val backup = File(target.parentFile, ".${target.name}.mkvstudio_bak")
+                    val swapped = runCatching {
+                        if (backup.exists()) backup.delete()
+                        if (target.renameTo(backup)) {
+                            if (sourceFile.renameTo(target)) {
+                                backup.delete()
+                                true
+                            } else {
+                                backup.renameTo(target)
+                                false
+                            }
+                        } else {
+                            false
+                        }
+                    }.getOrDefault(false)
+
+                    if (swapped) {
+                        onProgress?.invoke(100, 0L)
+                        return@runCatching target.length()
+                    }
+
+                    // Cross-filesystem stream copy truncating target cleanly
+                    val buffer = ByteArray(256 * 1024)
+                    var copied = 0L
+                    sourceFile.inputStream().use { inp ->
+                        target.outputStream().use { out ->
+                            while (true) {
+                                val read = inp.read(buffer)
+                                if (read <= 0) break
+                                out.write(buffer, 0, read)
+                                copied += read
+                                reportProgress(copied)
+                            }
+                            out.flush()
+                        }
+                    }
+                    onProgress?.invoke(100, 0L)
+                    return@runCatching target.length()
+                }
+            }
+
+            // Path B: Android SAF content:// URI write-back with truncation ("wt" -> "w" fallback)
+            val uriStr = originalUriString
+                ?: error("Original file URI is unavailable. Tap the job card to save a copy instead.")
+            val uri = Uri.parse(uriStr)
+            val outStream = runCatching {
+                context.contentResolver.openOutputStream(uri, "wt")
+            }.getOrNull()
+                ?: runCatching {
+                    context.contentResolver.openOutputStream(uri, "w")
+                }.getOrNull()
+                ?: error("Android denied write permission to overwrite the original file. Tap the job card to save a copy to a folder instead.")
+
+            val buffer = ByteArray(256 * 1024)
+            var copied = 0L
+            outStream.use { out ->
+                sourceFile.inputStream().use { inp ->
+                    while (true) {
+                        val read = inp.read(buffer)
+                        if (read <= 0) break
+                        out.write(buffer, 0, read)
+                        copied += read
+                        reportProgress(copied)
+                    }
+                    out.flush()
+                }
+            }
+            onProgress?.invoke(100, 0L)
+            copied
+        }
+    }
+
+    /**
+     * Replaces an active staged cache file with the freshly muxed output so subsequent
+     * edits in the same session see the updated MKV without keeping two copies on disk.
+     */
+    suspend fun replaceStagedFileAndDeleteSource(sourceFile: File, stagedPath: String): Boolean =
+        withContext(Dispatchers.IO) {
+            if (!sourceFile.exists() || sourceFile.absolutePath == stagedPath) return@withContext true
+            val staged = File(stagedPath)
+            if (!isInsideStagingDir(staged.absolutePath)) return@withContext false
+            runCatching {
+                if (staged.exists()) staged.delete()
+                if (sourceFile.renameTo(staged)) return@runCatching true
+                sourceFile.inputStream().use { inp ->
+                    staged.outputStream().use { out ->
+                        inp.copyTo(out, bufferSize = 512 * 1024)
+                    }
+                }
+                sourceFile.delete()
+                true
+            }.getOrDefault(false)
+        }
+
+    suspend fun exportToTreeUri(
+        sourcePath: String,
+        treeUri: Uri,
+        overwriteExisting: Boolean = true,
+        onProgress: ((percent: Int, etaSeconds: Long?) -> Unit)? = null
+    ): Int =
+        withContext(Dispatchers.IO) {
+            val tree = DocumentFile.fromTreeUri(context, treeUri) ?: return@withContext 0
+            val src = File(sourcePath)
+            val filesToCopy = if (src.isDirectory) {
+                src.listFiles()?.filter { it.isFile && it.length() > 0L }?.sortedBy { it.name } ?: emptyList()
+            } else if (src.exists() && src.length() > 0L) {
+                listOf(src)
+            } else {
+                emptyList()
+            }
+            if (filesToCopy.isEmpty()) return@withContext 0
+
+            val totalBytes = filesToCopy.sumOf { it.length() }.coerceAtLeast(1L)
+            var copiedBytes = 0L
+            val startMs = SystemClock.elapsedRealtime()
+            var lastPct = -1
+            var lastReportMs = 0L
+            onProgress?.invoke(0, null)
+
+            var exported = 0
+            val buffer = ByteArray(256 * 1024)
+            filesToCopy.forEach { f ->
+                val cleanName = f.name.removePrefix(".tmp_overwrite_")
+                    .let { n ->
+                        // Strip leading timestamp prefix if this was an internal overwrite fallback file
+                        val idx = n.indexOf('_')
+                        if (f.name.startsWith(".tmp_overwrite_") && idx in 10..16 && n.substring(0, idx).all { it.isDigit() }) {
+                            n.substring(idx + 1)
+                        } else {
+                            n
+                        }
+                    }
+                val mime = when (f.extension.lowercase()) {
+                    "mkv" -> "video/x-matroska"
+                    "mka" -> "audio/x-matroska"
+                    "mks" -> "application/octet-stream"
+                    "webm" -> "video/webm"
+                    "xml" -> "application/xml"
+                    "srt", "ass", "ssa", "vtt", "txt", "cue" -> "text/plain"
+                    else -> "application/octet-stream"
+                }
+
+                // Overwrite existing file in the chosen folder instead of creating "movie (1).mkv" duplicates
+                val existingDoc = if (overwriteExisting) tree.findFile(cleanName) else null
+                var outStream = if (existingDoc != null && existingDoc.isFile) {
+                    runCatching { context.contentResolver.openOutputStream(existingDoc.uri, "wt") }.getOrNull()
+                } else null
+
+                if (outStream == null) {
+                    if (existingDoc != null && existingDoc.isFile) {
+                        runCatching { existingDoc.delete() }
+                    }
+                    val doc = tree.createFile(mime, cleanName) ?: return@forEach
+                    outStream = context.contentResolver.openOutputStream(doc.uri)
+                }
+
+                outStream?.use { out ->
+                    f.inputStream().use { inp ->
+                        while (true) {
+                            val read = inp.read(buffer)
+                            if (read <= 0) break
+                            out.write(buffer, 0, read)
+                            copiedBytes += read
+                            val nowMs = SystemClock.elapsedRealtime()
+                            val pct = ((copiedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                            if (pct != lastPct || nowMs - lastReportMs >= 250L) {
+                                lastPct = pct
+                                lastReportMs = nowMs
+                                val elapsedSec = (nowMs - startMs) / 1000.0
+                                val etaSec = if (elapsedSec >= 0.25 && copiedBytes > 0L) {
+                                    val bytesPerSec = copiedBytes / elapsedSec
+                                    val remaining = (totalBytes - copiedBytes).coerceAtLeast(0L)
+                                    if (remaining == 0L) 0L
+                                    else (remaining / bytesPerSec).toLong().coerceAtLeast(1L)
+                                } else null
+                                onProgress?.invoke(pct, etaSec)
+                            }
+                        }
+                    }
+                    exported++
+                }
+            }
+            if (exported > 0) {
+                onProgress?.invoke(100, 0L)
+            }
+            exported
+        }
+
+    fun writeChaptersXml(xmlContent: String, fileName: String = "chapters_edited.xml"): File {
+        return File(stagingDir, fileName).apply { writeText(xmlContent) }
+    }
+}

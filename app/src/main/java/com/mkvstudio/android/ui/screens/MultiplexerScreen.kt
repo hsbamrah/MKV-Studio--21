@@ -1,0 +1,1586 @@
+package com.mkvstudio.android.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.mkvstudio.android.data.model.EditableTrack
+import com.mkvstudio.android.data.model.RecentFileEntry
+import com.mkvstudio.android.data.model.SplitConfig
+import com.mkvstudio.android.data.model.SplitMode
+import com.mkvstudio.android.ui.components.*
+import com.mkvstudio.android.ui.theme.ExpressiveMotion
+import com.mkvstudio.android.ui.theme.LocalStreamPalette
+import com.mkvstudio.android.viewmodel.MkvStudioUiState
+import java.util.Locale
+
+private val QUICK_ISO_LANGUAGES = listOf(
+    "eng", "jpn", "hin", "tam", "tel", "spa", "fre", "ger", "kor", "und"
+)
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun MultiplexerScreen(
+    state: MkvStudioUiState,
+    listState: LazyListState,
+    estimatedOutputBytes: Long,
+    bottomNavInset: Dp = 0.dp,
+    onOpenFile: () -> Unit,
+    onOpenRecent: (RecentFileEntry) -> Unit,
+    onRemoveRecent: (String) -> Unit,
+    onClearInput: () -> Unit,
+    onAddAudio: () -> Unit,
+    onAddSubtitle: () -> Unit,
+    onAddMediaFile: () -> Unit,
+    onAppendFile: () -> Unit,
+    onRemoveAppendedFile: (String) -> Unit,
+    onMoveAppendedFile: (Int, Int) -> Unit,
+    onAddAttachment: () -> Unit,
+    onAddCover: () -> Unit,
+    onToggleAttachment: (Int) -> Unit,
+    onRemoveAttachment: (Int) -> Unit,
+    onSegmentTitleChange: (String) -> Unit,
+    onOutputFileNameChange: (String) -> Unit,
+    onToggleOverwriteOriginal: (Boolean) -> Unit,
+    onUpdateTrack: (Int, (EditableTrack) -> EditableTrack) -> Unit,
+    onRemoveTrack: (Int) -> Unit,
+    onMoveTrack: (Int, Int) -> Unit,
+    onBulkSelectTracks: (String?, Boolean) -> Unit,
+    onKeepDefaultTracks: (String?) -> Unit,
+    onMeasureTrackSize: (Int) -> Unit,
+    onUpdateSplit: (SplitConfig) -> Unit,
+    onRefreshStorage: () -> Unit,
+    onClearCache: () -> Unit,
+    onStartMux: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val sp = LocalStreamPalette.current
+    val haptic = LocalHapticFeedback.current
+
+    // Welcome Canvas empty state when no container is loaded
+    if (state.activeFilePath == null && state.tracks.isEmpty()) {
+        WelcomeCanvas(
+            recentFiles = state.recentFiles,
+            bottomNavInset = bottomNavInset,
+            onOpenFile = onOpenFile,
+            onOpenRecent = onOpenRecent,
+            onRemoveRecent = onRemoveRecent
+        )
+        return
+    }
+
+    var editingTrackId by remember { mutableStateOf<Int?>(null) }
+    var trackFilter by remember { mutableStateOf<String?>(null) }
+    var titleDrawerOpen by remember { mutableStateOf(false) }
+    var appendExpanded by remember { mutableStateOf(false) }
+    var attachmentsExpanded by remember { mutableStateOf(false) }
+    var splittingExpanded by remember { mutableStateOf(false) }
+    var storageExpanded by remember { mutableStateOf(false) }
+
+    val selectedCount = state.tracks.count { it.selectedForMux }
+    val videoCount = state.tracks.count { it.type == "video" }
+    val audioCount = state.tracks.count { it.type == "audio" }
+    val subCount = state.tracks.count { it.type == "subtitles" }
+    val filteredTracks = remember(state.tracks, trackFilter) {
+        if (trackFilter == null) state.tracks else state.tracks.filter { it.type == trackFilter }
+    }
+    val hasInputLoaded = state.activeFilePath != null || state.tracks.isNotEmpty()
+    val isSplitActive = state.splitConfig.mode != SplitMode.NONE
+    val canOverwrite = state.activeFilePath != null &&
+        state.isMatroskaContainer &&
+        !isSplitActive &&
+        (state.isDirectFilePath || !state.activeFileUri.isNullOrBlank())
+    val effectiveOverwrite = state.overwriteOriginal && canOverwrite
+
+    val safetyMarginBytes = 32L * 1024L * 1024L
+    val requiredBytes = if (estimatedOutputBytes > 0L) estimatedOutputBytes + safetyMarginBytes else 0L
+    val lowSpaceWarning = requiredBytes > 0L && state.availableStorageBytes > 0L && state.availableStorageBytes < requiredBytes
+
+    val containerBadge = remember(state.containerType, state.activeFileName) {
+        when {
+            state.containerType.contains("WebM", ignoreCase = true) -> "WEBM"
+            state.containerType.contains("Matroska", ignoreCase = true) -> "MKV"
+            state.containerType.contains("MP4", ignoreCase = true) ||
+                state.containerType.contains("QuickTime", ignoreCase = true) -> "MP4"
+            else -> state.activeFileName.substringAfterLast('.', "MEDIA").uppercase().take(5)
+        }
+    }
+
+    val coverAmbient = rememberCoverAmbientColor(state.coverPreviewPath)
+    val videoBytes = remember(state.tracks) { state.tracks.filter { it.type == "video" }.sumOf { it.sizeBytes ?: 0L } }
+    val audioBytes = remember(state.tracks) { state.tracks.filter { it.type == "audio" }.sumOf { it.sizeBytes ?: 0L } }
+    val subBytes = remember(state.tracks) { state.tracks.filter { it.type == "subtitles" }.sumOf { it.sizeBytes ?: 0L } }
+    val attBytes = remember(state.attachments) { state.attachments.sumOf { it.sizeBytes } }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp)
+        ) {
+            // 1. Expressive Media Summary Hero Card with Cover-Art Ambient Glow & Composition Bar
+            item(key = "media_summary_strip") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CardShape24)
+                        .background(cs.surfaceContainer)
+                        .then(
+                            if (coverAmbient != null) {
+                                Modifier.background(
+                                    Brush.radialGradient(
+                                        colors = listOf(
+                                            coverAmbient.copy(alpha = if (sp.isDark) 0.26f else 0.16f),
+                                            Color.Transparent
+                                        ),
+                                        center = Offset(110f, 95f),
+                                        radius = 620f
+                                    )
+                                )
+                            } else Modifier
+                        )
+                        .border(
+                            1.dp,
+                            coverAmbient?.copy(alpha = 0.34f) ?: cardHairlineColor(),
+                            CardShape24
+                        )
+                        .padding(14.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (state.coverPreviewPath != null) {
+                                CoverThumbnail(
+                                    path = state.coverPreviewPath,
+                                    width = 44.dp,
+                                    height = 60.dp
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = state.activeFileName,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = cs.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    MicroChip(label = containerBadge, emphasized = true, monospace = true)
+                                    if (state.durationSeconds > 0L) {
+                                        MicroChip(label = formatDuration(state.durationSeconds), monospace = true)
+                                    }
+                                    if (state.fileSizeBytes > 0L) {
+                                        MicroChip(label = formatBytes(state.fileSizeBytes), monospace = true)
+                                    }
+                                    MicroChip(label = "${state.tracks.size} tracks")
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onClearInput()
+                                },
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(cs.errorContainer.copy(alpha = 0.72f))
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Remove input",
+                                    tint = cs.onErrorContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+
+                        // Visual Container Composition Breakdown Bar
+                        ContainerCompositionBar(
+                            videoBytes = videoBytes,
+                            audioBytes = audioBytes,
+                            subtitleBytes = subBytes,
+                            attachmentBytes = attBytes
+                        )
+
+                        // Compact inline Overwrite + Title/Filename toggle row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(PillShape12)
+                                    .background(
+                                        if (effectiveOverwrite) cs.primaryContainer.copy(alpha = 0.55f)
+                                        else cs.surfaceContainerLow
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (effectiveOverwrite) cs.primary.copy(alpha = 0.4f) else cardHairlineColor(),
+                                        PillShape12
+                                    )
+                                    .clickable(enabled = canOverwrite) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onToggleOverwriteOriginal(!state.overwriteOriginal)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                ExpressiveCheckBox(
+                                    checked = effectiveOverwrite,
+                                    onCheckedChange = { if (canOverwrite) onToggleOverwriteOriginal(it) }
+                                )
+                                Text(
+                                    text = when {
+                                        isSplitActive -> "Overwrite off (split)"
+                                        !state.isMatroskaContainer -> "Remux to new MKV"
+                                        effectiveOverwrite -> "Overwrite original MKV"
+                                        else -> "Save as new MKV"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (effectiveOverwrite) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .clip(PillShape12)
+                                    .background(if (titleDrawerOpen) cs.secondaryContainer else cs.surfaceContainerHigh)
+                                    .border(1.dp, cardHairlineColor(), PillShape12)
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        titleDrawerOpen = !titleDrawerOpen
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "Title & File",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (titleDrawerOpen) cs.onSecondaryContainer else cs.onSurfaceVariant
+                                )
+                                Icon(
+                                    imageVector = StudioIcons.ChevronDown,
+                                    contentDescription = null,
+                                    tint = if (titleDrawerOpen) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = titleDrawerOpen,
+                            enter = expandVertically(ExpressiveMotion.defaultSpatial()) + fadeIn(ExpressiveMotion.defaultEffects()),
+                            exit = shrinkVertically(ExpressiveMotion.defaultSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                StudioTextField(
+                                    value = state.segmentTitle,
+                                    onValueChange = onSegmentTitleChange,
+                                    label = "Segment Title",
+                                    placeholder = "Movie or Episode Title"
+                                )
+                                if (!effectiveOverwrite) {
+                                    StudioTextField(
+                                        value = state.outputFileName,
+                                        onValueChange = onOutputFileNameChange,
+                                        label = "Output Filename (.mkv)",
+                                        placeholder = "output_muxed.mkv",
+                                        monospace = true
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Material 3 Expressive Floating Pill Action Toolbar (+ expandable FAB-style More menu)
+            item(key = "toolstrip") {
+                var moreActionsOpen by remember { mutableStateOf(false) }
+                val fireHaptic = rememberExpressiveHaptic()
+                val moreAngle by animateFloatAsState(
+                    targetValue = if (moreActionsOpen) 45f else 0f,
+                    animationSpec = ExpressiveMotion.fastSpatial(),
+                    label = "MoreAngle"
+                )
+                val moreRadius by animateDpAsState(
+                    targetValue = if (moreActionsOpen) 20.dp else 12.dp,
+                    animationSpec = ExpressiveMotion.fastSpatial(),
+                    label = "MoreRadius"
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(CircleShape)
+                            .background(cs.surfaceContainer)
+                            .border(1.dp, cardHairlineColor(), CircleShape)
+                            .padding(horizontal = 5.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ToolstripButton(
+                            label = "Audio",
+                            icon = StudioIcons.Audio,
+                            tint = sp.audioFg,
+                            onClick = onAddAudio,
+                            modifier = Modifier.weight(1f)
+                        )
+                        ToolstripButton(
+                            label = "Sub",
+                            icon = StudioIcons.Subtitles,
+                            tint = sp.subtitleFg,
+                            onClick = onAddSubtitle,
+                            modifier = Modifier.weight(1f)
+                        )
+                        ToolstripButton(
+                            label = "File",
+                            icon = StudioIcons.Video,
+                            tint = sp.videoFg,
+                            onClick = onAddMediaFile,
+                            modifier = Modifier.weight(1f)
+                        )
+                        ToolstripButton(
+                            label = "Append",
+                            icon = StudioIcons.Link,
+                            tint = cs.primary,
+                            onClick = onAppendFile,
+                            modifier = Modifier.weight(1f)
+                        )
+                        // Expressive squircle-to-circle morphing + More toggle
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(moreRadius))
+                                .background(if (moreActionsOpen) cs.primary else cs.primaryContainer)
+                                .clickable {
+                                    fireHaptic()
+                                    moreActionsOpen = !moreActionsOpen
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "More actions",
+                                tint = if (moreActionsOpen) cs.onPrimary else cs.onPrimaryContainer,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .rotate(moreAngle)
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = moreActionsOpen,
+                        enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
+                        exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(CircleShape)
+                                    .background(cs.primaryContainer)
+                                    .clickable {
+                                        fireHaptic()
+                                        moreActionsOpen = false
+                                        onAddCover()
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(StudioIcons.Image, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "+ Cover Art",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = cs.onPrimaryContainer,
+                                    maxLines = 1
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(CircleShape)
+                                    .background(cs.secondaryContainer)
+                                    .clickable {
+                                        fireHaptic()
+                                        moreActionsOpen = false
+                                        onAddAttachment()
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(StudioIcons.Paperclip, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "+ Attachment",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = cs.onSecondaryContainer,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Connected Morphing ButtonGroup Track Filters & Bulk Selection Bar
+            if (state.tracks.isNotEmpty()) {
+                item(key = "track_filters") {
+                    val filterOptions = listOf(null, "video", "audio", "subtitles")
+                    val filterIdx = filterOptions.indexOf(trackFilter).coerceAtLeast(0)
+                    Column(
+                        modifier = Modifier.padding(top = 10.dp, bottom = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        ExpressiveConnectedButtonGroup(
+                            items = listOf(
+                                "All (${state.tracks.size})",
+                                "Video ($videoCount)",
+                                "Audio ($audioCount)",
+                                "Subs ($subCount)"
+                            ),
+                            selectedIndex = filterIdx,
+                            onSelect = { idx ->
+                                val picked = filterOptions[idx]
+                                trackFilter = if (idx > 0 && trackFilter == picked) null else picked
+                            }
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "$selectedCount of ${state.tracks.size} selected · Tap track to edit",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = "All",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = cs.primary,
+                                    modifier = Modifier.clickable { onBulkSelectTracks(trackFilter, true) }
+                                )
+                                Text(
+                                    text = "None",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = cs.onSurfaceVariant,
+                                    modifier = Modifier.clickable { onBulkSelectTracks(trackFilter, false) }
+                                )
+                                Text(
+                                    text = "Defaults",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = cs.tertiary,
+                                    modifier = Modifier.clickable { onKeepDefaultTracks(trackFilter) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Android 16 Segmented Card Stack of Tracks
+            itemsIndexed(
+                items = filteredTracks,
+                key = { _, track -> "mux_track_${track.id}" }
+            ) { idx, track ->
+                val fullIdx = state.tracks.indexOfFirst { it.id == track.id }
+                val totalRefBytes = state.fileSizeBytes.coerceAtLeast(
+                    state.tracks.sumOf { it.sizeBytes ?: 0L }
+                )
+                val proportion = if (track.sizeBytes != null && track.sizeBytes > 0L && totalRefBytes > 0L) {
+                    (track.sizeBytes.toFloat() / totalRefBytes.toFloat()).coerceIn(0.015f, 1f)
+                } else 0f
+                val cardShape = segmentedItemShape(idx, filteredTracks.size, outer = 22.dp, inner = 5.dp)
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = if (idx == 0) 0.dp else 2.5.dp)
+                        .alpha(if (track.selectedForMux) 1f else 0.56f)
+                        .clip(cardShape)
+                        .background(cs.surfaceContainer)
+                        .border(1.dp, cardHairlineColor(), cardShape)
+                        .clickable { editingTrackId = track.id }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 11.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        ExpressiveCheckBox(
+                            checked = track.selectedForMux,
+                            onCheckedChange = { checked ->
+                                onUpdateTrack(track.id) { it.copy(selectedForMux = checked) }
+                            }
+                        )
+                        StreamTypeBadge(type = track.type, size = 32.dp)
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = track.name.ifBlank { "${track.codec} #${track.sourceTrackId}" },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = cs.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                TrackSizeButton(
+                                    sizeBytes = track.sizeBytes,
+                                    containerSizeBytes = state.fileSizeBytes,
+                                    isEstimated = track.isSizeEstimated,
+                                    isCalculating = track.isCalculatingSize,
+                                    onMeasureSize = { onMeasureTrackSize(track.id) }
+                                )
+                            }
+
+                            // Clean wrapped micro-badges
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                MicroChip(label = track.codec.take(18), monospace = true)
+                                MicroChip(label = track.language.uppercase(), monospace = true)
+                                track.pixelDimensions?.let { MicroChip(label = it, monospace = true) }
+                                track.audioChannels?.let { ch ->
+                                    val chLabel = when (ch) {
+                                        1 -> "1.0"
+                                        2 -> "2.0"
+                                        6 -> "5.1"
+                                        8 -> "7.1"
+                                        else -> "${ch}ch"
+                                    }
+                                    MicroChip(label = chLabel, monospace = true)
+                                }
+                                if (track.defaultTrack) {
+                                    MicroChip(label = "DEFAULT", emphasized = true)
+                                }
+                                if (track.forcedTrack) {
+                                    MicroChip(
+                                        label = "FORCED",
+                                        tintBg = sp.warningBg,
+                                        tintFg = sp.warningFg
+                                    )
+                                }
+                                if (track.hearingImpairedFlag) {
+                                    MicroChip(label = "SDH", emphasized = true)
+                                }
+                                if (track.commentaryFlag) {
+                                    MicroChip(label = "COMMENTARY")
+                                }
+                                if (track.delayMs != 0) {
+                                    MicroChip(
+                                        label = "${if (track.delayMs > 0) "+" else ""}${track.delayMs}ms",
+                                        monospace = true,
+                                        tintBg = cs.secondaryContainer,
+                                        tintFg = cs.onSecondaryContainer
+                                    )
+                                }
+                                if (track.isExternal) {
+                                    MicroChip(
+                                        label = "EXT",
+                                        tintBg = cs.primaryContainer,
+                                        tintFg = cs.onPrimaryContainer
+                                    )
+                                }
+                            }
+                        }
+
+                        // Compact reorder pill + remove for external tracks
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(cs.surfaceContainerHigh)
+                                    .border(1.dp, cardHairlineColor(), RoundedCornerShape(8.dp)),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 24.dp, height = 20.dp)
+                                        .clickable(enabled = fullIdx > 0) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onMoveTrack(track.id, -1)
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                                        contentDescription = "Move up",
+                                        tint = if (fullIdx > 0) cs.onSurfaceVariant else cs.outlineVariant.copy(alpha = 0.4f),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 24.dp, height = 20.dp)
+                                        .clickable(enabled = fullIdx >= 0 && fullIdx < state.tracks.lastIndex) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onMoveTrack(track.id, 1)
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = "Move down",
+                                        tint = if (fullIdx >= 0 && fullIdx < state.tracks.lastIndex) cs.onSurfaceVariant else cs.outlineVariant.copy(alpha = 0.4f),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                            if (track.isExternal) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onRemoveTrack(track.id) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Delete,
+                                        contentDescription = "Remove external track",
+                                        tint = cs.error,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 2.5dp visual size proportion bar along bottom edge
+                    if (proportion > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.5.dp)
+                                .background(cs.surfaceContainerLow)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(proportion)
+                                    .background(streamAccentColor(track.type).copy(alpha = 0.85f))
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 5. Collapsible Accordion: Append / Join Files
+            item(key = "accordion_append") {
+                StudioAccordionCard(
+                    title = "Append / Join Files",
+                    badge = if (state.appendedFiles.isEmpty()) "None" else "+${state.appendedFiles.size} part(s)",
+                    icon = StudioIcons.Link,
+                    expanded = appendExpanded || state.appendedFiles.isNotEmpty(),
+                    onToggle = { appendExpanded = !appendExpanded },
+                    badgeHighlighted = state.appendedFiles.isNotEmpty(),
+                    modifier = Modifier.padding(top = 10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Join matching MKV/MP4 parts sequentially (+).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .clip(PillShape12)
+                                .background(cs.secondaryContainer)
+                                .clickable(onClick = onAppendFile)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Rounded.Add, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(14.dp))
+                            Text("Append", style = MaterialTheme.typography.labelMedium, color = cs.onSecondaryContainer)
+                        }
+                    }
+                    if (state.appendedFiles.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                            state.appendedFiles.forEachIndexed { idx, part ->
+                                val shape = segmentedItemShape(idx, state.appendedFiles.size, outer = 16.dp, inner = 4.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(shape)
+                                        .background(cs.surfaceContainerLow)
+                                        .border(1.dp, cardHairlineColor(), shape)
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    MicroChip(label = "+${idx + 1}", emphasized = true, monospace = true)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = part.displayName,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = cs.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = formatBytes(part.sizeBytes),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = cs.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onMoveAppendedFile(idx, -1) },
+                                        enabled = idx > 0,
+                                        modifier = Modifier.size(26.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.KeyboardArrowUp, "Up", tint = cs.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                                    }
+                                    IconButton(
+                                        onClick = { onMoveAppendedFile(idx, 1) },
+                                        enabled = idx < state.appendedFiles.lastIndex,
+                                        modifier = Modifier.size(26.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.KeyboardArrowDown, "Down", tint = cs.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                                    }
+                                    IconButton(
+                                        onClick = { onRemoveAppendedFile(part.id) },
+                                        modifier = Modifier.size(26.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Delete, "Remove", tint = cs.error, modifier = Modifier.size(15.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 6. Collapsible Accordion: Attachments & Cover Art (with live thumbnail)
+            item(key = "accordion_attachments") {
+                val hasCover = state.coverPreviewPath != null ||
+                    state.attachments.any { it.fileName.startsWith("cover.", true) }
+                val attBadge = when {
+                    state.attachments.isEmpty() -> "None"
+                    hasCover -> "Cover · ${state.attachments.size}"
+                    else -> "${state.attachments.size} file(s)"
+                }
+                StudioAccordionCard(
+                    title = "Attachments & Cover",
+                    badge = attBadge,
+                    icon = StudioIcons.Paperclip,
+                    expanded = attachmentsExpanded,
+                    onToggle = { attachmentsExpanded = !attachmentsExpanded },
+                    badgeHighlighted = state.attachments.isNotEmpty(),
+                    modifier = Modifier.padding(top = 10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CoverThumbnail(
+                            path = state.coverPreviewPath,
+                            width = 48.dp,
+                            height = 64.dp
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = if (hasCover) "Cover art ready for MKV container" else "Add cover art or embed ASS fonts",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(PillShape12)
+                                        .background(cs.primaryContainer)
+                                        .clickable(onClick = onAddCover)
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(StudioIcons.Image, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(13.dp))
+                                    Text("+ Cover", style = MaterialTheme.typography.labelMedium, color = cs.onPrimaryContainer)
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .clip(PillShape12)
+                                        .background(cs.secondaryContainer)
+                                        .clickable(onClick = onAddAttachment)
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Add, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(14.dp))
+                                    Text("+ File", style = MaterialTheme.typography.labelMedium, color = cs.onSecondaryContainer)
+                                }
+                            }
+                        }
+                    }
+
+                    if (state.attachments.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                            state.attachments.forEachIndexed { idx, att ->
+                                val isCover = att.fileName.startsWith("cover.", ignoreCase = true)
+                                val shape = segmentedItemShape(idx, state.attachments.size, outer = 16.dp, inner = 4.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(shape)
+                                        .background(cs.surfaceContainerLow)
+                                        .border(1.dp, cardHairlineColor(), shape)
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    ExpressiveCheckBox(
+                                        checked = att.enabled,
+                                        onCheckedChange = { onToggleAttachment(att.id) }
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Text(
+                                                text = att.fileName,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = cs.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (isCover) MicroChip(label = "COVER", emphasized = true)
+                                        }
+                                        Text(
+                                            text = "${att.contentType} · ${formatBytes(att.sizeBytes)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = cs.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (att.isExternal) {
+                                        IconButton(
+                                            onClick = { onRemoveAttachment(att.id) },
+                                            modifier = Modifier.size(26.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Delete, "Remove", tint = cs.error, modifier = Modifier.size(15.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 7. Collapsible Accordion: Output Splitting
+            item(key = "accordion_splitting") {
+                val splitBadge = when (state.splitConfig.mode) {
+                    SplitMode.NONE -> "Off"
+                    SplitMode.CHAPTERS -> "Chapters"
+                    else -> "${state.splitConfig.mode.label}: ${state.splitConfig.value}"
+                }
+                StudioAccordionCard(
+                    title = "Output Splitting",
+                    badge = splitBadge,
+                    icon = StudioIcons.Scissors,
+                    expanded = splittingExpanded,
+                    onToggle = { splittingExpanded = !splittingExpanded },
+                    badgeHighlighted = isSplitActive,
+                    modifier = Modifier.padding(top = 10.dp)
+                ) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        SplitMode.entries.forEach { mode ->
+                            TonalTogglePill(
+                                label = mode.label,
+                                selected = state.splitConfig.mode == mode,
+                                onClick = {
+                                    val defaultVal = when (mode) {
+                                        SplitMode.SIZE -> "4000M"
+                                        SplitMode.DURATION -> "00:30:00"
+                                        SplitMode.TIMESTAMPS -> "00:15:00,00:45:00"
+                                        else -> ""
+                                    }
+                                    onUpdateSplit(state.splitConfig.copy(mode = mode, value = defaultVal))
+                                },
+                                useSecondary = true
+                            )
+                        }
+                    }
+
+                    if (state.splitConfig.mode != SplitMode.NONE && state.splitConfig.mode != SplitMode.CHAPTERS) {
+                        StudioTextField(
+                            value = state.splitConfig.value,
+                            onValueChange = { onUpdateSplit(state.splitConfig.copy(value = it)) },
+                            label = when (state.splitConfig.mode) {
+                                SplitMode.SIZE -> "Part Size (e.g. 4000M, 2G)"
+                                SplitMode.DURATION -> "Part Duration (e.g. 00:30:00)"
+                                else -> "Timestamps (comma-separated)"
+                            },
+                            monospace = true
+                        )
+                    }
+                    if (isSplitActive) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            StudioTextField(
+                                value = if (state.splitConfig.maxFiles > 0) state.splitConfig.maxFiles.toString() else "",
+                                onValueChange = { raw ->
+                                    onUpdateSplit(state.splitConfig.copy(maxFiles = raw.toIntOrNull() ?: 0))
+                                },
+                                label = "Max files (0 = unlimited)",
+                                numeric = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .padding(top = 18.dp)
+                                    .clip(PillShape12)
+                                    .background(cs.surfaceContainerLow)
+                                    .border(1.dp, cardHairlineColor(), PillShape12)
+                                    .clickable {
+                                        onUpdateSplit(state.splitConfig.copy(linkFiles = !state.splitConfig.linkFiles))
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                ExpressiveCheckBox(
+                                    checked = state.splitConfig.linkFiles,
+                                    onCheckedChange = { onUpdateSplit(state.splitConfig.copy(linkFiles = it)) }
+                                )
+                                Text("Link parts", style = MaterialTheme.typography.labelMedium, color = cs.onSurface)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 8. Collapsible Accordion: Pre-Mux Storage & Cache
+            item(key = "accordion_storage") {
+                val storageBadge = if (lowSpaceWarning) {
+                    "Low space"
+                } else {
+                    "${formatBytes(state.availableStorageBytes)} free"
+                }
+                StudioAccordionCard(
+                    title = "Storage Check",
+                    badge = storageBadge,
+                    icon = StudioIcons.Database,
+                    expanded = storageExpanded || lowSpaceWarning,
+                    onToggle = { storageExpanded = !storageExpanded },
+                    badgeHighlighted = lowSpaceWarning,
+                    modifier = Modifier.padding(top = 10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Estimated output: ${if (estimatedOutputBytes > 0L) formatBytes(estimatedOutputBytes) else "—"}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = cs.onSurface
+                            )
+                            Text(
+                                text = "Available free space: ${formatBytes(state.availableStorageBytes)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (lowSpaceWarning) cs.error else cs.onSurfaceVariant
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            IconButton(
+                                onClick = onRefreshStorage,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(cs.surfaceContainerHigh)
+                            ) {
+                                Icon(Icons.Rounded.Refresh, "Refresh", tint = cs.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                            }
+                            if (state.cacheUsageBytes > 0L) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(PillShape12)
+                                        .background(cs.secondaryContainer)
+                                        .clickable(onClick = onClearCache)
+                                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                                ) {
+                                    Text(
+                                        text = "Clear ${formatBytes(state.cacheUsageBytes)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cs.onSecondaryContainer
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (lowSpaceWarning) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(cs.errorContainer)
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Warning, null, tint = cs.onErrorContainer, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "Not enough free space for safe muxing. Free up at least ${formatBytes(requiredBytes - state.availableStorageBytes)}.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onErrorContainer
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Floating Action Dock with Material 3 Expressive SplitButton
+        val muxBtnLabel = when {
+            lowSpaceWarning -> "Low Storage"
+            effectiveOverwrite -> "Mux & Overwrite"
+            state.appendedFiles.isNotEmpty() -> "Mux & Join"
+            else -> "Start Mux"
+        }
+        val muxSummaryTitle = if (estimatedOutputBytes > 0L) {
+            "~${formatBytes(estimatedOutputBytes)} · $selectedCount/${state.tracks.size} tracks"
+        } else {
+            "$selectedCount/${state.tracks.size} tracks selected"
+        }
+        val muxSummarySub = when {
+            lowSpaceWarning -> "Needs ${formatBytes(requiredBytes)} free"
+            effectiveOverwrite -> "Replaces ${state.activeFileName}"
+            isSplitActive -> "Split mode: ${state.splitConfig.mode.label}"
+            else -> state.outputFileName
+        }
+
+        StickyActionBar(
+            summaryTitle = muxSummaryTitle,
+            summarySubtitle = muxSummarySub,
+            buttonLabel = muxBtnLabel,
+            buttonIcon = Icons.Rounded.PlayArrow,
+            enabled = hasInputLoaded && selectedCount > 0 && !lowSpaceWarning,
+            isError = lowSpaceWarning,
+            bottomClearance = bottomNavInset,
+            splitMenuItems = listOf(
+                SplitMenuOption(
+                    label = "Overwrite Original MKV",
+                    subtitle = if (canOverwrite) "Replace source file in-place" else "Requires MKV without splitting",
+                    selected = effectiveOverwrite,
+                    enabled = canOverwrite,
+                    onClick = { onToggleOverwriteOriginal(true) }
+                ),
+                SplitMenuOption(
+                    label = "Save as New MKV File",
+                    subtitle = state.outputFileName,
+                    selected = !effectiveOverwrite,
+                    enabled = true,
+                    onClick = { onToggleOverwriteOriginal(false) }
+                ),
+                SplitMenuOption(
+                    label = "Configure Output Splitting",
+                    subtitle = if (isSplitActive) "Active: ${state.splitConfig.mode.label}" else "Currently off",
+                    selected = isSplitActive,
+                    enabled = true,
+                    onClick = { splittingExpanded = true }
+                )
+            ),
+            onClick = onStartMux
+        )
+    }
+
+    // Track Properties Editor Bottom Sheet with Quick ISO Language Chips
+    val trackToEdit = editingTrackId?.let { id -> state.tracks.firstOrNull { it.id == id } }
+    if (trackToEdit != null) {
+        ModalBottomSheet(
+            onDismissRequest = { editingTrackId = null },
+            containerColor = cs.surfaceContainerLow,
+            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    StreamTypeBadge(type = trackToEdit.type, size = 34.dp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Track #${trackToEdit.sourceTrackId} Properties",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = cs.onSurface
+                        )
+                        Text(
+                            text = "${trackToEdit.codec} · ${trackToEdit.sourceLabel}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = { editingTrackId = null }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Rounded.Close, "Close", tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    }
+                }
+
+                StudioTextField(
+                    value = trackToEdit.name,
+                    onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(name = v) } },
+                    label = "Track Name",
+                    placeholder = "e.g. English Dolby Atmos 7.1"
+                )
+
+                // Quick ISO 639-2 Language Picker Chips
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Quick Language (ISO 639-2)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        QUICK_ISO_LANGUAGES.forEach { code ->
+                            TonalTogglePill(
+                                label = code.uppercase(),
+                                selected = trackToEdit.language.equals(code, ignoreCase = true),
+                                onClick = {
+                                    onUpdateTrack(trackToEdit.id) { it.copy(language = code) }
+                                }
+                            )
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StudioTextField(
+                        value = trackToEdit.language,
+                        onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(language = v) } },
+                        label = "Language Code",
+                        placeholder = "eng / jpn / hin",
+                        monospace = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StudioTextField(
+                        value = trackToEdit.delayMs.toString(),
+                        onValueChange = { v ->
+                            val parsed = v.toIntOrNull() ?: 0
+                            onUpdateTrack(trackToEdit.id) { it.copy(delayMs = parsed) }
+                        },
+                        label = "Delay (ms)",
+                        placeholder = "0",
+                        monospace = true,
+                        numeric = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StudioTextField(
+                        value = trackToEdit.stretchFactor,
+                        onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(stretchFactor = v) } },
+                        label = "Stretch Factor",
+                        placeholder = "e.g. 24000/23976",
+                        monospace = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (trackToEdit.type == "video") {
+                        StudioTextField(
+                            value = trackToEdit.displayDimensions.orEmpty(),
+                            onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(displayDimensions = v) } },
+                            label = "Display Dims",
+                            placeholder = "3840x2160",
+                            monospace = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Track Flags",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TonalTogglePill(
+                        label = "Default",
+                        selected = trackToEdit.defaultTrack,
+                        onClick = { onUpdateTrack(trackToEdit.id) { it.copy(defaultTrack = !it.defaultTrack) } }
+                    )
+                    TonalTogglePill(
+                        label = "Forced",
+                        selected = trackToEdit.forcedTrack,
+                        onClick = { onUpdateTrack(trackToEdit.id) { it.copy(forcedTrack = !it.forcedTrack) } }
+                    )
+                    TonalTogglePill(
+                        label = "Enabled",
+                        selected = trackToEdit.trackEnabledFlag,
+                        onClick = { onUpdateTrack(trackToEdit.id) { it.copy(trackEnabledFlag = !it.trackEnabledFlag) } }
+                    )
+                    TonalTogglePill(
+                        label = "SDH / HI",
+                        selected = trackToEdit.hearingImpairedFlag,
+                        onClick = { onUpdateTrack(trackToEdit.id) { it.copy(hearingImpairedFlag = !it.hearingImpairedFlag) } }
+                    )
+                    TonalTogglePill(
+                        label = "Commentary",
+                        selected = trackToEdit.commentaryFlag,
+                        onClick = { onUpdateTrack(trackToEdit.id) { it.copy(commentaryFlag = !it.commentaryFlag) } }
+                    )
+                }
+
+                Text(
+                    text = "Header Compression",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("default" to "Default", "none" to "None", "zlib" to "Zlib").forEach { (value, label) ->
+                        TonalTogglePill(
+                            label = label,
+                            selected = trackToEdit.compression == value,
+                            onClick = { onUpdateTrack(trackToEdit.id) { it.copy(compression = value) } },
+                            useSecondary = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolstripButton(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+    val fireHaptic = rememberExpressiveHaptic()
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(cs.surfaceContainerLow)
+            .clickable {
+                fireHaptic()
+                onClick()
+            }
+            .padding(vertical = 9.dp, horizontal = 6.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(14.dp)
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = cs.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WelcomeCanvas(
+    recentFiles: List<RecentFileEntry>,
+    bottomNavInset: Dp = 0.dp,
+    onOpenFile: () -> Unit,
+    onOpenRecent: (RecentFileEntry) -> Unit,
+    onRemoveRecent: (String) -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val fireHaptic = rememberExpressiveHaptic()
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 18.dp, end = 18.dp, top = 20.dp, bottom = bottomNavInset + 22.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Spacer(modifier = Modifier.height(6.dp))
+
+        // Hero Open Card with rotating M3 Expressive SoftBurst Halo
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(CardShape24)
+                .background(cs.surfaceContainer)
+                .border(1.dp, cardHairlineColor(), CardShape24)
+                .padding(horizontal = 22.dp, vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            ExpressiveSoftBurstBadge(
+                containerColor = cs.primaryContainer.copy(alpha = 0.55f),
+                contentColor = cs.primary,
+                size = 84.dp,
+                rotateSlowly = true
+            ) {
+                StudioLogoMark(size = 52.dp)
+            }
+            Text(
+                text = "Open a Media Container",
+                style = MaterialTheme.typography.displaySmall,
+                color = cs.onSurface,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = "Losslessly remux MKV, WebM, or MP4 streams, edit headers in-place, embed cover art, and extract tracks directly on-device.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = cs.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(CircleShape)
+                    .background(cs.primary)
+                    .clickable {
+                        fireHaptic()
+                        onOpenFile()
+                    }
+                    .padding(vertical = 14.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = StudioIcons.FolderOpen,
+                    contentDescription = null,
+                    tint = cs.onPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Open MKV / WebM / MP4",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = cs.onPrimary
+                )
+            }
+        }
+
+        // Android 16 Segmented Recent Files Stack
+        if (recentFiles.isNotEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Icon(
+                        imageVector = StudioIcons.History,
+                        contentDescription = null,
+                        tint = cs.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Recent Files",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = cs.onSurface
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                    recentFiles.forEachIndexed { idx, entry ->
+                        val shape = segmentedItemShape(idx, recentFiles.size, outer = 20.dp, inner = 5.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(shape)
+                                .background(cs.surfaceContainer)
+                                .border(1.dp, cardHairlineColor(), shape)
+                                .clickable {
+                                    fireHaptic()
+                                    onOpenRecent(entry)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(cs.primaryContainer.copy(alpha = 0.65f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = StudioIcons.Layers,
+                                    contentDescription = null,
+                                    tint = cs.onPrimaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = entry.displayName,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = cs.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${entry.containerType} · ${formatBytes(entry.sizeBytes)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant
+                                )
+                            }
+                            IconButton(
+                                onClick = { onRemoveRecent(entry.uriString) },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Remove from recents",
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

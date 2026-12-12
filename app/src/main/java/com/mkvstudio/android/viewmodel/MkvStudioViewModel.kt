@@ -1,0 +1,1810 @@
+package com.mkvstudio.android.viewmodel
+
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.SystemClock
+import androidx.compose.runtime.Immutable
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.mkvstudio.android.core.engine.ExecutionEvent
+import com.mkvstudio.android.core.engine.MkvBinaryRunner
+import com.mkvstudio.android.core.engine.MkvCommandBuilder
+import com.mkvstudio.android.core.storage.SafStorageHelper
+import com.mkvstudio.android.data.model.*
+import com.mkvstudio.android.service.MkvJobService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.util.UUID
+
+@Immutable
+data class MkvStudioUiState(
+    val activeFilePath: String? = null,
+    val activeFileUri: String? = null,
+    val isDirectFilePath: Boolean = false,
+    val overwriteOriginal: Boolean = true,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val accentPalette: AppAccentPalette = AppAccentPalette.COBALT,
+    val hapticsEnabled: Boolean = true,
+    val recentFiles: List<RecentFileEntry> = emptyList(),
+    val coverPreviewPath: String? = null,
+    val activeFileName: String = "No Matroska file loaded",
+    val containerType: String = "Matroska",
+    val isMatroskaContainer: Boolean = true,
+    val fileSizeBytes: Long = 0L,
+    val segmentTitle: String = "",
+    val dateUtc: String = "",
+    val originalSegmentTitle: String = "",
+    val originalDateUtc: String = "",
+    val originalTrackHeaders: Map<Int, TrackHeaderSnapshot> = emptyMap(),
+    val segmentUid: String = "",
+    val outputFileName: String = "output_muxed.mkv",
+    val outputDirectoryPath: String = "",
+    val availableStorageBytes: Long = 0L,
+    val muxingApp: String = "",
+    val writingApp: String = "",
+    val durationSeconds: Long = 0L,
+    val globalTagsCount: Int = 0,
+    val sourceChapterCount: Int = 0,
+    val tracks: List<EditableTrack> = emptyList(),
+    val appendedFiles: List<AppendedFile> = emptyList(),
+    val attachments: List<EditableAttachment> = emptyList(),
+    val chapters: List<EditableChapter> = emptyList(),
+    val chaptersModified: Boolean = false,
+    val deleteAttachmentIds: Set<Int> = emptySet(),
+    val removeChaptersOnPropEdit: Boolean = false,
+    val removeTagsOnPropEdit: Boolean = false,
+    val splitConfig: SplitConfig = SplitConfig(),
+    val rawIdentifyJson: String = "",
+    val ebmlTreeDump: String = "",
+    val jobs: List<MkvJobRecord> = emptyList(),
+    val binaryStatus: Map<MkvTool, Boolean> = emptyMap(),
+    val toolVersions: Map<MkvTool, String> = emptyMap(),
+    val cacheUsageBytes: Long = 0L,
+    val isLoadingFile: Boolean = false,
+    val loadProgress: Int? = null,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null
+)
+
+private data class OverwriteTarget(
+    val directPath: String?,
+    val uriString: String?,
+    val stagedPathToSync: String?,
+    val isInPlaceAlready: Boolean = false
+)
+
+class MkvStudioViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val runner = MkvBinaryRunner(application)
+    private val storage = SafStorageHelper(application)
+    private val prefs = application.getSharedPreferences("mkv_studio_prefs", Context.MODE_PRIVATE)
+    private val prefsJson = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    private fun loadSavedThemeMode(): AppThemeMode {
+        val raw = prefs.getString("theme_mode", AppThemeMode.SYSTEM.name)
+        return AppThemeMode.entries.firstOrNull { it.name == raw } ?: AppThemeMode.SYSTEM
+    }
+
+    private fun loadSavedAccentPalette(): AppAccentPalette {
+        val defaultAccent = AppAccentPalette.COBALT
+        val raw = prefs.getString("accent_palette", defaultAccent.name)
+        return AppAccentPalette.entries.firstOrNull { it.name == raw } ?: defaultAccent
+    }
+
+    private fun loadRecentFiles(): List<RecentFileEntry> {
+        val raw = prefs.getString("recent_files_json", null) ?: return emptyList()
+        return runCatching { prefsJson.decodeFromString<List<RecentFileEntry>>(raw) }.getOrDefault(emptyList())
+    }
+
+    private fun saveRecentFiles(list: List<RecentFileEntry>) {
+        runCatching {
+            prefs.edit().putString("recent_files_json", prefsJson.encodeToString(list)).apply()
+        }
+    }
+
+    private val _uiState = MutableStateFlow(
+        MkvStudioUiState(
+            overwriteOriginal = prefs.getBoolean("overwrite_original", true),
+            themeMode = loadSavedThemeMode(),
+            accentPalette = loadSavedAccentPalette(),
+            hapticsEnabled = prefs.getBoolean("haptics_enabled", true),
+            recentFiles = loadRecentFiles(),
+            outputDirectoryPath = storage.outputDir.absolutePath,
+            availableStorageBytes = storage.getAvailableOutputSpaceBytes(),
+            binaryStatus = runner.areBinariesAvailable()
+        )
+    )
+    val uiState: StateFlow<MkvStudioUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            // Automatically clear orphaned staging/temp caches on startup and probe live MKVToolNix versions
+            withContext(Dispatchers.IO) {
+                storage.clearUnnecessaryCaches(keepPaths = emptySet())
+            }
+            val versions = runner.queryToolVersions()
+            val avail = withContext(Dispatchers.IO) { storage.getAvailableOutputSpaceBytes() }
+            val cacheBytes = withContext(Dispatchers.IO) {
+                val s = _uiState.value
+                storage.getCacheUsageBytes(activeProtectedPaths(s), deletableJobOutputPaths(s))
+            }
+            _uiState.update {
+                it.copy(
+                    toolVersions = versions,
+                    availableStorageBytes = avail,
+                    cacheUsageBytes = cacheBytes
+                )
+            }
+        }
+    }
+
+    fun dismissError() = _uiState.update { it.copy(errorMessage = null) }
+    fun dismissStatus() = _uiState.update { it.copy(statusMessage = null) }
+
+    private fun activeProtectedPaths(state: MkvStudioUiState): Set<String> = buildSet {
+        state.activeFilePath?.let { add(it) }
+        state.coverPreviewPath?.let { add(it) }
+        state.tracks.forEach { add(it.sourcePath) }
+        state.appendedFiles.forEach { add(it.path) }
+        state.attachments.mapNotNull { it.localPath }.forEach { add(it) }
+        state.jobs.forEach { job ->
+            val path = job.outputPath ?: return@forEach
+            val isUnsavedOrActive = job.status == JobStatus.RUNNING ||
+                job.status == JobStatus.QUEUED ||
+                (job.status == JobStatus.COMPLETED && job.saveStatus != JobSaveStatus.SAVED)
+            if (isUnsavedOrActive) add(path)
+        }
+    }
+
+    private fun deletableJobOutputPaths(state: MkvStudioUiState): Set<String> = buildSet {
+        state.jobs.forEach { job ->
+            val path = job.outputPath ?: return@forEach
+            val canDelete = job.saveStatus == JobSaveStatus.SAVED ||
+                job.status == JobStatus.FAILED ||
+                job.status == JobStatus.CANCELLED
+            if (canDelete) add(path)
+        }
+    }
+
+    fun refreshAvailableStorage() {
+        viewModelScope.launch {
+            val state = _uiState.value
+            val (avail, cacheBytes) = withContext(Dispatchers.IO) {
+                storage.getAvailableOutputSpaceBytes() to storage.getCacheUsageBytes(
+                    keepPaths = activeProtectedPaths(state),
+                    deletableOutputPaths = deletableJobOutputPaths(state)
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    availableStorageBytes = avail,
+                    cacheUsageBytes = cacheBytes
+                )
+            }
+        }
+    }
+
+    fun clearTemporaryCache() {
+        viewModelScope.launch {
+            val state = _uiState.value
+            val protectedPaths = activeProtectedPaths(state)
+            val deletableOutputs = deletableJobOutputPaths(state)
+            val (freed, avail, remainingCache) = withContext(Dispatchers.IO) {
+                val cleared = storage.clearUnnecessaryCaches(protectedPaths, deletableOutputs)
+                val freeSpace = storage.getAvailableOutputSpaceBytes()
+                val remCache = storage.getCacheUsageBytes(protectedPaths, deletableOutputs)
+                Triple(cleared, freeSpace, remCache)
+            }
+            _uiState.update {
+                it.copy(
+                    availableStorageBytes = avail,
+                    cacheUsageBytes = remainingCache,
+                    statusMessage = if (freed > 0L) {
+                        "Cleared ${formatCompactBytes(freed)} from cache"
+                    } else {
+                        "Cache is already clean"
+                    }
+                )
+            }
+        }
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        prefs.edit().putString("theme_mode", mode.name).apply()
+        _uiState.update { it.copy(themeMode = mode) }
+    }
+
+    fun setAccentPalette(palette: AppAccentPalette) {
+        prefs.edit().putString("accent_palette", palette.name).apply()
+        _uiState.update { it.copy(accentPalette = palette) }
+    }
+
+    fun setOverwriteOriginal(enabled: Boolean) {
+        prefs.edit().putBoolean("overwrite_original", enabled).apply()
+        _uiState.update { it.copy(overwriteOriginal = enabled) }
+    }
+
+    fun setHapticsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("haptics_enabled", enabled).apply()
+        _uiState.update { it.copy(hapticsEnabled = enabled) }
+    }
+
+    fun openRecentFile(entry: RecentFileEntry) {
+        runCatching { Uri.parse(entry.uriString) }
+            .onSuccess { loadPrimaryContainer(it) }
+            .onFailure {
+                _uiState.update { it.copy(errorMessage = "Could not reopen ${entry.displayName}. Please open it again via the file picker.") }
+            }
+    }
+
+    fun removeRecentFile(uriString: String) {
+        val next = _uiState.value.recentFiles.filterNot { it.uriString == uriString }
+        saveRecentFiles(next)
+        _uiState.update { it.copy(recentFiles = next) }
+    }
+
+    fun clearFinishedJobs() {
+        _uiState.update { state ->
+            state.copy(
+                jobs = state.jobs.filter { it.status == JobStatus.RUNNING || it.status == JobStatus.QUEUED },
+                statusMessage = "Cleared finished jobs"
+            )
+        }
+        refreshAvailableStorage()
+    }
+
+    private fun recordRecentFile(uriString: String, displayName: String, sizeBytes: Long, containerType: String) {
+        val entry = RecentFileEntry(
+            uriString = uriString,
+            displayName = displayName,
+            sizeBytes = sizeBytes,
+            containerType = containerType
+        )
+        val next = (listOf(entry) + _uiState.value.recentFiles.filterNot { it.uriString == uriString }).take(5)
+        saveRecentFiles(next)
+        _uiState.update { it.copy(recentFiles = next) }
+    }
+
+    private fun canOverwriteActiveContainer(state: MkvStudioUiState = _uiState.value): Boolean {
+        return state.activeFilePath != null &&
+            state.isMatroskaContainer &&
+            (state.isDirectFilePath || !state.activeFileUri.isNullOrBlank())
+    }
+
+    fun clearLoadedInput() {
+        _uiState.update {
+            it.copy(
+                activeFilePath = null,
+                activeFileUri = null,
+                isDirectFilePath = false,
+                coverPreviewPath = null,
+                activeFileName = "No Matroska file loaded",
+                containerType = "Matroska",
+                isMatroskaContainer = true,
+                fileSizeBytes = 0L,
+                segmentTitle = "",
+                dateUtc = "",
+                originalSegmentTitle = "",
+                originalDateUtc = "",
+                originalTrackHeaders = emptyMap(),
+                segmentUid = "",
+                outputFileName = "output_muxed.mkv",
+                muxingApp = "",
+                writingApp = "",
+                durationSeconds = 0L,
+                globalTagsCount = 0,
+                sourceChapterCount = 0,
+                tracks = emptyList(),
+                appendedFiles = emptyList(),
+                attachments = emptyList(),
+                chapters = emptyList(),
+                chaptersModified = false,
+                deleteAttachmentIds = emptySet(),
+                removeChaptersOnPropEdit = false,
+                removeTagsOnPropEdit = false,
+                splitConfig = SplitConfig(),
+                rawIdentifyJson = "",
+                ebmlTreeDump = "",
+                errorMessage = null,
+                statusMessage = "Input removed"
+            )
+        }
+        viewModelScope.launch {
+            val s = _uiState.value
+            val protectedPaths = activeProtectedPaths(s)
+            val deletableOutputs = deletableJobOutputPaths(s)
+            val (avail, cacheBytes) = withContext(Dispatchers.IO) {
+                storage.clearUnnecessaryCaches(protectedPaths, deletableOutputs)
+                storage.getAvailableOutputSpaceBytes() to storage.getCacheUsageBytes(protectedPaths, deletableOutputs)
+            }
+            _uiState.update {
+                it.copy(
+                    availableStorageBytes = avail,
+                    cacheUsageBytes = cacheBytes
+                )
+            }
+        }
+    }
+
+    fun estimateMuxOutputBytes(state: MkvStudioUiState = _uiState.value): Long {
+        val selectedTracks = state.tracks.filter { it.selectedForMux }
+        if (selectedTracks.isEmpty()) return 0L
+
+        val primarySelected = selectedTracks.filterNot { it.isExternal }
+        val externalSelected = selectedTracks.filter { it.isExternal }
+
+        val primaryBytes = when {
+            primarySelected.isEmpty() -> 0L
+            primarySelected.all { (it.sizeBytes ?: 0L) > 0L } -> primarySelected.sumOf { it.sizeBytes ?: 0L }
+            else -> state.fileSizeBytes
+        }
+
+        val externalBytesBySource = externalSelected.groupBy { it.sourcePath }.entries.sumOf { (path, group) ->
+            if (group.all { (it.sizeBytes ?: 0L) > 0L }) {
+                group.sumOf { it.sizeBytes ?: 0L }
+            } else {
+                File(path).length().coerceAtLeast(0L)
+            }
+        }
+
+        val attachmentBytes = state.attachments.filter { it.enabled }.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+        val appendedBytes = state.appendedFiles.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+        val rawTotal = primaryBytes + externalBytesBySource + attachmentBytes + appendedBytes
+        return if (rawTotal > 0L) (rawTotal * 1.02).toLong() else 0L
+    }
+
+    private fun formatCompactBytes(bytes: Long): String {
+        val b = bytes.coerceAtLeast(0L)
+        return when {
+            b >= 1_073_741_824L -> String.format("%.2f GB", b / 1_073_741_824.0)
+            b >= 1_048_576L -> String.format("%.1f MB", b / 1_048_576.0)
+            b >= 1_024L -> String.format("%.0f KB", b / 1_024.0)
+            else -> "$b B"
+        }
+    }
+
+    fun loadPrimaryContainer(uri: Uri) {
+        viewModelScope.launch {
+            val meta = storage.queryMeta(uri)
+            _uiState.update {
+                it.copy(
+                    isLoadingFile = true,
+                    loadProgress = 0,
+                    errorMessage = null,
+                    statusMessage = "Importing ${meta.displayName}..."
+                )
+            }
+
+            runCatching {
+                val staged = storage.stageInputUri(
+                    uri = uri,
+                    isPrimaryContainer = true,
+                    onProgress = { pct ->
+                        _uiState.update {
+                            it.copy(
+                                loadProgress = pct,
+                                statusMessage = if (pct < 100) {
+                                    "Importing ${meta.displayName} ($pct%)..."
+                                } else {
+                                    "Inspecting tracks with mkvmerge..."
+                                }
+                            )
+                        }
+                    }
+                )
+
+                _uiState.update {
+                    it.copy(loadProgress = null, statusMessage = "Inspecting tracks with mkvmerge...")
+                }
+
+                val identified = runner.identifyContainer(staged.file.absolutePath).getOrThrow()
+                val info = identified.parsed
+                val baseName = staged.displayName.substringBeforeLast('.')
+                val cType = info.container.type.ifBlank { "Matroska" }
+                val isMkv = cType.contains("Matroska", ignoreCase = true) ||
+                    cType.contains("WebM", ignoreCase = true)
+
+                val durSec = ((info.container.properties.duration ?: 0.0) / 1_000_000_000.0).toLong()
+                val tracks = info.tracks.mapIndexed { idx, t ->
+                    val normalizedType = MkvCommandBuilder.normalizeTrackType(
+                        probedType = t.type,
+                        codec = t.codec,
+                        codecId = t.properties.codecId,
+                        extension = staged.displayName.substringAfterLast('.', ""),
+                        preferredType = null
+                    )
+                    val (resolvedSize, isEst) = resolveInitialTrackSize(t.properties, durSec)
+                    EditableTrack(
+                        id = t.id,
+                        sourceTrackId = t.id,
+                        trackNumber = t.properties.number ?: (idx + 1),
+                        sourcePath = staged.file.absolutePath,
+                        sourceLabel = staged.displayName,
+                        isExternal = false,
+                        type = normalizedType,
+                        codec = t.codec.ifBlank { t.properties.codecId.ifBlank { normalizedType.uppercase() } },
+                        codecId = t.properties.codecId,
+                        name = t.properties.trackName.orEmpty(),
+                        language = t.properties.language.ifBlank { "und" },
+                        selectedForMux = true,
+                        defaultTrack = t.properties.defaultTrack,
+                        forcedTrack = t.properties.forcedTrack,
+                        trackEnabledFlag = t.properties.enabledTrack,
+                        commentaryFlag = t.properties.flagCommentary,
+                        hearingImpairedFlag = t.properties.flagHearingImpaired,
+                        pixelDimensions = t.properties.pixelDimensions,
+                        displayDimensions = t.properties.displayDimensions ?: t.properties.pixelDimensions,
+                        audioChannels = t.properties.audioChannels,
+                        audioSamplingFrequency = t.properties.audioSamplingFrequency?.toInt(),
+                        sizeBytes = resolvedSize,
+                        isSizeEstimated = isEst
+                    )
+                }
+
+                val attachments = info.attachments.map { a ->
+                    EditableAttachment(
+                        id = a.id,
+                        fileName = a.fileName.ifBlank { "attachment_${a.id}" },
+                        contentType = a.contentType,
+                        description = a.description,
+                        sizeBytes = a.size
+                    )
+                }
+
+                val tagsCount = info.globalTags.sumOf { it.numEntries }
+                val chCount = info.chapters.sumOf { it.numEntries }
+
+                val segTitleVal = info.container.properties.title.orEmpty()
+                val dateUtcVal = MkvCommandBuilder.sanitizeIsoDate(info.container.properties.dateUtc)
+                    ?: info.container.properties.dateUtc.orEmpty()
+                val origHeadersMap = tracks.associate { tr ->
+                    tr.id to TrackHeaderSnapshot(
+                        name = tr.name,
+                        language = tr.language,
+                        defaultTrack = tr.defaultTrack,
+                        forcedTrack = tr.forcedTrack,
+                        commentaryFlag = tr.commentaryFlag,
+                        hearingImpairedFlag = tr.hearingImpairedFlag
+                    )
+                }
+
+                _uiState.update {
+                    it.copy(
+                        activeFilePath = staged.file.absolutePath,
+                        activeFileUri = uri.toString(),
+                        isDirectFilePath = staged.isDirectPath,
+                        coverPreviewPath = null,
+                        activeFileName = staged.displayName,
+                        containerType = cType,
+                        isMatroskaContainer = isMkv,
+                        fileSizeBytes = staged.sizeBytes,
+                        availableStorageBytes = storage.getAvailableOutputSpaceBytes(),
+                        segmentTitle = segTitleVal,
+                        dateUtc = dateUtcVal,
+                        originalSegmentTitle = segTitleVal,
+                        originalDateUtc = dateUtcVal,
+                        originalTrackHeaders = origHeadersMap,
+                        segmentUid = info.container.properties.segmentUid.orEmpty(),
+                        outputFileName = "${baseName}_muxed.mkv",
+                        muxingApp = info.container.properties.muxingApplication.orEmpty(),
+                        writingApp = info.container.properties.writingApplication.orEmpty(),
+                        durationSeconds = durSec,
+                        globalTagsCount = tagsCount,
+                        sourceChapterCount = chCount,
+                        tracks = tracks,
+                        appendedFiles = emptyList(),
+                        attachments = attachments,
+                        chapters = emptyList(),
+                        chaptersModified = false,
+                        deleteAttachmentIds = emptySet(),
+                        removeChaptersOnPropEdit = false,
+                        removeTagsOnPropEdit = false,
+                        rawIdentifyJson = identified.rawJson,
+                        ebmlTreeDump = if (isMkv) "Loading EBML header tree..." else "EBML tree is only available for Matroska / WebM containers (current: $cType).",
+                        isLoadingFile = false,
+                        loadProgress = null,
+                        errorMessage = null,
+                        statusMessage = "Loaded ${staged.displayName}: ${tracks.size} tracks, ${attachments.size} attachments"
+                    )
+                }
+
+                recordRecentFile(uri.toString(), staged.displayName, staged.sizeBytes, cType)
+
+                // Prune any orphaned staging files from previously loaded containers
+                launch {
+                    val s = _uiState.value
+                    val protectedPaths = activeProtectedPaths(s)
+                    val deletableOutputs = deletableJobOutputPaths(s)
+                    val (avail, cacheBytes) = withContext(Dispatchers.IO) {
+                        storage.clearUnnecessaryCaches(protectedPaths, emptySet())
+                        storage.getAvailableOutputSpaceBytes() to storage.getCacheUsageBytes(protectedPaths, deletableOutputs)
+                    }
+                    _uiState.update { it.copy(availableStorageBytes = avail, cacheUsageBytes = cacheBytes) }
+                }
+
+                // Automatically calculate individual stream sizes in background for ALL containers
+                if (tracks.any { it.sizeBytes == null || it.isSizeEstimated }) {
+                    calculateTrackSizesForSource(
+                        sourcePath = staged.file.absolutePath,
+                        isMatroskaHint = isMkv,
+                        silent = true
+                    )
+                }
+
+                // Load EBML tree, embedded cover preview, and existing chapters asynchronously
+                if (isMkv) {
+                    val embeddedCover = attachments.firstOrNull { att ->
+                        att.contentType.startsWith("image/", ignoreCase = true) ||
+                            att.fileName.startsWith("cover.", ignoreCase = true)
+                    }
+                    if (embeddedCover != null) {
+                        launch {
+                            val previewFile = File(storage.stagingDir, "cover_preview_${System.currentTimeMillis()}_${embeddedCover.id}.img")
+                            runner.extractAttachmentToFile(staged.file.absolutePath, embeddedCover.id, previewFile)
+                                .onSuccess { extracted ->
+                                    _uiState.update { s ->
+                                        if (s.activeFilePath == staged.file.absolutePath && s.coverPreviewPath == null) {
+                                            s.copy(coverPreviewPath = extracted.absolutePath)
+                                        } else s
+                                    }
+                                }
+                        }
+                    }
+                    launch {
+                        val ebml = runner.inspectEbmlTree(staged.file.absolutePath, maxLines = 140)
+                            .getOrElse { "mkvinfo preview unavailable: ${it.message}" }
+                        _uiState.update { it.copy(ebmlTreeDump = ebml) }
+                    }
+                    if (chCount > 0) {
+                        launch {
+                            val chFile = File(storage.stagingDir, "loaded_chapters.xml")
+                            val xml = runner.extractChaptersXml(staged.file.absolutePath, chFile)
+                                .getOrDefault("")
+                            val parsedChapters = MkvCommandBuilder.parseChaptersXml(xml)
+                            if (parsedChapters.isNotEmpty()) {
+                                _uiState.update { s ->
+                                    if (!s.chaptersModified && s.activeFilePath == staged.file.absolutePath) {
+                                        s.copy(chapters = parsedChapters)
+                                    } else s
+                                }
+                            }
+                        }
+                    }
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isLoadingFile = false,
+                        loadProgress = null,
+                        statusMessage = null,
+                        errorMessage = err.message ?: "Failed to open Matroska file"
+                    )
+                }
+            }
+        }
+    }
+
+    fun addExternalTrack(uri: Uri, preferredType: String? = null) {
+        viewModelScope.launch {
+            val meta = storage.queryMeta(uri)
+            _uiState.update {
+                it.copy(
+                    isLoadingFile = true,
+                    loadProgress = 0,
+                    errorMessage = null,
+                    statusMessage = "Adding ${meta.displayName}..."
+                )
+            }
+            runCatching {
+                val staged = storage.stageInputUri(
+                    uri = uri,
+                    isPrimaryContainer = false,
+                    onProgress = { pct -> _uiState.update { it.copy(loadProgress = pct) } }
+                )
+
+                val ext = staged.displayName.substringAfterLast('.', "").lowercase()
+                val probed = runner.identifyContainer(staged.file.absolutePath).getOrNull()?.parsed
+                val probedTracks = probed?.tracks.orEmpty()
+
+                val baseNextId = (_uiState.value.tracks.maxOfOrNull { it.id } ?: -1) + 1
+                val addedTracks = mutableListOf<EditableTrack>()
+
+                if (probedTracks.isNotEmpty()) {
+                    // Normalize every probed track so EAC3 / AC3 / DTS / FLAC are ALWAYS "audio"
+                    val normalizedPairs = probedTracks.map { t ->
+                        val normType = MkvCommandBuilder.normalizeTrackType(
+                            probedType = t.type,
+                            codec = t.codec,
+                            codecId = t.properties.codecId,
+                            extension = ext,
+                            preferredType = preferredType
+                        )
+                        t to normType
+                    }
+                    // If user clicked + Audio or + Subtitle on a multi-track container, prefer matching tracks
+                    val selectedPairs = if (preferredType != null && normalizedPairs.size > 1) {
+                        normalizedPairs.filter { it.second == preferredType }.ifEmpty { normalizedPairs }
+                    } else {
+                        normalizedPairs
+                    }
+
+                    val extDurSec = ((probed?.container?.properties?.duration ?: 0.0) / 1_000_000_000.0).toLong()
+                    selectedPairs.forEachIndexed { offset, (t, normType) ->
+                        val (fallbackCodec, fallbackCodecId) = MkvCommandBuilder.inferCodecLabel(ext)
+                        val (tagSize, tagEst) = resolveInitialTrackSize(t.properties, extDurSec)
+                        val finalSize = when {
+                            tagSize != null -> tagSize
+                            probedTracks.size == 1 && staged.sizeBytes > 0L -> staged.sizeBytes
+                            else -> null
+                        }
+                        addedTracks += EditableTrack(
+                            id = baseNextId + offset,
+                            sourceTrackId = t.id,
+                            trackNumber = t.properties.number ?: (offset + 1),
+                            sourcePath = staged.file.absolutePath,
+                            sourceLabel = staged.displayName,
+                            isExternal = true,
+                            type = normType,
+                            codec = t.codec.ifBlank { fallbackCodec },
+                            codecId = t.properties.codecId.ifBlank { fallbackCodecId },
+                            name = t.properties.trackName?.ifBlank { null }
+                                ?: staged.displayName.substringBeforeLast('.'),
+                            language = t.properties.language.ifBlank { "und" },
+                            selectedForMux = true,
+                            defaultTrack = false,
+                            forcedTrack = t.properties.forcedTrack,
+                            trackEnabledFlag = true,
+                            commentaryFlag = t.properties.flagCommentary,
+                            hearingImpairedFlag = t.properties.flagHearingImpaired,
+                            pixelDimensions = t.properties.pixelDimensions,
+                            displayDimensions = t.properties.displayDimensions ?: t.properties.pixelDimensions,
+                            audioChannels = t.properties.audioChannels,
+                            audioSamplingFrequency = t.properties.audioSamplingFrequency?.toInt(),
+                            sizeBytes = finalSize,
+                            isSizeEstimated = if (tagSize != null) tagEst else false
+                        )
+                    }
+                } else {
+                    val normType = MkvCommandBuilder.normalizeTrackType(
+                        probedType = null,
+                        codec = null,
+                        codecId = null,
+                        extension = ext,
+                        preferredType = preferredType
+                    )
+                    val (codecLabel, codecId) = MkvCommandBuilder.inferCodecLabel(ext)
+                    addedTracks += EditableTrack(
+                        id = baseNextId,
+                        sourceTrackId = 0,
+                        trackNumber = 1,
+                        sourcePath = staged.file.absolutePath,
+                        sourceLabel = staged.displayName,
+                        isExternal = true,
+                        type = normType,
+                        codec = codecLabel,
+                        codecId = codecId,
+                        name = staged.displayName.substringBeforeLast('.'),
+                        language = "eng",
+                        selectedForMux = true,
+                        sizeBytes = staged.sizeBytes.takeIf { it > 0L },
+                        isSizeEstimated = false
+                    )
+                }
+
+                _uiState.update {
+                    it.copy(
+                        tracks = it.tracks + addedTracks,
+                        isLoadingFile = false,
+                        loadProgress = null,
+                        statusMessage = "Added ${addedTracks.size} ${addedTracks.first().type} track(s): ${staged.displayName}"
+                    )
+                }
+
+                // Automatically measure individual stream sizes for added multi-track containers
+                if (addedTracks.any { it.sizeBytes == null || it.isSizeEstimated }) {
+                    val extType = probed?.container?.type.orEmpty()
+                    val isExtMkv = extType.contains("Matroska", ignoreCase = true) ||
+                        extType.contains("WebM", ignoreCase = true) ||
+                        ext in setOf("mkv", "mka", "mks", "webm")
+                    calculateTrackSizesForSource(
+                        sourcePath = staged.file.absolutePath,
+                        isMatroskaHint = isExtMkv,
+                        silent = true
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isLoadingFile = false,
+                        loadProgress = null,
+                        errorMessage = "Could not add track: ${err.message}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun removeTrack(index: Int) {
+        _uiState.update { state ->
+            if (index !in state.tracks.indices) return@update state
+            val list = state.tracks.toMutableList()
+            list.removeAt(index)
+            state.copy(tracks = list)
+        }
+    }
+
+    fun removeTrackById(trackId: Int) {
+        _uiState.update { state ->
+            state.copy(tracks = state.tracks.filterNot { it.id == trackId })
+        }
+    }
+
+    fun updateTrackById(trackId: Int, transform: (EditableTrack) -> EditableTrack) {
+        _uiState.update { state ->
+            state.copy(tracks = state.tracks.map { if (it.id == trackId) transform(it) else it })
+        }
+    }
+
+    fun moveTrackById(trackId: Int, delta: Int) {
+        _uiState.update { state ->
+            val idx = state.tracks.indexOfFirst { it.id == trackId }
+            val target = idx + delta
+            if (idx !in state.tracks.indices || target !in state.tracks.indices) return@update state
+            val list = state.tracks.toMutableList()
+            val item = list.removeAt(idx)
+            list.add(target, item)
+            state.copy(tracks = list)
+        }
+    }
+
+    fun bulkSetTrackSelection(filterType: String?, selected: Boolean) {
+        _uiState.update { state ->
+            state.copy(
+                tracks = state.tracks.map { t ->
+                    if (filterType == null || t.type == filterType) {
+                        t.copy(selectedForMux = selected)
+                    } else t
+                }
+            )
+        }
+    }
+
+    fun keepDefaultTracksOnly(filterType: String?) {
+        _uiState.update { state ->
+            state.copy(
+                tracks = state.tracks.map { t ->
+                    if (filterType == null || t.type == filterType) {
+                        t.copy(selectedForMux = t.defaultTrack || t.type == "video")
+                    } else t
+                }
+            )
+        }
+    }
+
+    fun appendContainerFile(uri: Uri) {
+        viewModelScope.launch {
+            val meta = storage.queryMeta(uri)
+            _uiState.update {
+                it.copy(
+                    isLoadingFile = true,
+                    loadProgress = 0,
+                    errorMessage = null,
+                    statusMessage = "Appending ${meta.displayName}..."
+                )
+            }
+            runCatching {
+                val staged = storage.stageInputUri(
+                    uri = uri,
+                    isPrimaryContainer = false,
+                    onProgress = { pct -> _uiState.update { it.copy(loadProgress = pct) } }
+                )
+                val appended = AppendedFile(
+                    id = UUID.randomUUID().toString(),
+                    path = staged.file.absolutePath,
+                    displayName = staged.displayName,
+                    sizeBytes = staged.sizeBytes
+                )
+                _uiState.update {
+                    it.copy(
+                        appendedFiles = it.appendedFiles + appended,
+                        availableStorageBytes = storage.getAvailableOutputSpaceBytes(),
+                        isLoadingFile = false,
+                        loadProgress = null,
+                        statusMessage = "Appended part: ${staged.displayName}"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isLoadingFile = false,
+                        loadProgress = null,
+                        errorMessage = "Could not append file: ${err.message}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun removeAppendedFile(id: String) {
+        _uiState.update { state ->
+            state.copy(appendedFiles = state.appendedFiles.filterNot { it.id == id })
+        }
+    }
+
+    fun moveAppendedFile(index: Int, delta: Int) {
+        _uiState.update { state ->
+            val target = index + delta
+            if (index !in state.appendedFiles.indices || target !in state.appendedFiles.indices) return@update state
+            val list = state.appendedFiles.toMutableList()
+            val item = list.removeAt(index)
+            list.add(target, item)
+            state.copy(appendedFiles = list)
+        }
+    }
+
+    fun addExternalAttachment(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                val staged = storage.stageInputUri(uri, isPrimaryContainer = false)
+                val nextId = (_uiState.value.attachments.maxOfOrNull { it.id } ?: 0) + 1
+                val mime = when (staged.displayName.substringAfterLast('.', "").lowercase()) {
+                    "ttf" -> "application/x-truetype-font"
+                    "otf" -> "application/vnd.ms-opentype"
+                    "woff" -> "font/woff"
+                    "woff2" -> "font/woff2"
+                    "jpg", "jpeg" -> "image/jpeg"
+                    "png" -> "image/png"
+                    "webp" -> "image/webp"
+                    else -> "application/octet-stream"
+                }
+                val newAtt = EditableAttachment(
+                    id = nextId,
+                    fileName = staged.displayName,
+                    contentType = mime,
+                    description = "External attachment",
+                    sizeBytes = staged.sizeBytes,
+                    localPath = staged.file.absolutePath,
+                    isExternal = true
+                )
+                _uiState.update {
+                    it.copy(
+                        attachments = it.attachments + newAtt,
+                        statusMessage = "Attached ${staged.displayName}"
+                    )
+                }
+                refreshAvailableStorage()
+            }.onFailure { err ->
+                _uiState.update { it.copy(errorMessage = "Could not attach file: ${err.message}") }
+            }
+        }
+    }
+
+    fun addCoverArt(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                val staged = storage.stageInputUri(uri, isPrimaryContainer = false)
+                val rawExt = staged.displayName.substringAfterLast('.', "").lowercase()
+                val (canonicalExt, mime) = when (rawExt) {
+                    "png" -> "png" to "image/png"
+                    "webp" -> "webp" to "image/webp"
+                    else -> "jpg" to "image/jpeg"
+                }
+                val coverName = "cover.$canonicalExt"
+                val nextId = (_uiState.value.attachments.maxOfOrNull { it.id } ?: 0) + 1
+                val coverAtt = EditableAttachment(
+                    id = nextId,
+                    fileName = coverName,
+                    contentType = mime,
+                    description = "Cover Art",
+                    sizeBytes = staged.sizeBytes,
+                    localPath = staged.file.absolutePath,
+                    enabled = true,
+                    isExternal = true
+                )
+                _uiState.update { state ->
+                    val withoutOldExternalCover = state.attachments.filterNot {
+                        it.isExternal && it.fileName.startsWith("cover.", ignoreCase = true)
+                    }
+                    state.copy(
+                        attachments = listOf(coverAtt) + withoutOldExternalCover,
+                        coverPreviewPath = staged.file.absolutePath,
+                        statusMessage = "Added cover art: $coverName"
+                    )
+                }
+                refreshAvailableStorage()
+            }.onFailure { err ->
+                _uiState.update { it.copy(errorMessage = "Could not attach cover art: ${err.message}") }
+            }
+        }
+    }
+
+    fun removeAttachment(id: Int) {
+        _uiState.update { state ->
+            val removed = state.attachments.firstOrNull { it.id == id }
+            val nextAttachments = state.attachments.filterNot { it.id == id }
+            val nextPreview = if (removed?.localPath != null && removed.localPath == state.coverPreviewPath) {
+                nextAttachments.firstOrNull {
+                    it.localPath != null && (it.contentType.startsWith("image/", true) || it.fileName.startsWith("cover.", true))
+                }?.localPath
+            } else {
+                state.coverPreviewPath
+            }
+            state.copy(attachments = nextAttachments, coverPreviewPath = nextPreview)
+        }
+        viewModelScope.launch {
+            val s = _uiState.value
+            val protectedPaths = activeProtectedPaths(s)
+            val deletableOutputs = deletableJobOutputPaths(s)
+            val (avail, cacheBytes) = withContext(Dispatchers.IO) {
+                storage.clearUnnecessaryCaches(protectedPaths, emptySet())
+                storage.getAvailableOutputSpaceBytes() to storage.getCacheUsageBytes(protectedPaths, deletableOutputs)
+            }
+            _uiState.update { it.copy(availableStorageBytes = avail, cacheUsageBytes = cacheBytes) }
+        }
+    }
+
+    fun toggleAttachment(id: Int) {
+        _uiState.update { state ->
+            state.copy(
+                attachments = state.attachments.map { a ->
+                    if (a.id == id) a.copy(enabled = !a.enabled) else a
+                }
+            )
+        }
+    }
+
+    fun toggleDeleteAttachmentOnPropEdit(id: Int) {
+        _uiState.update { state ->
+            val next = if (id in state.deleteAttachmentIds) {
+                state.deleteAttachmentIds - id
+            } else {
+                state.deleteAttachmentIds + id
+            }
+            state.copy(deleteAttachmentIds = next)
+        }
+    }
+
+    fun toggleRemoveChaptersOnPropEdit() =
+        _uiState.update { it.copy(removeChaptersOnPropEdit = !it.removeChaptersOnPropEdit) }
+
+    fun toggleRemoveTagsOnPropEdit() =
+        _uiState.update { it.copy(removeTagsOnPropEdit = !it.removeTagsOnPropEdit) }
+
+    fun updateSegmentTitle(title: String) = _uiState.update { it.copy(segmentTitle = title) }
+    fun updateDateUtc(dateUtc: String) = _uiState.update { it.copy(dateUtc = dateUtc) }
+    fun updateOutputFileName(name: String) = _uiState.update { it.copy(outputFileName = name) }
+    fun updateSplitConfig(split: SplitConfig) = _uiState.update { it.copy(splitConfig = split) }
+
+    fun updateTrack(index: Int, transform: (EditableTrack) -> EditableTrack) {
+        _uiState.update { state ->
+            val list = state.tracks.toMutableList()
+            if (index in list.indices) list[index] = transform(list[index])
+            state.copy(tracks = list)
+        }
+    }
+
+    fun moveTrack(index: Int, delta: Int) {
+        _uiState.update { state ->
+            val target = index + delta
+            if (index !in state.tracks.indices || target !in state.tracks.indices) return@update state
+            val list = state.tracks.toMutableList()
+            val item = list.removeAt(index)
+            list.add(target, item)
+            state.copy(tracks = list)
+        }
+    }
+
+    private fun resolveInitialTrackSize(
+        props: MkvTrackProperties,
+        containerDurationSec: Long
+    ): Pair<Long?, Boolean> {
+        val exactBytes = props.tagNumberOfBytes?.content?.trim()?.toLongOrNull()
+        if (exactBytes != null && exactBytes > 0L) {
+            return exactBytes to false
+        }
+        val bps = props.tagBps?.content?.trim()?.toLongOrNull()
+        if (bps != null && bps > 0L) {
+            val durSec = parseTagDurationSec(props.tagDuration?.content) ?: containerDurationSec
+            if (durSec > 0L) {
+                return ((bps * durSec) / 8L) to true
+            }
+        }
+        return null to false
+    }
+
+    private fun parseTagDurationSec(raw: String?): Long? {
+        val s = raw?.trim().orEmpty()
+        if (s.isEmpty()) return null
+        val parts = s.substringBefore('.').split(':')
+        if (parts.size != 3) return null
+        val h = parts[0].toLongOrNull() ?: return null
+        val m = parts[1].toLongOrNull() ?: return null
+        val sec = parts[2].toLongOrNull() ?: return null
+        return (h * 3600L + m * 60L + sec).takeIf { it > 0L }
+    }
+
+    fun calculateTrackSize(trackId: Int) {
+        val state = _uiState.value
+        val target = state.tracks.firstOrNull { it.id == trackId } ?: return
+        if (target.isCalculatingSize) return
+        val isMkv = (!target.isExternal && state.isMatroskaContainer) ||
+            target.sourceLabel.substringAfterLast('.', "").lowercase() in setOf("mkv", "mka", "mks", "webm")
+        calculateTrackSizesForSource(
+            sourcePath = target.sourcePath,
+            isMatroskaHint = isMkv,
+            silent = false
+        )
+    }
+
+    private fun calculateTrackSizesForSource(
+        sourcePath: String,
+        isMatroskaHint: Boolean,
+        silent: Boolean
+    ) {
+        val state = _uiState.value
+        val sourceTracks = state.tracks.filter { it.sourcePath == sourcePath }
+        if (sourceTracks.isEmpty()) return
+        if (sourceTracks.any { it.isCalculatingSize }) return
+
+        // Instant fast path for single-track files (raw audio/subtitles or single-stream containers)
+        if (sourceTracks.size == 1) {
+            val len = File(sourcePath).length()
+            if (len > 0L) {
+                _uiState.update { s ->
+                    s.copy(
+                        tracks = s.tracks.map { t ->
+                            if (t.sourcePath == sourcePath) {
+                                t.copy(sizeBytes = len, isSizeEstimated = false, isCalculatingSize = false)
+                            } else t
+                        }
+                    )
+                }
+                return
+            }
+        }
+
+        _uiState.update { s ->
+            s.copy(
+                tracks = s.tracks.map { t ->
+                    if (t.sourcePath == sourcePath && (t.sizeBytes == null || t.isSizeEstimated)) {
+                        t.copy(isCalculatingSize = true)
+                    } else t
+                }
+            )
+        }
+
+        viewModelScope.launch {
+            val result = runner.calculateTrackSizes(sourcePath, isMatroskaHint)
+            result.onSuccess { scan ->
+                _uiState.update { s ->
+                    val sameSource = s.tracks.filter { it.sourcePath == sourcePath }
+                    val orderIdxById = HashMap<Int, Int>()
+                    val typeIdxById = HashMap<Int, Int>()
+                    val typeCounters = HashMap<String, Int>()
+                    sameSource.forEachIndexed { idx, tr ->
+                        orderIdxById[tr.id] = idx
+                        val tIdx = typeCounters[tr.type] ?: 0
+                        typeIdxById[tr.id] = tIdx
+                        typeCounters[tr.type] = tIdx + 1
+                    }
+
+                    // Apply scanned sizes from mkvinfo -s / MP4 stsz / Android MediaExtractor
+                    var updatedTracks = s.tracks.map { t ->
+                        if (t.sourcePath != sourcePath) return@map t
+                        val orderIdx = orderIdxById[t.id] ?: -1
+                        val typeIdx = typeIdxById[t.id] ?: -1
+                        val measured = scan.byTrackNumber[t.trackNumber]?.takeIf { it > 0L }
+                            ?: scan.byTrackNumber[t.sourceTrackId]?.takeIf { it > 0L }
+                            ?: scan.byTrackNumber[t.sourceTrackId + 1]?.takeIf { it > 0L }
+                            ?: scan.byTypeOrder[t.type]?.getOrNull(typeIdx)?.takeIf { it > 0L }
+                            ?: scan.byOrder.getOrNull(orderIdx)?.takeIf { it > 0L }
+
+                        if (measured != null) {
+                            t.copy(
+                                sizeBytes = measured,
+                                isSizeEstimated = scan.isEstimated,
+                                isCalculatingSize = false
+                            )
+                        } else {
+                            t.copy(isCalculatingSize = false)
+                        }
+                    }
+
+                    // Residual fallback: if only 1 track in this file still lacks a size, compute remainder
+                    val updatedSource = updatedTracks.filter { it.sourcePath == sourcePath }
+                    val unknownTracks = updatedSource.filter { it.sizeBytes == null || it.sizeBytes <= 0L }
+                    if (unknownTracks.size == 1) {
+                        val fileLen = File(sourcePath).length()
+                        val knownSum = updatedSource.sumOf { it.sizeBytes ?: 0L }
+                        val attSum = if (sourcePath == s.activeFilePath) {
+                            s.attachments.filterNot { it.isExternal }.sumOf { it.sizeBytes }
+                        } else 0L
+                        val remainder = fileLen - knownSum - attSum
+                        if (remainder > 0L) {
+                            val missingId = unknownTracks.first().id
+                            updatedTracks = updatedTracks.map { t ->
+                                if (t.id == missingId) {
+                                    t.copy(sizeBytes = remainder, isSizeEstimated = true, isCalculatingSize = false)
+                                } else t
+                            }
+                        }
+                    }
+
+                    s.copy(tracks = updatedTracks)
+                }
+            }.onFailure { err ->
+                _uiState.update { s ->
+                    s.copy(
+                        tracks = s.tracks.map { t ->
+                            if (t.sourcePath == sourcePath) t.copy(isCalculatingSize = false) else t
+                        },
+                        errorMessage = if (silent) s.errorMessage else "Track size scan failed: ${err.message ?: "Unknown error"}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun addChapter(title: String, startTime: String, endTime: String, language: String = "eng") {
+        _uiState.update { state ->
+            val nextUid = System.currentTimeMillis()
+            state.copy(
+                chapters = state.chapters + EditableChapter(
+                    uid = nextUid,
+                    startTime = startTime.ifBlank { "00:00:00.000" },
+                    endTime = endTime.ifBlank { "00:05:00.000" },
+                    title = title.ifBlank { "Chapter ${state.chapters.size + 1}" },
+                    language = language.ifBlank { "eng" }
+                ),
+                chaptersModified = true
+            )
+        }
+    }
+
+    fun removeChapter(uid: Long) {
+        _uiState.update { state ->
+            state.copy(
+                chapters = state.chapters.filterNot { it.uid == uid },
+                chaptersModified = true
+            )
+        }
+    }
+
+    fun importChaptersFile(uri: Uri) {
+        viewModelScope.launch {
+            val meta = storage.queryMeta(uri)
+            runCatching {
+                val content = storage.readTextFromUri(uri)
+                val parsed = MkvCommandBuilder.parseChaptersAuto(content)
+                if (parsed.isEmpty()) {
+                    _uiState.update {
+                        it.copy(errorMessage = "No valid Matroska XML or OGM chapters found in ${meta.displayName}.")
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            chapters = parsed,
+                            chaptersModified = true,
+                            errorMessage = null,
+                            statusMessage = "Imported ${parsed.size} chapter(s) from ${meta.displayName}"
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(errorMessage = "Chapter import failed: ${err.message ?: "Could not read file"}")
+                }
+            }
+        }
+    }
+
+    fun exportOutputToFolder(jobId: String, outputPath: String, treeUri: Uri) {
+        viewModelScope.launch {
+            updateJob(jobId) {
+                it.copy(
+                    saveStatus = JobSaveStatus.SAVING,
+                    saveProgress = 0,
+                    saveEtaSeconds = null
+                )
+            }
+            runCatching {
+                val count = storage.exportToTreeUri(
+                    sourcePath = outputPath,
+                    treeUri = treeUri,
+                    onProgress = { pct, etaSec ->
+                        updateJob(jobId) {
+                            it.copy(
+                                saveStatus = JobSaveStatus.SAVING,
+                                saveProgress = pct,
+                                saveEtaSeconds = etaSec
+                            )
+                        }
+                    }
+                )
+                if (count > 0) {
+                    updateJob(jobId) {
+                        it.copy(
+                            saveStatus = JobSaveStatus.SAVED,
+                            saveProgress = 100,
+                            saveEtaSeconds = null,
+                            savedCount = count
+                        )
+                    }
+                    // Free the internal staging output copy once safely saved to the user's device folder
+                    val protectedNow = activeProtectedPaths(_uiState.value)
+                    withContext(Dispatchers.IO) {
+                        storage.deleteSavedOutputIfInternal(outputPath, protectedNow)
+                    }
+                    refreshAvailableStorage()
+                } else {
+                    updateJob(jobId) {
+                        it.copy(
+                            saveStatus = JobSaveStatus.FAILED,
+                            saveProgress = 0,
+                            saveEtaSeconds = null
+                        )
+                    }
+                    _uiState.update {
+                        it.copy(errorMessage = "No output files were found to save.")
+                    }
+                }
+            }.onFailure { err ->
+                updateJob(jobId) {
+                    it.copy(
+                        saveStatus = JobSaveStatus.FAILED,
+                        saveProgress = 0,
+                        saveEtaSeconds = null
+                    )
+                }
+                _uiState.update { it.copy(errorMessage = "Save failed: ${err.message}") }
+            }
+        }
+    }
+
+    fun startMuxJob(): Boolean {
+        return runCatching {
+            val state = _uiState.value
+            if (state.tracks.none { it.selectedForMux }) return false
+
+            // Live pre-mux free space check via StatFs
+            val availBytes = storage.getAvailableOutputSpaceBytes()
+            val estimatedBytes = estimateMuxOutputBytes(state)
+            val safetyMarginBytes = 32L * 1024L * 1024L // 32 MB headroom
+            _uiState.update { it.copy(availableStorageBytes = availBytes) }
+            if (availBytes > 0L && estimatedBytes > 0L && availBytes < estimatedBytes + safetyMarginBytes) {
+                _uiState.update {
+                    it.copy(
+                        errorMessage = "Insufficient free storage: estimated output needs ${formatCompactBytes(estimatedBytes + safetyMarginBytes)}, but only ${formatCompactBytes(availBytes)} is free."
+                    )
+                }
+                return false
+            }
+
+            val rawOutName = state.outputFileName
+                .replace('/', '_')
+                .replace('\\', '_')
+                .trim()
+                .ifBlank { "output_muxed.mkv" }
+            val finalOutName = if (rawOutName.lowercase().let {
+                    it.endsWith(".mkv") || it.endsWith(".mka") || it.endsWith(".mks") || it.endsWith(".webm")
+                }
+            ) rawOutName else "$rawOutName.mkv"
+
+            // If splitting is enabled, overwrite is disabled (multi-part output) and parts go into a dedicated folder
+            val isSplit = state.splitConfig.mode != SplitMode.NONE
+            val shouldOverwrite = state.overwriteOriginal && !isSplit && canOverwriteActiveContainer(state)
+
+            val targetDir = if (isSplit) {
+                File(storage.outputDir, "split_${System.currentTimeMillis()}").apply { mkdirs() }
+            } else {
+                storage.outputDir.apply { mkdirs() }
+            }
+            var outFile = if (shouldOverwrite) {
+                val safeOrig = state.activeFileName
+                    .replace('/', '_')
+                    .replace('\\', '_')
+                    .trim()
+                    .ifBlank { finalOutName }
+                File(targetDir, ".tmp_overwrite_${System.currentTimeMillis()}_$safeOrig")
+            } else {
+                File(targetDir, finalOutName)
+            }
+            if (outFile.absolutePath == state.activeFilePath) {
+                outFile = File(targetDir, "muxed_$finalOutName")
+            }
+
+            val chaptersPath = if (state.chaptersModified && state.chapters.isNotEmpty()) {
+                storage.writeChaptersXml(MkvCommandBuilder.serializeChaptersXml(state.chapters)).absolutePath
+            } else null
+            val stripChapters = state.chaptersModified && state.chapters.isEmpty()
+
+            val args = MkvCommandBuilder.buildMuxArgs(
+                outputPath = outFile.absolutePath,
+                primaryFilePath = state.activeFilePath,
+                segmentTitle = state.segmentTitle,
+                tracks = state.tracks,
+                attachments = state.attachments,
+                chaptersXmlPath = chaptersPath,
+                stripExistingChapters = stripChapters,
+                splitConfig = state.splitConfig,
+                appendedFiles = state.appendedFiles
+            )
+            val exportTarget = if (isSplit) targetDir.absolutePath else outFile.absolutePath
+            val jobTitle = when {
+                shouldOverwrite && state.appendedFiles.isNotEmpty() ->
+                    "Overwrite + Join (${state.appendedFiles.size + 1} parts): ${state.activeFileName}"
+                shouldOverwrite ->
+                    "Overwrite ${state.activeFileName}"
+                state.appendedFiles.isNotEmpty() ->
+                    "Mux + Join (${state.appendedFiles.size + 1} parts): ${outFile.name}"
+                else ->
+                    "Mux ${outFile.name}"
+            }
+            val overwriteTarget = if (shouldOverwrite) {
+                OverwriteTarget(
+                    directPath = if (state.isDirectFilePath) state.activeFilePath else null,
+                    uriString = state.activeFileUri,
+                    stagedPathToSync = if (!state.isDirectFilePath) state.activeFilePath else null,
+                    isInPlaceAlready = false
+                )
+            } else null
+
+            enqueueJob(
+                title = jobTitle,
+                tool = MkvTool.MKVMERGE,
+                args = args,
+                outputPath = exportTarget,
+                overwriteTarget = overwriteTarget
+            )
+            true
+        }.onFailure { err ->
+            _uiState.update {
+                it.copy(errorMessage = "Could not start multiplexing: ${err.message ?: err.javaClass.simpleName}")
+            }
+        }.getOrDefault(false)
+    }
+
+    fun startExtractJob(
+        trackIds: Set<Int>,
+        attachmentIds: Set<Int>,
+        extractChapters: Boolean,
+        chaptersSimpleOgm: Boolean,
+        extractTags: Boolean,
+        extractCuesheet: Boolean,
+        extractTimestampsV2: Boolean
+    ) {
+        runCatching {
+            val state = _uiState.value
+            val inputPath = state.activeFilePath ?: return
+            if (!state.isMatroskaContainer) {
+                _uiState.update {
+                    it.copy(errorMessage = "mkvextract requires a Matroska (.mkv/.mka/.webm) container. Remux this ${state.containerType} file to MKV first.")
+                }
+                return
+            }
+            val baseName = state.activeFileName.substringBeforeLast('.')
+            val jobOutDir = File(storage.outputDir, "extract_${System.currentTimeMillis()}").apply { mkdirs() }
+            val internalTracks = state.tracks.filterNot { it.isExternal }
+            val args = MkvCommandBuilder.buildExtractArgs(
+                inputPath = inputPath,
+                outputDir = jobOutDir.absolutePath,
+                baseName = baseName,
+                selectedTracks = internalTracks.filter { it.id in trackIds },
+                allInternalTracks = internalTracks,
+                selectedAttachments = state.attachments.filter { !it.isExternal && it.id in attachmentIds },
+                extractChapters = extractChapters,
+                chaptersSimpleOgm = chaptersSimpleOgm,
+                extractTags = extractTags,
+                extractCuesheet = extractCuesheet,
+                extractTimestampsV2 = extractTimestampsV2
+            )
+            enqueueJob("Extract from ${state.activeFileName}", MkvTool.MKVEXTRACT, args, jobOutDir.absolutePath)
+        }.onFailure { err ->
+            _uiState.update {
+                it.copy(errorMessage = "Could not start extraction: ${err.message ?: err.javaClass.simpleName}")
+            }
+        }
+    }
+
+    fun applyHeaderEditsInPlace() {
+        val state = _uiState.value
+        val inputPath = state.activeFilePath ?: return
+        if (!state.isMatroskaContainer) {
+            _uiState.update {
+                it.copy(errorMessage = "mkvpropedit only edits Matroska / WebM files. Remux this ${state.containerType} file to MKV first.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                val shouldOverwrite = state.overwriteOriginal && canOverwriteActiveContainer(state)
+                val (targetPath, overwriteTarget) = resolvePropEditTarget(state, inputPath, shouldOverwrite)
+                val chaptersPath = if (!state.removeChaptersOnPropEdit && state.chaptersModified && state.chapters.isNotEmpty()) {
+                    storage.writeChaptersXml(MkvCommandBuilder.serializeChaptersXml(state.chapters)).absolutePath
+                } else null
+
+                val args = MkvCommandBuilder.buildPropEditArgs(
+                    inputPath = targetPath,
+                    segmentTitle = state.segmentTitle,
+                    dateUtc = state.dateUtc,
+                    tracks = state.tracks,
+                    chaptersXmlPath = chaptersPath,
+                    removeChapters = state.removeChaptersOnPropEdit,
+                    removeTags = state.removeTagsOnPropEdit,
+                    deleteAttachmentIds = state.deleteAttachmentIds.toList()
+                )
+                val title = if (shouldOverwrite) {
+                    "Overwrite headers: ${state.activeFileName}"
+                } else {
+                    "Edit headers (copy): ${state.activeFileName}"
+                }
+                enqueueJob(title, MkvTool.MKVPROPEDIT, args, targetPath, overwriteTarget)
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(errorMessage = "Header edit failed to start: ${err.message ?: err.javaClass.simpleName}")
+                }
+            }
+        }
+    }
+
+    fun applyChaptersOnly() {
+        val state = _uiState.value
+        val inputPath = state.activeFilePath ?: return
+        if (!state.isMatroskaContainer) {
+            _uiState.update {
+                it.copy(errorMessage = "Writing chapters in-place requires a Matroska / WebM file. Remux to MKV first.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                val shouldOverwrite = state.overwriteOriginal && canOverwriteActiveContainer(state)
+                val (targetPath, overwriteTarget) = resolvePropEditTarget(state, inputPath, shouldOverwrite)
+                val args = if (state.chapters.isEmpty()) {
+                    listOf(targetPath, "--chapters", "")
+                } else {
+                    val xmlFile = storage.writeChaptersXml(MkvCommandBuilder.serializeChaptersXml(state.chapters))
+                    listOf(targetPath, "--chapters", xmlFile.absolutePath)
+                }
+                val title = when {
+                    state.chapters.isEmpty() && shouldOverwrite -> "Clear chapters (overwrite): ${state.activeFileName}"
+                    state.chapters.isEmpty() -> "Clear chapters (copy): ${state.activeFileName}"
+                    shouldOverwrite -> "Overwrite ${state.chapters.size} chapters"
+                    else -> "Write ${state.chapters.size} chapters (copy)"
+                }
+                enqueueJob(title, MkvTool.MKVPROPEDIT, args, targetPath, overwriteTarget)
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(errorMessage = "Chapter write failed to start: ${err.message ?: err.javaClass.simpleName}")
+                }
+            }
+        }
+    }
+
+    private suspend fun resolvePropEditTarget(
+        state: MkvStudioUiState,
+        inputPath: String,
+        shouldOverwrite: Boolean
+    ): Pair<String, OverwriteTarget?> {
+        val file = File(inputPath)
+        if (!shouldOverwrite) {
+            // Keep the original/staged file untouched and edit a dedicated copy in outputDir
+            return storage.makeWritableCopy(inputPath, state.activeFileName).absolutePath to null
+        }
+        // Direct writable file on external storage -> true zero-copy in-place edit!
+        if (state.isDirectFilePath && file.exists() && file.canWrite() && !storage.isInsideStagingDir(inputPath)) {
+            return inputPath to OverwriteTarget(
+                directPath = inputPath,
+                uriString = state.activeFileUri,
+                stagedPathToSync = null,
+                isInPlaceAlready = true
+            )
+        }
+        // SAF-staged file in cacheDir (writable) or read-only direct file -> edit writable file, then stream back to original URI
+        val writablePath = if (file.exists() && file.canWrite()) {
+            inputPath
+        } else {
+            storage.makeWritableCopy(inputPath, state.activeFileName).absolutePath
+        }
+        return writablePath to OverwriteTarget(
+            directPath = if (state.isDirectFilePath) inputPath else null,
+            uriString = state.activeFileUri,
+            stagedPathToSync = if (!state.isDirectFilePath) inputPath else null,
+            isInPlaceAlready = false
+        )
+    }
+
+    fun cancelJob(jobId: String) {
+        runner.cancel(jobId)
+        val job = _uiState.value.jobs.firstOrNull { it.id == jobId }
+        _uiState.update { state ->
+            state.copy(
+                jobs = state.jobs.map { if (it.id == jobId) it.copy(status = JobStatus.CANCELLED) else it }
+            )
+        }
+        if (job != null && job.overwriteOriginal && !job.outputPath.isNullOrBlank()) {
+            val outPath = job.outputPath
+            if (File(outPath).name.startsWith(".tmp_overwrite_")) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    storage.deleteSavedOutputIfInternal(outPath, activeProtectedPaths(_uiState.value))
+                    refreshAvailableStorage()
+                }
+            }
+        }
+        stopJobServiceIfIdle()
+    }
+
+    private fun stopJobServiceIfIdle() {
+        if (_uiState.value.jobs.none { it.status == JobStatus.RUNNING }) {
+            val ctx = getApplication<Application>()
+            runCatching {
+                ctx.stopService(Intent(ctx, MkvJobService::class.java))
+            }
+        }
+    }
+
+    private fun enqueueJob(
+        title: String,
+        tool: MkvTool,
+        args: List<String>,
+        outputPath: String?,
+        overwriteTarget: OverwriteTarget? = null
+    ) {
+        val jobId = UUID.randomUUID().toString()
+        val jobStartMs = SystemClock.elapsedRealtime()
+        val sourceSizeBytes = _uiState.value.fileSizeBytes
+        val cmdPreview = "${tool.displayName} " + args.joinToString(" ") { if (' ' in it) "\"$it\"" else it }
+        val newJob = MkvJobRecord(
+            id = jobId,
+            title = title,
+            tool = tool,
+            commandPreview = cmdPreview,
+            status = JobStatus.RUNNING,
+            progress = 0,
+            logs = emptyList(),
+            outputPath = outputPath,
+            overwriteOriginal = overwriteTarget != null,
+            startedAtMs = jobStartMs,
+            inputSizeBytes = sourceSizeBytes
+        )
+        _uiState.update { it.copy(jobs = listOf(newJob) + it.jobs, errorMessage = null) }
+
+        val ctx = getApplication<Application>()
+        runCatching {
+            ContextCompat.startForegroundService(
+                ctx,
+                Intent(ctx, MkvJobService::class.java).apply {
+                    action = MkvJobService.ACTION_START
+                    putExtra(MkvJobService.EXTRA_TITLE, title)
+                }
+            )
+        }
+
+        viewModelScope.launch {
+            val logBuffer = ArrayDeque<String>(80)
+            var lastProgressUiMs = 0L
+            var lastNotifUpdateMs = 0L
+            runner.execute(jobId, tool, args).collect { event ->
+                when (event) {
+                    is ExecutionEvent.Progress -> {
+                        val nowMs = SystemClock.elapsedRealtime()
+                        // Throttle rapid stdout bursts to ~15fps state updates while spring animation interpolates smoothly at 60/120fps
+                        if (nowMs - lastProgressUiMs >= 65L || event.percent == 0 || event.percent >= 100) {
+                            lastProgressUiMs = nowMs
+                            updateJob(jobId) { it.copy(progress = event.percent) }
+                        }
+                        if (nowMs - lastNotifUpdateMs >= 400L || event.percent >= 100) {
+                            lastNotifUpdateMs = nowMs
+                            runCatching {
+                                ctx.startService(
+                                    Intent(ctx, MkvJobService::class.java).apply {
+                                        action = MkvJobService.ACTION_UPDATE
+                                        putExtra(MkvJobService.EXTRA_TITLE, title)
+                                        putExtra(MkvJobService.EXTRA_PROGRESS, event.percent)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    is ExecutionEvent.LogLine -> {
+                        if (logBuffer.size >= 80) logBuffer.removeFirst()
+                        logBuffer.addLast(event.line)
+                    }
+                    is ExecutionEvent.Completed -> {
+                        val elapsedMs = (SystemClock.elapsedRealtime() - jobStartMs).coerceAtLeast(100L)
+                        val nextStatus = if (event.exitCode == 0) JobStatus.COMPLETED else JobStatus.FAILED
+                        val finalLogs = if (event.exitCode == 0) {
+                            logBuffer.toList()
+                        } else {
+                            logBuffer.toList() + "Exited with code ${event.exitCode}"
+                        }
+                        val measuredOutBytes = if (event.exitCode == 0 && !outputPath.isNullOrBlank()) {
+                            withContext(Dispatchers.IO) {
+                                val f = File(outputPath)
+                                if (f.isDirectory) f.listFiles()?.sumOf { it.length() } ?: 0L else f.length()
+                            }
+                        } else 0L
+
+                        if (event.exitCode == 0 && overwriteTarget != null && !outputPath.isNullOrBlank()) {
+                            if (overwriteTarget.isInPlaceAlready) {
+                                updateJob(jobId) {
+                                    it.copy(
+                                        status = JobStatus.COMPLETED,
+                                        progress = 100,
+                                        logs = finalLogs,
+                                        saveStatus = JobSaveStatus.SAVED,
+                                        saveProgress = 100,
+                                        saveEtaSeconds = null,
+                                        savedCount = 1,
+                                        durationMs = elapsedMs,
+                                        outputSizeBytes = measuredOutBytes
+                                    )
+                                }
+                                _uiState.update { s ->
+                                    if (s.activeFilePath == outputPath && measuredOutBytes > 0L) {
+                                        s.copy(
+                                            fileSizeBytes = measuredOutBytes,
+                                            originalSegmentTitle = s.segmentTitle,
+                                            originalDateUtc = s.dateUtc,
+                                            originalTrackHeaders = s.tracks.associate { tr ->
+                                                tr.id to TrackHeaderSnapshot(tr.name, tr.language, tr.defaultTrack, tr.forcedTrack, tr.commentaryFlag, tr.hearingImpairedFlag)
+                                            },
+                                            statusMessage = "Original file overwritten in-place"
+                                        )
+                                    } else {
+                                        s.copy(statusMessage = "Original file overwritten in-place")
+                                    }
+                                }
+                                refreshAvailableStorage()
+                                stopJobServiceIfIdle()
+                            } else {
+                                // Transition into automatic safe overwrite phase while keeping foreground notification alive
+                                updateJob(jobId) {
+                                    it.copy(
+                                        status = JobStatus.COMPLETED,
+                                        progress = 100,
+                                        logs = finalLogs,
+                                        saveStatus = JobSaveStatus.SAVING,
+                                        saveProgress = 0,
+                                        saveEtaSeconds = null,
+                                        durationMs = elapsedMs,
+                                        outputSizeBytes = measuredOutBytes
+                                    )
+                                }
+                                val overwriteResult = storage.overwriteOriginalFile(
+                                    sourceFile = File(outputPath),
+                                    originalDirectPath = overwriteTarget.directPath,
+                                    originalUriString = overwriteTarget.uriString,
+                                    onProgress = { pct, etaSec ->
+                                        updateJob(jobId) {
+                                            it.copy(
+                                                saveStatus = JobSaveStatus.SAVING,
+                                                saveProgress = pct,
+                                                saveEtaSeconds = etaSec
+                                            )
+                                        }
+                                    }
+                                )
+                                overwriteResult.onSuccess { writtenBytes ->
+                                    val totalElapsedMs = (SystemClock.elapsedRealtime() - jobStartMs).coerceAtLeast(100L)
+                                    updateJob(jobId) {
+                                        it.copy(
+                                            saveStatus = JobSaveStatus.SAVED,
+                                            saveProgress = 100,
+                                            saveEtaSeconds = null,
+                                            savedCount = 1,
+                                            durationMs = totalElapsedMs,
+                                            outputSizeBytes = if (writtenBytes > 0L) writtenBytes else it.outputSizeBytes
+                                        )
+                                    }
+                                    // Sync staged copy if needed & immediately delete temp output so disk usage never grows
+                                    val srcFile = File(outputPath)
+                                    if (!overwriteTarget.stagedPathToSync.isNullOrBlank() &&
+                                        outputPath != overwriteTarget.stagedPathToSync
+                                    ) {
+                                        storage.replaceStagedFileAndDeleteSource(srcFile, overwriteTarget.stagedPathToSync)
+                                    } else if (outputPath != overwriteTarget.directPath &&
+                                        outputPath != overwriteTarget.stagedPathToSync
+                                    ) {
+                                        val protectedNow = activeProtectedPaths(_uiState.value)
+                                        withContext(Dispatchers.IO) {
+                                            storage.deleteSavedOutputIfInternal(outputPath, protectedNow)
+                                        }
+                                    }
+                                    _uiState.update { s ->
+                                        val isSameContainer = (overwriteTarget.uriString != null && s.activeFileUri == overwriteTarget.uriString) ||
+                                            (overwriteTarget.directPath != null && s.activeFilePath == overwriteTarget.directPath)
+                                        if (isSameContainer && writtenBytes > 0L) {
+                                            s.copy(
+                                                fileSizeBytes = writtenBytes,
+                                                originalSegmentTitle = s.segmentTitle,
+                                                originalDateUtc = s.dateUtc,
+                                                originalTrackHeaders = s.tracks.associate { tr ->
+                                                    tr.id to TrackHeaderSnapshot(tr.name, tr.language, tr.defaultTrack, tr.forcedTrack, tr.commentaryFlag, tr.hearingImpairedFlag)
+                                                },
+                                                statusMessage = "Original file overwritten (${formatCompactBytes(writtenBytes)})"
+                                            )
+                                        } else {
+                                            s.copy(statusMessage = "Original file overwritten")
+                                        }
+                                    }
+                                }.onFailure { err ->
+                                    // Keep the completed temp output file intact so the user can tap to save a copy safely!
+                                    updateJob(jobId) {
+                                        it.copy(
+                                            saveStatus = JobSaveStatus.FAILED,
+                                            saveProgress = 0,
+                                            saveEtaSeconds = null,
+                                            logs = it.logs + "Overwrite blocked: ${err.message ?: "Write permission denied"}"
+                                        )
+                                    }
+                                    _uiState.update {
+                                        it.copy(
+                                            errorMessage = err.message
+                                                ?: "Android blocked direct overwrite. Tap the job card to save a copy to a folder instead."
+                                        )
+                                    }
+                                }
+                                refreshAvailableStorage()
+                                stopJobServiceIfIdle()
+                            }
+                        } else {
+                            updateJob(jobId) {
+                                it.copy(
+                                    status = nextStatus,
+                                    progress = if (event.exitCode == 0) 100 else it.progress,
+                                    logs = finalLogs,
+                                    durationMs = elapsedMs,
+                                    outputSizeBytes = measuredOutBytes
+                                )
+                            }
+                            // Immediately clean up incomplete temp output if an overwrite job failed
+                            if (event.exitCode != 0 && overwriteTarget != null && !outputPath.isNullOrBlank() &&
+                                File(outputPath).name.startsWith(".tmp_overwrite_")
+                            ) {
+                                withContext(Dispatchers.IO) {
+                                    storage.deleteSavedOutputIfInternal(outputPath, activeProtectedPaths(_uiState.value))
+                                }
+                            }
+                            refreshAvailableStorage()
+                            stopJobServiceIfIdle()
+                        }
+                    }
+                    is ExecutionEvent.Failed -> {
+                        val elapsedMs = (SystemClock.elapsedRealtime() - jobStartMs).coerceAtLeast(100L)
+                        val finalLogs = logBuffer.toList() + "Error: ${event.error}"
+                        updateJob(jobId) {
+                            it.copy(status = JobStatus.FAILED, logs = finalLogs, durationMs = elapsedMs)
+                        }
+                        if (overwriteTarget != null && !outputPath.isNullOrBlank() &&
+                            File(outputPath).name.startsWith(".tmp_overwrite_")
+                        ) {
+                            withContext(Dispatchers.IO) {
+                                storage.deleteSavedOutputIfInternal(outputPath, activeProtectedPaths(_uiState.value))
+                            }
+                        }
+                        refreshAvailableStorage()
+                        stopJobServiceIfIdle()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun updateJob(jobId: String, transform: (MkvJobRecord) -> MkvJobRecord) {
+        _uiState.update { state ->
+            state.copy(jobs = state.jobs.map { if (it.id == jobId) transform(it) else it })
+        }
+    }
+}

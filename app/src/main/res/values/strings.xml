@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MKV Studio</string>
+    <string name="channel_jobs_name">MKVToolNix Jobs</string>
+    <string name="channel_jobs_desc">Progress notifications for active muxing, extraction, and header edits.</string>
+</resources>
