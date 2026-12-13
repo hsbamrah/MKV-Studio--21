@@ -1,19 +1,25 @@
 package com.mkvstudio.android
 
+import android.app.Activity
+import android.content.ClipDescription
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.expandVertically
@@ -22,9 +28,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -32,17 +40,23 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
+import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
+import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.mimeTypes
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mkvstudio.android.data.model.AdvancedMkvSettings
 import com.mkvstudio.android.data.model.AppAccentPalette
+import com.mkvstudio.android.data.model.AppContrastLevel
 import com.mkvstudio.android.data.model.AppThemeMode
 import com.mkvstudio.android.data.model.JobStatus
 import com.mkvstudio.android.data.model.MkvTool
@@ -61,6 +76,8 @@ import com.mkvstudio.android.ui.theme.MkvStudioTheme
 import com.mkvstudio.android.ui.theme.StudioMonoFont
 import com.mkvstudio.android.viewmodel.MkvStudioUiState
 import com.mkvstudio.android.viewmodel.MkvStudioViewModel
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
 
 enum class StudioDestination(val label: String) {
     MUX("Mux"),
@@ -83,6 +100,19 @@ private data class ChangelogRelease(
 
 private val APP_CHANGELOG = listOf(
     ChangelogRelease(
+        version = "v1.7.0",
+        title = "Android 17 (API 37) & Material 3 Expressive 1.5 Edition",
+        highlights = listOf(
+            "Upgraded build stack to Android 17 (compileSdk 37 / targetSdk 37), AGP 9.1.1, Gradle 9.3.1, Kotlin 2.2.10 & Compose Material 3 1.5.0",
+            "Official MaterialExpressiveTheme (MotionScheme.expressive), MediumFlexibleTopAppBar, HorizontalFloatingToolbar, LinearWavyProgressIndicator, ContainedLoadingIndicator & MaterialShapes polygons",
+            "Android 16/17 Live Updates promoted progress notifications (NotificationCompat.ProgressStyle) for active mux/extract/patch jobs",
+            "Full Predictive Back gesture choreography, System Photo Picker for Cover Art & Multi-Window Drag-and-Drop MKV/track input",
+            "Adaptive WindowSizeClass layouts: Phone Floating Pill Dock, Foldable/Landscape NavigationRail & Tablet Two-Pane Master-Detail",
+            "Dynamic Contrast levels (System, Standard, Medium, High), Android 17 semantic haptics, pill-to-squircle morphing CTA & checkmark-morphing switches",
+            "16 KB ELF page-size & zero-TEXTREL native binary compliance checks for Android 15-17 devices"
+        )
+    ),
+    ChangelogRelease(
         version = "v1.6.0",
         title = "Zero-Copy In-Place Suite, Direct Storage & Pro Settings",
         highlights = listOf(
@@ -100,7 +130,7 @@ private val APP_CHANGELOG = listOf(
             "Replaced raw JSON dump with Structured Container Inspection (Container, Streams, Attachments & Chapters) + live search",
             "Replaced oversized red remove-input circle with a sleek compact 24dp close button",
             "Removed extra chevron dropdown arrow from the floating primary action button above the navigation bar",
-            "Completed Material 3 Expressive APK parity: translucent overlay action docks, spring press-scale feedback, primaryContainer connected pills, unobscured Tri-Tone swatches, 28dp drag handles & pill snackbars"
+            "Completed Material 3 Expressive APK parity: crisp overlay action docks, spring press-scale feedback, primaryContainer connected pills, unobscured Tri-Tone swatches & 28dp drag handles"
         )
     ),
     ChangelogRelease(
@@ -130,7 +160,6 @@ private val APP_CHANGELOG = listOf(
         highlights = listOf(
             "Expressive spring physics across tabs, accordions, button groups & predictive back",
             "Detached Floating Pill Navigation Bar hovering above gesture bar with auto-IME hide",
-            "Expressive SplitButtons on Mux, Headers & Chapters for 1-tap Overwrite vs Save Copy",
             "Connected morphing Button Groups on Track Filters, Edit Tabs & Settings Theme",
             "Animated Wavy Progress indicators on active Jobs & file imports + Shape-Morphing loaders",
             "Android 16 Segmented Card Stacks with 22dp outer / 5dp inner corner geometry",
@@ -189,18 +218,25 @@ class MainActivity : ComponentActivity() {
 
     private val studioViewModel: MkvStudioViewModel by viewModels()
 
+    @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handleIncomingIntent(intent)
         setContent {
             val state by studioViewModel.uiState.collectAsStateWithLifecycle()
+            val windowSizeClass = calculateWindowSizeClass(this)
             MkvStudioTheme(
                 themeMode = state.themeMode,
                 accentPalette = state.accentPalette,
+                contrastLevel = state.contrastLevel,
                 hapticsEnabled = state.hapticsEnabled
             ) {
-                MkvStudioRoot(vm = studioViewModel, state = state)
+                MkvStudioRoot(
+                    vm = studioViewModel,
+                    state = state,
+                    windowWidthSizeClass = windowSizeClass.widthSizeClass
+                )
             }
         }
     }
@@ -224,10 +260,22 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(
+    ExperimentalMaterial3Api::class,
+    ExperimentalMaterial3ExpressiveApi::class,
+    ExperimentalLayoutApi::class,
+    ExperimentalSharedTransitionApi::class,
+    ExperimentalFoundationApi::class
+)
 @Composable
-fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
+fun MkvStudioRoot(
+    vm: MkvStudioViewModel,
+    state: MkvStudioUiState,
+    windowWidthSizeClass: WindowWidthSizeClass = WindowWidthSizeClass.Compact
+) {
     val context = LocalContext.current
+    val activity = context as? Activity
+    val fireHaptic = rememberStudioHaptic()
     var currentTab by remember { mutableStateOf(StudioDestination.MUX) }
     var editSubTab by remember { mutableStateOf(EditSubTab.HEADERS) }
     var pendingTrackType by remember { mutableStateOf<String?>(null) }
@@ -235,6 +283,30 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
     var pendingExportPath by remember { mutableStateOf<String?>(null) }
     var pendingReplaceAttachmentId by remember { mutableStateOf<Int?>(null) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
+    var isDragTargetActive by remember { mutableStateOf(false) }
+
+    // Android 17 Predictive Back Gesture Choreography:
+    // Edit -> Chapters swipes smoothly back to Headers; secondary tabs swipe smoothly back to Mux.
+    val canPredictiveBackToHeaders = currentTab == StudioDestination.EDIT && editSubTab == EditSubTab.CHAPTERS
+    val canPredictiveBackToMux = currentTab != StudioDestination.MUX && !canPredictiveBackToHeaders
+
+    PredictiveBackHandler(enabled = canPredictiveBackToHeaders || canPredictiveBackToMux) { progressFlow ->
+        try {
+            progressFlow.collect { backEvent ->
+                predictiveBackProgress = backEvent.progress.coerceIn(0f, 1f)
+            }
+            fireHaptic(StudioHaptic.GESTURE_THRESHOLD_ACTIVATE)
+            if (canPredictiveBackToHeaders) {
+                editSubTab = EditSubTab.HEADERS
+            } else {
+                currentTab = StudioDestination.MUX
+            }
+            predictiveBackProgress = 0f
+        } catch (_: CancellationException) {
+            predictiveBackProgress = 0f
+        }
+    }
 
     val openAllFilesAccessSettings = remember(context) {
         {
@@ -261,23 +333,8 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
     val headersListState = rememberLazyListState()
     val chaptersListState = rememberLazyListState()
     val inspectScrollState = rememberScrollState()
+    val detailInspectScrollState = rememberScrollState()
     val jobsListState = rememberLazyListState()
-
-    val isScrolled by remember(currentTab, editSubTab) {
-        derivedStateOf {
-            when (currentTab) {
-                StudioDestination.MUX -> muxListState.canScrollBackward
-                StudioDestination.EXTRACT -> extractListState.canScrollBackward
-                StudioDestination.EDIT -> if (editSubTab == EditSubTab.HEADERS) {
-                    headersListState.canScrollBackward
-                } else {
-                    chaptersListState.canScrollBackward
-                }
-                StudioDestination.INSPECT -> inspectScrollState.value > 0
-                StudioDestination.JOBS -> jobsListState.canScrollBackward
-            }
-        }
-    }
 
     val openContainerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -298,12 +355,13 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
         contract = ActivityResultContracts.OpenDocument()
     ) { uri -> uri?.let { vm.addExternalAttachment(it) } }
 
+    // Android System Photo Picker for Cover Art (privacy-preserving, zero storage permission)
     val addCoverLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
+        contract = ActivityResultContracts.PickVisualMedia()
     ) { uri -> uri?.let { vm.addCoverArt(it) } }
 
     val addPropEditCoverLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
+        contract = ActivityResultContracts.PickVisualMedia()
     ) { uri -> uri?.let { vm.addPropEditCoverArt(it) } }
 
     val addPropEditAttachmentLauncher = rememberLauncherForActivityResult(
@@ -345,543 +403,766 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
         vm.estimateMuxOutputBytes(state)
     }
 
+    // Multi-Window Drag-and-Drop MKV / Track / Cover Art Target (Android 17 Desktop & Split-Screen)
+    val activeFileLoaded by rememberUpdatedState(state.activeFilePath != null)
+    val dragAndDropTarget = remember(activity) {
+        object : DragAndDropTarget {
+            override fun onEntered(event: DragAndDropEvent) {
+                isDragTargetActive = true
+            }
+
+            override fun onExited(event: DragAndDropEvent) {
+                isDragTargetActive = false
+            }
+
+            override fun onEnded(event: DragAndDropEvent) {
+                isDragTargetActive = false
+            }
+
+            override fun onDrop(event: DragAndDropEvent): Boolean {
+                isDragTargetActive = false
+                val androidEvent = event.toAndroidDragEvent()
+                val clipData = androidEvent.clipData ?: return false
+                if (clipData.itemCount <= 0) return false
+                val uri = clipData.getItemAt(0)?.uri ?: return false
+                runCatching { activity?.requestDragAndDropPermissions(androidEvent) }
+                val mime = context.contentResolver.getType(uri)?.lowercase(Locale.US).orEmpty()
+                val pathLower = uri.toString().lowercase(Locale.US)
+                fireHaptic(StudioHaptic.CONFIRM)
+                when {
+                    activeFileLoaded && (mime.startsWith("image/") ||
+                        pathLower.endsWith(".jpg") || pathLower.endsWith(".jpeg") ||
+                        pathLower.endsWith(".png") || pathLower.endsWith(".webp")) -> {
+                        vm.addCoverArt(uri)
+                    }
+                    activeFileLoaded && (mime.startsWith("audio/") ||
+                        mime.startsWith("text/") ||
+                        pathLower.endsWith(".srt") || pathLower.endsWith(".ass") ||
+                        pathLower.endsWith(".ssa") || pathLower.endsWith(".vtt") ||
+                        pathLower.endsWith(".sup") || pathLower.endsWith(".aac") ||
+                        pathLower.endsWith(".ac3") || pathLower.endsWith(".flac") ||
+                        pathLower.endsWith(".opus") || pathLower.endsWith(".dts")) -> {
+                        vm.addExternalTrack(uri, null)
+                    }
+                    else -> {
+                        vm.loadPrimaryContainer(uri)
+                    }
+                }
+                return true
+            }
+        }
+    }
+
     val cs = MaterialTheme.colorScheme
     val runningJobs = state.jobs.count { it.status == JobStatus.RUNNING }
     val imeVisible = WindowInsets.isImeVisible
-    val topBarBg by animateColorAsState(
-        targetValue = if (isScrolled) cs.surfaceContainerLow else cs.surface,
-        animationSpec = ExpressiveMotion.defaultEffects(),
-        label = "TopBarBg"
-    )
-    val topBarVerticalPad by animateDpAsState(
-        targetValue = if (isScrolled) 8.dp else 12.dp,
-        animationSpec = ExpressiveMotion.fastSpatial(),
-        label = "TopBarPad"
-    )
+    val useNavigationRail = windowWidthSizeClass != WindowWidthSizeClass.Compact
+    val showTabletInspectorPane = windowWidthSizeClass == WindowWidthSizeClass.Expanded &&
+        state.activeFilePath != null &&
+        currentTab != StudioDestination.INSPECT
+    val topBarScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
-    Scaffold(
-        containerColor = cs.surface,
-        topBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(topBarBg)
-                    .statusBarsPadding()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = topBarVerticalPad),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    StudioLogoMark(size = 30.dp)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "MKV Studio",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = cs.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (state.activeFilePath != null) state.activeFileName else "Matroska Toolkit · ARM64",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .dragAndDropTarget(
+                shouldStartDragAndDrop = { event ->
+                    val mimes = event.mimeTypes()
+                    mimes.isEmpty() || mimes.any { m ->
+                        m.startsWith("video/") ||
+                            m.startsWith("audio/") ||
+                            m.startsWith("image/") ||
+                            m.startsWith("text/") ||
+                            m == "application/x-matroska" ||
+                            m == "application/octet-stream" ||
+                            m == ClipDescription.MIMETYPE_TEXT_URILIST ||
+                            m == "*/*"
                     }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(cs.surfaceContainerHigh)
-                                .border(1.dp, cardHairlineColor(), CircleShape)
-                                .expressivePressClickable(pressedScale = 0.92f) {
-                                    vm.refreshAvailableStorage()
-                                    showSettingsSheet = true
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = StudioIcons.Settings,
-                                contentDescription = "Settings",
-                                tint = cs.onSurfaceVariant,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-                        Row(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(cs.secondaryContainer)
-                                .expressivePressClickable(pressedScale = 0.94f) {
-                                    openContainerLauncher.launch(arrayOf("*/*"))
-                                }
-                                .padding(horizontal = 13.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = StudioIcons.FolderOpen,
-                                contentDescription = "Open MKV",
-                                tint = cs.onSecondaryContainer,
-                                modifier = Modifier.size(15.dp)
-                            )
+                },
+                target = dragAndDropTarget
+            )
+    ) {
+        Scaffold(
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(topBarScrollBehavior.nestedScrollConnection),
+            containerColor = cs.surface,
+            topBar = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    MediumFlexibleTopAppBar(
+                        title = {
                             Text(
-                                text = "Open",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = cs.onSecondaryContainer,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-
-                // Material 3 Expressive Wavy Import Progress + Morphing Loader while staging/probing
-                if (state.isLoadingFile) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            ExpressiveMorphingLoader(
-                                size = 20.dp,
-                                containerColor = cs.primaryContainer,
-                                contentColor = cs.primary
-                            )
-                            Text(
-                                text = state.statusMessage ?: "Opening Matroska container...",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = cs.primary,
+                                text = "MKV Studio",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                        }
-                        ExpressiveWavyProgressIndicator(
-                            progress = state.loadProgress?.let { it.coerceIn(0, 100) / 100f },
-                            color = cs.primary,
-                            trackColor = cs.surfaceContainerHigh
-                        )
-                    }
-                }
-
-                // Integrated Inline Error & Low-Battery Alert Banners (zero pop-up toasts!)
-                AnimatedVisibility(
-                    visible = !state.errorMessage.isNullOrBlank(),
-                    enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
-                    exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
-                ) {
-                    state.errorMessage?.let { errText ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 14.dp, end = 14.dp, bottom = 8.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(cs.errorContainer)
-                                .border(1.dp, cs.error.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = StudioIcons.Warning,
-                                contentDescription = "Error",
-                                tint = cs.onErrorContainer,
-                                modifier = Modifier.size(16.dp)
-                            )
+                        },
+                        subtitle = {
                             Text(
-                                text = errText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onErrorContainer,
-                                modifier = Modifier.weight(1f)
+                                text = if (state.activeFilePath != null) {
+                                    state.activeFileName
+                                } else {
+                                    "Matroska Toolkit · ARM64 · API 37"
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Box(
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .background(cs.error.copy(alpha = 0.16f))
-                                    .expressivePressClickable(pressedScale = 0.88f) { vm.dismissError() },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = StudioIcons.Close,
-                                    contentDescription = "Dismiss error",
-                                    tint = cs.onErrorContainer,
-                                    modifier = Modifier.size(13.dp)
-                                )
+                        },
+                        navigationIcon = {
+                            Box(modifier = Modifier.padding(start = 12.dp, end = 6.dp)) {
+                                StudioLogoMark(size = 30.dp)
                             }
-                        }
-                    }
-                }
-
-                AnimatedVisibility(
-                    visible = !state.lowBatteryWarning.isNullOrBlank(),
-                    enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
-                    exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
-                ) {
-                    state.lowBatteryWarning?.let { warnText ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 14.dp, end = 14.dp, bottom = 8.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(cs.tertiaryContainer)
-                                .border(1.dp, cs.tertiary.copy(alpha = 0.3f), RoundedCornerShape(16.dp))
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = StudioIcons.Warning,
-                                contentDescription = "Low Battery",
-                                tint = cs.onTertiaryContainer,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = warnText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onTertiaryContainer,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(cs.tertiary)
-                                    .expressivePressClickable(pressedScale = 0.92f) {
-                                        vm.bypassLowBatteryAndRun()
-                                        currentTab = StudioDestination.JOBS
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                            ) {
-                                Text(
-                                    text = "Run Anyway",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = cs.onTertiary
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .background(cs.onTertiaryContainer.copy(alpha = 0.12f))
-                                    .expressivePressClickable(pressedScale = 0.88f) { vm.dismissLowBatteryWarning() },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = StudioIcons.Close,
-                                    contentDescription = "Dismiss",
-                                    tint = cs.onTertiaryContainer,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (isScrolled) {
-                    HorizontalDivider(color = cardHairlineColor(), thickness = 1.dp)
-                }
-            }
-        },
-        bottomBar = {
-            if (!imeVisible) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, cs.surface.copy(alpha = 0.90f))
-                            )
-                        )
-                        .navigationBarsPadding()
-                        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .shadow(elevation = 14.dp, shape = CircleShape)
-                            .clip(CircleShape)
-                            .background(cs.surfaceContainerHigh.copy(alpha = 0.95f))
-                            .border(1.dp, cardHairlineColor(), CircleShape)
-                            .padding(horizontal = 6.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        StudioDestination.entries.forEach { dest ->
-                            val active = currentTab == dest
-                            val pillBg by animateColorAsState(
-                                targetValue = if (active) cs.secondaryContainer else Color.Transparent,
-                                animationSpec = ExpressiveMotion.defaultEffects(),
-                                label = "NavPillBg"
-                            )
-                            val iconTint by animateColorAsState(
-                                targetValue = if (active) cs.onSecondaryContainer else cs.onSurfaceVariant,
-                                animationSpec = ExpressiveMotion.defaultEffects(),
-                                label = "NavIconTint"
-                            )
-                            val pillWidth by animateDpAsState(
-                                targetValue = if (active) 56.dp else 44.dp,
-                                animationSpec = ExpressiveMotion.fastSpatial(),
-                                label = "NavPillWidth"
-                            )
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(22.dp))
-                                    .expressivePressClickable(pressedScale = 0.93f) {
-                                        if (currentTab != dest) {
-                                            currentTab = dest
-                                        }
-                                    }
-                                    .padding(vertical = 3.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                        },
+                        actions = {
+                            Row(
+                                modifier = Modifier.padding(end = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .width(pillWidth)
-                                        .height(30.dp)
+                                        .size(36.dp)
                                         .clip(CircleShape)
-                                        .background(pillBg),
+                                        .background(cs.surfaceContainerHigh)
+                                        .border(1.dp, cardHairlineColor(), CircleShape)
+                                        .expressivePressClickable(pressedScale = 0.92f) {
+                                            vm.refreshAvailableStorage()
+                                            showSettingsSheet = true
+                                        },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = destinationIcon(dest),
-                                        contentDescription = dest.label,
-                                        tint = iconTint,
-                                        modifier = Modifier.size(18.dp)
+                                        imageVector = StudioIcons.Settings,
+                                        contentDescription = "Settings",
+                                        tint = cs.onSurfaceVariant,
+                                        modifier = Modifier.size(17.dp)
                                     )
-                                    if (dest == StudioDestination.JOBS && runningJobs > 0) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .offset(x = (-8).dp, y = 2.dp)
-                                                .size(15.dp)
-                                                .clip(CircleShape)
-                                                .background(cs.primary),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = runningJobs.toString(),
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = cs.onPrimary
-                                            )
-                                        }
-                                    }
                                 }
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(cs.secondaryContainer)
+                                        .expressivePressClickable(pressedScale = 0.94f) {
+                                            openContainerLauncher.launch(arrayOf("*/*"))
+                                        }
+                                        .padding(horizontal = 13.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = StudioIcons.FolderOpen,
+                                        contentDescription = "Open MKV",
+                                        tint = cs.onSecondaryContainer,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "Open",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = cs.onSecondaryContainer,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = cs.surface,
+                            scrolledContainerColor = cs.surfaceContainerLow,
+                            titleContentColor = cs.onSurface,
+                            subtitleContentColor = cs.onSurfaceVariant
+                        ),
+                        scrollBehavior = topBarScrollBehavior
+                    )
+
+                    // Material 3 Expressive 1.5 Wavy Import Progress + ContainedLoadingIndicator
+                    if (state.isLoadingFile) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(cs.surface)
+                                .padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                ExpressiveMorphingLoader(
+                                    size = 20.dp,
+                                    containerColor = cs.primaryContainer,
+                                    contentColor = cs.primary
+                                )
                                 Text(
-                                    text = dest.label,
-                                    fontSize = 10.sp,
-                                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
-                                    color = if (active) cs.onSurface else cs.onSurfaceVariant,
+                                    text = state.statusMessage ?: "Opening Matroska container...",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = cs.primary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            ExpressiveWavyProgressIndicator(
+                                progress = state.loadProgress?.let { it.coerceIn(0, 100) / 100f },
+                                color = cs.primary,
+                                trackColor = cs.surfaceContainerHigh
+                            )
+                        }
+                    }
+
+                    // Integrated Inline Error & Low-Battery Alert Banners (zero pop-up toasts!)
+                    AnimatedVisibility(
+                        visible = !state.errorMessage.isNullOrBlank(),
+                        enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
+                        exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
+                    ) {
+                        state.errorMessage?.let { errText ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(cs.surface)
+                                    .padding(start = 14.dp, end = 14.dp, bottom = 8.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(cs.errorContainer)
+                                    .border(1.dp, cs.error.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = StudioIcons.Warning,
+                                    contentDescription = "Error",
+                                    tint = cs.onErrorContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = errText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .background(cs.error.copy(alpha = 0.16f))
+                                        .expressivePressClickable(pressedScale = 0.88f) { vm.dismissError() },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = StudioIcons.Close,
+                                        contentDescription = "Dismiss error",
+                                        tint = cs.onErrorContainer,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = !state.lowBatteryWarning.isNullOrBlank(),
+                        enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
+                        exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
+                    ) {
+                        state.lowBatteryWarning?.let { warnText ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(cs.surface)
+                                    .padding(start = 14.dp, end = 14.dp, bottom = 8.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(cs.tertiaryContainer)
+                                    .border(1.dp, cs.tertiary.copy(alpha = 0.3f), RoundedCornerShape(16.dp))
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = StudioIcons.Warning,
+                                    contentDescription = "Low Battery",
+                                    tint = cs.onTertiaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = warnText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onTertiaryContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(cs.tertiary)
+                                        .expressivePressClickable(pressedScale = 0.92f) {
+                                            vm.bypassLowBatteryAndRun()
+                                            currentTab = StudioDestination.JOBS
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = "Run Anyway",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = cs.onTertiary
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .background(cs.onTertiaryContainer.copy(alpha = 0.12f))
+                                        .expressivePressClickable(pressedScale = 0.88f) { vm.dismissLowBatteryWarning() },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = StudioIcons.Close,
+                                        contentDescription = "Dismiss",
+                                        tint = cs.onTertiaryContainer,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (topBarScrollBehavior.state.collapsedFraction > 0.05f) {
+                        HorizontalDivider(color = cardHairlineColor(), thickness = 1.dp)
+                    }
+                }
+            },
+            bottomBar = {
+                if (!useNavigationRail && !imeVisible) {
+                    // Compact Phone: Crisp Solid Tonal Detached Floating Pill Navigation Dock (zero glass blur)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .shadow(elevation = 10.dp, shape = CircleShape)
+                                .clip(CircleShape)
+                                .background(cs.surfaceContainerHigh)
+                                .border(1.dp, cardHairlineColor(), CircleShape)
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            StudioDestination.entries.forEach { dest ->
+                                val active = currentTab == dest
+                                val pillBg by animateColorAsState(
+                                    targetValue = if (active) cs.secondaryContainer else Color.Transparent,
+                                    animationSpec = ExpressiveMotion.defaultEffects(),
+                                    label = "NavPillBg"
+                                )
+                                val iconTint by animateColorAsState(
+                                    targetValue = if (active) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                                    animationSpec = ExpressiveMotion.defaultEffects(),
+                                    label = "NavIconTint"
+                                )
+                                val pillWidth by animateDpAsState(
+                                    targetValue = if (active) 56.dp else 44.dp,
+                                    animationSpec = ExpressiveMotion.fastSpatial(),
+                                    label = "NavPillWidth"
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(22.dp))
+                                        .expressivePressClickable(pressedScale = 0.93f) {
+                                            if (currentTab != dest) {
+                                                fireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
+                                                currentTab = dest
+                                            }
+                                        }
+                                        .padding(vertical = 3.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(pillWidth)
+                                            .height(30.dp)
+                                            .clip(CircleShape)
+                                            .background(pillBg),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = destinationIcon(dest),
+                                            contentDescription = dest.label,
+                                            tint = iconTint,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        if (dest == StudioDestination.JOBS && runningJobs > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .offset(x = (-8).dp, y = 2.dp)
+                                                    .size(15.dp)
+                                                    .clip(CircleShape)
+                                                    .background(cs.primary),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = runningJobs.toString(),
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = cs.onPrimary
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = dest.label,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
+                                        color = if (active) cs.onSurface else cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
-    ) { padding ->
-        val bottomNavInset = padding.calculateBottomPadding()
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = padding.calculateTopPadding())
-                .imePadding()
-        ) {
-            AnimatedContent(
-                targetState = currentTab,
-                transitionSpec = {
-                    (fadeIn(ExpressiveMotion.defaultEffects()) +
-                        slideInVertically(ExpressiveMotion.fastSpatial()) { it / 32 }) togetherWith
-                        fadeOut(ExpressiveMotion.fastEffects())
-                },
-                label = "ExpressiveTabSwitch"
-            ) { tab ->
-                when (tab) {
-                    StudioDestination.MUX -> MultiplexerScreen(
-                        state = state,
-                        listState = muxListState,
-                        estimatedOutputBytes = estimatedOutputBytes,
-                        bottomNavInset = bottomNavInset,
-                        onOpenFile = { openContainerLauncher.launch(arrayOf("*/*")) },
-                        onOpenRecent = vm::openRecentFile,
-                        onRemoveRecent = vm::removeRecentFile,
-                        onClearInput = vm::clearLoadedInput,
-                        onAddAudio = {
-                            pendingTrackType = "audio"
-                            addTrackLauncher.launch(arrayOf("*/*"))
-                        },
-                        onAddSubtitle = {
-                            pendingTrackType = "subtitles"
-                            addTrackLauncher.launch(arrayOf("*/*"))
-                        },
-                        onAddMediaFile = {
-                            pendingTrackType = null
-                            addTrackLauncher.launch(arrayOf("*/*"))
-                        },
-                        onAppendFile = { appendContainerLauncher.launch(arrayOf("*/*")) },
-                        onRemoveAppendedFile = vm::removeAppendedFile,
-                        onMoveAppendedFile = vm::moveAppendedFile,
-                        onAddAttachment = { addAttachmentLauncher.launch(arrayOf("*/*")) },
-                        onAddCover = { addCoverLauncher.launch(arrayOf("image/*")) },
-                        onToggleAttachment = vm::toggleAttachment,
-                        onRemoveAttachment = vm::removeAttachment,
-                        onSegmentTitleChange = vm::updateSegmentTitle,
-                        onOutputFileNameChange = vm::updateOutputFileName,
-                        onToggleOverwriteOriginal = vm::setOverwriteOriginal,
-                        onUpdateTrack = vm::updateTrackById,
-                        onRemoveTrack = vm::removeTrackById,
-                        onMoveTrack = vm::moveTrackById,
-                        onBulkSelectTracks = vm::bulkSetTrackSelection,
-                        onKeepDefaultTracks = vm::keepDefaultTracksOnly,
-                        onMeasureTrackSize = vm::calculateTrackSize,
-                        onUpdateSplit = vm::updateSplitConfig,
-                        onToggleWebmMode = vm::setMuxWebmMode,
-                        onToggleStripGlobalTags = vm::setMuxStripGlobalTags,
-                        onToggleStripTrackTags = vm::setMuxStripTrackTags,
-                        onToggleGenChaptersOnAppend = vm::setMuxGenerateChaptersOnAppend,
-                        onCustomCliArgsChange = vm::updateCustomMuxCliArgs,
-                        liveCommandPreview = if (state.advancedSettings.proCliModeEnabled) vm.buildLiveMuxCommandPreview(state) else "",
-                        onRefreshStorage = vm::refreshAvailableStorage,
-                        onClearCache = vm::clearTemporaryCache,
-                        onStartMux = {
-                            if (vm.startMuxJob()) {
-                                currentTab = StudioDestination.JOBS
-                            }
+        ) { padding ->
+            val bottomNavInset = if (useNavigationRail) 0.dp else padding.calculateBottomPadding()
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = padding.calculateTopPadding())
+                    .imePadding()
+            ) {
+                // Medium (Foldables/Landscape) & Expanded (Tablets): Expressive NavigationRail
+                if (useNavigationRail) {
+                    NavigationRail(
+                        containerColor = cs.surfaceContainerLow,
+                        contentColor = cs.onSurfaceVariant
+                    ) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        StudioDestination.entries.forEach { dest ->
+                            val active = currentTab == dest
+                            NavigationRailItem(
+                                selected = active,
+                                onClick = {
+                                    if (currentTab != dest) {
+                                        fireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
+                                        currentTab = dest
+                                    }
+                                },
+                                icon = {
+                                    Box {
+                                        Icon(
+                                            imageVector = destinationIcon(dest),
+                                            contentDescription = dest.label,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                        if (dest == StudioDestination.JOBS && runningJobs > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .offset(x = 6.dp, y = (-4).dp)
+                                                    .size(14.dp)
+                                                    .clip(CircleShape)
+                                                    .background(cs.primary),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = runningJobs.toString(),
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = cs.onPrimary
+                                                )
+                                            }
+                                        }
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = dest.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = cs.onSecondaryContainer,
+                                    selectedTextColor = cs.onSurface,
+                                    indicatorColor = cs.secondaryContainer,
+                                    unselectedIconColor = cs.onSurfaceVariant,
+                                    unselectedTextColor = cs.onSurfaceVariant
+                                )
+                            )
                         }
-                    )
-                    StudioDestination.EXTRACT -> ExtractorScreen(
-                        state = state,
-                        listState = extractListState,
-                        bottomNavInset = bottomNavInset,
-                        onOpenFile = { openContainerLauncher.launch(arrayOf("*/*")) },
-                        onMeasureTrackSize = vm::calculateTrackSize,
-                        onExtract = { trackIds, attIds, ch, ogm, tags, cue, ts ->
-                            if (vm.startExtractJob(trackIds, attIds, ch, ogm, tags, cue, ts)) {
-                                currentTab = StudioDestination.JOBS
-                            }
-                        }
-                    )
-                    StudioDestination.EDIT -> Column(modifier = Modifier.fillMaxSize()) {
-                        ExpressiveConnectedButtonGroup(
-                            items = listOf(
-                                "Headers",
-                                if (state.chapters.isNotEmpty()) "Chapters (${state.chapters.size})" else "Chapters"
-                            ),
-                            icons = listOf(StudioIcons.Sliders, StudioIcons.Bookmark),
-                            selectedIndex = if (editSubTab == EditSubTab.HEADERS) 0 else 1,
-                            onSelect = { idx ->
-                                editSubTab = if (idx == 0) EditSubTab.HEADERS else EditSubTab.CHAPTERS
-                            },
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                        )
+                    }
+                    VerticalDivider(color = cardHairlineColor(), thickness = 1.dp)
+                }
 
-                        Crossfade(
-                            targetState = editSubTab,
-                            animationSpec = ExpressiveMotion.defaultEffects(),
-                            modifier = Modifier.weight(1f),
-                            label = "EditSubCrossfade"
-                        ) { sub ->
-                            if (sub == EditSubTab.HEADERS) {
-                                HeaderEditorScreen(
+                // Primary Workspace Pane with Predictive Back Choreography & SharedTransitionLayout
+                Box(
+                    modifier = Modifier
+                        .weight(if (showTabletInspectorPane) 1.35f else 1f)
+                        .fillMaxHeight()
+                        .scale(1f - (predictiveBackProgress * 0.04f))
+                        .offset(x = (predictiveBackProgress * 18f).dp)
+                ) {
+                    SharedTransitionLayout {
+                        AnimatedContent(
+                            targetState = currentTab,
+                            transitionSpec = {
+                                (fadeIn(ExpressiveMotion.defaultEffects()) +
+                                    slideInVertically(ExpressiveMotion.fastSpatial()) { it / 32 }) togetherWith
+                                    fadeOut(ExpressiveMotion.fastEffects())
+                            },
+                            label = "ExpressiveTabSwitch"
+                        ) { tab ->
+                            when (tab) {
+                                StudioDestination.MUX -> MultiplexerScreen(
                                     state = state,
-                                    listState = headersListState,
+                                    listState = muxListState,
+                                    estimatedOutputBytes = estimatedOutputBytes,
                                     bottomNavInset = bottomNavInset,
                                     onOpenFile = { openContainerLauncher.launch(arrayOf("*/*")) },
-                                    onEnableDirectStorage = openAllFilesAccessSettings,
-                                    onTitleChange = vm::updateSegmentTitle,
-                                    onDateChange = vm::updateDateUtc,
-                                    onSegmentUidChange = vm::updateSegmentUid,
-                                    onPrevUidChange = vm::updatePrevSegmentUid,
-                                    onNextUidChange = vm::updateNextSegmentUid,
+                                    onOpenRecent = vm::openRecentFile,
+                                    onRemoveRecent = vm::removeRecentFile,
+                                    onClearInput = vm::clearLoadedInput,
+                                    onAddAudio = {
+                                        pendingTrackType = "audio"
+                                        addTrackLauncher.launch(arrayOf("*/*"))
+                                    },
+                                    onAddSubtitle = {
+                                        pendingTrackType = "subtitles"
+                                        addTrackLauncher.launch(arrayOf("*/*"))
+                                    },
+                                    onAddMediaFile = {
+                                        pendingTrackType = null
+                                        addTrackLauncher.launch(arrayOf("*/*"))
+                                    },
+                                    onAppendFile = { appendContainerLauncher.launch(arrayOf("*/*")) },
+                                    onRemoveAppendedFile = vm::removeAppendedFile,
+                                    onMoveAppendedFile = vm::moveAppendedFile,
+                                    onAddAttachment = { addAttachmentLauncher.launch(arrayOf("*/*")) },
+                                    onAddCover = {
+                                        addCoverLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    onToggleAttachment = vm::toggleAttachment,
+                                    onRemoveAttachment = vm::removeAttachment,
+                                    onSegmentTitleChange = vm::updateSegmentTitle,
+                                    onOutputFileNameChange = vm::updateOutputFileName,
                                     onToggleOverwriteOriginal = vm::setOverwriteOriginal,
                                     onUpdateTrack = vm::updateTrackById,
-                                    onAddCoverInPlace = { addPropEditCoverLauncher.launch(arrayOf("image/*")) },
-                                    onAddAttachmentInPlace = { addPropEditAttachmentLauncher.launch(arrayOf("*/*")) },
-                                    onReplaceAttachmentInPlace = { attId ->
-                                        pendingReplaceAttachmentId = attId
-                                        replacePropEditAttachmentLauncher.launch(arrayOf("*/*"))
-                                    },
-                                    onRenameAttachmentInPlace = vm::renamePropEditAttachment,
-                                    onRemovePendingAttachmentOp = vm::removePendingPropEditAttachmentOp,
-                                    onToggleDeleteAttachment = vm::toggleDeleteAttachmentOnPropEdit,
-                                    onSetTrackStatsAction = vm::setTrackStatsAction,
-                                    onUpdateGlobalTags = vm::updateGlobalTagFields,
-                                    onToggleRemoveChapters = vm::toggleRemoveChaptersOnPropEdit,
-                                    onToggleRemoveTags = vm::toggleRemoveTagsOnPropEdit,
-                                    onCustomCliArgsChange = vm::updateCustomPropEditCliArgs,
-                                    liveCommandPreview = if (state.advancedSettings.proCliModeEnabled) vm.buildLivePropEditCommandPreview(state) else "",
-                                    onApplyInPlace = {
-                                        vm.applyHeaderEditsInPlace()
-                                        currentTab = StudioDestination.JOBS
+                                    onRemoveTrack = vm::removeTrackById,
+                                    onMoveTrack = vm::moveTrackById,
+                                    onBulkSelectTracks = vm::bulkSetTrackSelection,
+                                    onKeepDefaultTracks = vm::keepDefaultTracksOnly,
+                                    onMeasureTrackSize = vm::calculateTrackSize,
+                                    onUpdateSplit = vm::updateSplitConfig,
+                                    onToggleWebmMode = vm::setMuxWebmMode,
+                                    onToggleStripGlobalTags = vm::setMuxStripGlobalTags,
+                                    onToggleStripTrackTags = vm::setMuxStripTrackTags,
+                                    onToggleGenChaptersOnAppend = vm::setMuxGenerateChaptersOnAppend,
+                                    onCustomCliArgsChange = vm::updateCustomMuxCliArgs,
+                                    liveCommandPreview = if (state.advancedSettings.proCliModeEnabled) vm.buildLiveMuxCommandPreview(state) else "",
+                                    onRefreshStorage = vm::refreshAvailableStorage,
+                                    onClearCache = vm::clearTemporaryCache,
+                                    onStartMux = {
+                                        if (vm.startMuxJob()) {
+                                            currentTab = StudioDestination.JOBS
+                                        }
                                     }
                                 )
-                            } else {
-                                ChapterEditorScreen(
+                                StudioDestination.EXTRACT -> ExtractorScreen(
                                     state = state,
-                                    listState = chaptersListState,
+                                    listState = extractListState,
                                     bottomNavInset = bottomNavInset,
                                     onOpenFile = { openContainerLauncher.launch(arrayOf("*/*")) },
-                                    onEnableDirectStorage = openAllFilesAccessSettings,
-                                    onAddChapter = vm::addChapter,
-                                    onImportChapters = { importChaptersLauncher.launch(arrayOf("*/*")) },
-                                    onImportTimestampsText = vm::importChaptersFromText,
-                                    onRemoveChapter = vm::removeChapter,
-                                    onToggleOverwriteOriginal = vm::setOverwriteOriginal,
-                                    onWriteChapters = {
-                                        vm.applyChaptersOnly()
-                                        currentTab = StudioDestination.JOBS
+                                    onMeasureTrackSize = vm::calculateTrackSize,
+                                    onExtract = { trackIds, attIds, ch, ogm, tags, cue, ts ->
+                                        if (vm.startExtractJob(trackIds, attIds, ch, ogm, tags, cue, ts)) {
+                                            currentTab = StudioDestination.JOBS
+                                        }
+                                    }
+                                )
+                                StudioDestination.EDIT -> Column(modifier = Modifier.fillMaxSize()) {
+                                    ExpressiveConnectedButtonGroup(
+                                        items = listOf(
+                                            "Headers",
+                                            if (state.chapters.isNotEmpty()) "Chapters (${state.chapters.size})" else "Chapters"
+                                        ),
+                                        icons = listOf(StudioIcons.Sliders, StudioIcons.Bookmark),
+                                        selectedIndex = if (editSubTab == EditSubTab.HEADERS) 0 else 1,
+                                        onSelect = { idx ->
+                                            editSubTab = if (idx == 0) EditSubTab.HEADERS else EditSubTab.CHAPTERS
+                                        },
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                    )
+
+                                    Crossfade(
+                                        targetState = editSubTab,
+                                        animationSpec = ExpressiveMotion.defaultEffects(),
+                                        modifier = Modifier.weight(1f),
+                                        label = "EditSubCrossfade"
+                                    ) { sub ->
+                                        if (sub == EditSubTab.HEADERS) {
+                                            HeaderEditorScreen(
+                                                state = state,
+                                                listState = headersListState,
+                                                bottomNavInset = bottomNavInset,
+                                                onOpenFile = { openContainerLauncher.launch(arrayOf("*/*")) },
+                                                onEnableDirectStorage = openAllFilesAccessSettings,
+                                                onTitleChange = vm::updateSegmentTitle,
+                                                onDateChange = vm::updateDateUtc,
+                                                onSegmentUidChange = vm::updateSegmentUid,
+                                                onPrevUidChange = vm::updatePrevSegmentUid,
+                                                onNextUidChange = vm::updateNextSegmentUid,
+                                                onToggleOverwriteOriginal = vm::setOverwriteOriginal,
+                                                onUpdateTrack = vm::updateTrackById,
+                                                onAddCoverInPlace = {
+                                                    addPropEditCoverLauncher.launch(
+                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                    )
+                                                },
+                                                onAddAttachmentInPlace = { addPropEditAttachmentLauncher.launch(arrayOf("*/*")) },
+                                                onReplaceAttachmentInPlace = { attId ->
+                                                    pendingReplaceAttachmentId = attId
+                                                    replacePropEditAttachmentLauncher.launch(arrayOf("*/*"))
+                                                },
+                                                onRenameAttachmentInPlace = vm::renamePropEditAttachment,
+                                                onRemovePendingAttachmentOp = vm::removePendingPropEditAttachmentOp,
+                                                onToggleDeleteAttachment = vm::toggleDeleteAttachmentOnPropEdit,
+                                                onSetTrackStatsAction = vm::setTrackStatsAction,
+                                                onUpdateGlobalTags = vm::updateGlobalTagFields,
+                                                onToggleRemoveChapters = vm::toggleRemoveChaptersOnPropEdit,
+                                                onToggleRemoveTags = vm::toggleRemoveTagsOnPropEdit,
+                                                onCustomCliArgsChange = vm::updateCustomPropEditCliArgs,
+                                                liveCommandPreview = if (state.advancedSettings.proCliModeEnabled) vm.buildLivePropEditCommandPreview(state) else "",
+                                                onApplyInPlace = {
+                                                    vm.applyHeaderEditsInPlace()
+                                                    currentTab = StudioDestination.JOBS
+                                                }
+                                            )
+                                        } else {
+                                            ChapterEditorScreen(
+                                                state = state,
+                                                listState = chaptersListState,
+                                                bottomNavInset = bottomNavInset,
+                                                onOpenFile = { openContainerLauncher.launch(arrayOf("*/*")) },
+                                                onEnableDirectStorage = openAllFilesAccessSettings,
+                                                onAddChapter = vm::addChapter,
+                                                onImportChapters = { importChaptersLauncher.launch(arrayOf("*/*")) },
+                                                onImportTimestampsText = vm::importChaptersFromText,
+                                                onRemoveChapter = vm::removeChapter,
+                                                onToggleOverwriteOriginal = vm::setOverwriteOriginal,
+                                                onWriteChapters = {
+                                                    vm.applyChaptersOnly()
+                                                    currentTab = StudioDestination.JOBS
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                                StudioDestination.INSPECT -> InspectorScreen(
+                                    state = state,
+                                    scrollState = inspectScrollState,
+                                    bottomNavInset = bottomNavInset,
+                                    onOpenFile = { openContainerLauncher.launch(arrayOf("*/*")) }
+                                )
+                                StudioDestination.JOBS -> JobQueueScreen(
+                                    state = state,
+                                    listState = jobsListState,
+                                    bottomNavInset = bottomNavInset,
+                                    onCancel = vm::cancelJob,
+                                    onClearFinished = vm::clearFinishedJobs,
+                                    onSaveToFolder = { jobId, path ->
+                                        pendingExportJobId = jobId
+                                        pendingExportPath = path
+                                        exportFolderLauncher.launch(null)
                                     }
                                 )
                             }
                         }
                     }
-                    StudioDestination.INSPECT -> InspectorScreen(
-                        state = state,
-                        scrollState = inspectScrollState,
-                        bottomNavInset = bottomNavInset,
-                        onOpenFile = { openContainerLauncher.launch(arrayOf("*/*")) }
+                }
+
+                // Expanded Tablet Two-Pane Detail: Live Container Inspector alongside active editor
+                if (showTabletInspectorPane) {
+                    VerticalDivider(color = cardHairlineColor(), thickness = 1.dp)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(cs.surfaceContainerLowest)
+                    ) {
+                        InspectorScreen(
+                            state = state,
+                            scrollState = detailInspectScrollState,
+                            bottomNavInset = 0.dp,
+                            onOpenFile = { openContainerLauncher.launch(arrayOf("*/*")) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Crisp Solid Tonal Multi-Window Drag-and-Drop Overlay (zero backdrop blur)
+        AnimatedVisibility(
+            visible = isDragTargetActive,
+            enter = fadeIn(ExpressiveMotion.fastEffects()),
+            exit = fadeOut(ExpressiveMotion.fastEffects())
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(cs.scrim.copy(alpha = 0.45f))
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth(0.85f)
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(cs.primaryContainer)
+                        .border(2.dp, cs.primary, RoundedCornerShape(28.dp))
+                        .padding(horizontal = 24.dp, vertical = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = StudioIcons.FolderOpen,
+                        contentDescription = null,
+                        tint = cs.onPrimaryContainer,
+                        modifier = Modifier.size(34.dp)
                     )
-                    StudioDestination.JOBS -> JobQueueScreen(
-                        state = state,
-                        listState = jobsListState,
-                        bottomNavInset = bottomNavInset,
-                        onCancel = vm::cancelJob,
-                        onClearFinished = vm::clearFinishedJobs,
-                        onSaveToFolder = { jobId, path ->
-                            pendingExportJobId = jobId
-                            pendingExportPath = path
-                            exportFolderLauncher.launch(null)
-                        }
+                    Text(
+                        text = "Drop to Import into MKV Studio",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = cs.onPrimaryContainer
+                    )
+                    Text(
+                        text = if (state.activeFilePath != null) {
+                            "Drop an MKV/MP4 to open, audio/subtitle to add track, or image for cover art."
+                        } else {
+                            "Drop any MKV, MP4, WebM, or Matroska file to inspect & mux."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onPrimaryContainer
                     )
                 }
             }
         }
     }
 
-    // Settings Bottom Sheet (Appearance + Storage & Guard + Advanced MKVToolNix Settings + Changelog + About)
+    // Settings Bottom Sheet (Appearance + Contrast + Storage & Guard + Advanced MKVToolNix Settings + Changelog + About)
     if (showSettingsSheet) {
         SettingsBottomSheet(
             state = state,
             onDismiss = { showSettingsSheet = false },
             onSelectTheme = vm::setThemeMode,
             onSelectAccent = vm::setAccentPalette,
+            onSelectContrast = vm::setContrastLevel,
             onToggleOverwrite = vm::setOverwriteOriginal,
             onToggleHaptics = vm::setHapticsEnabled,
             onOpenDirectStorageSettings = openAllFilesAccessSettings,
@@ -899,6 +1180,7 @@ private fun SettingsBottomSheet(
     onDismiss: () -> Unit,
     onSelectTheme: (AppThemeMode) -> Unit,
     onSelectAccent: (AppAccentPalette) -> Unit,
+    onSelectContrast: (AppContrastLevel) -> Unit,
     onToggleOverwrite: (Boolean) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onOpenDirectStorageSettings: () -> Unit,
@@ -908,7 +1190,7 @@ private fun SettingsBottomSheet(
 ) {
     val cs = MaterialTheme.colorScheme
     val sp = LocalStreamPalette.current
-    val fireHaptic = rememberExpressiveHaptic()
+    val fireHaptic = rememberStudioHaptic()
     var advancedExpanded by remember { mutableStateOf(false) }
     var changelogExpanded by remember { mutableStateOf(false) }
 
@@ -955,7 +1237,7 @@ private fun SettingsBottomSheet(
                 }
             }
 
-            // 1. Appearance (Theme Mode + Android 16 Tri-Tone Accent Swatches)
+            // 1. Appearance (Theme Mode + Android 17 Contrast Level + Tri-Tone Accent Swatches)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -975,6 +1257,17 @@ private fun SettingsBottomSheet(
                     items = AppThemeMode.entries.map { it.label },
                     selectedIndex = AppThemeMode.entries.indexOf(state.themeMode).coerceAtLeast(0),
                     onSelect = { idx -> onSelectTheme(AppThemeMode.entries[idx]) }
+                )
+
+                Text(
+                    text = "Contrast Level",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant
+                )
+                ExpressiveConnectedButtonGroup(
+                    items = AppContrastLevel.entries.map { it.label },
+                    selectedIndex = AppContrastLevel.entries.indexOf(state.contrastLevel).coerceAtLeast(0),
+                    onSelect = { idx -> onSelectContrast(AppContrastLevel.entries[idx]) }
                 )
 
                 Text(
@@ -1009,7 +1302,7 @@ private fun SettingsBottomSheet(
                                     shape = RoundedCornerShape(16.dp)
                                 )
                                 .clickable {
-                                    fireHaptic()
+                                    fireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
                                     onSelectAccent(palette)
                                 }
                                 .padding(vertical = 9.dp),
@@ -1063,7 +1356,6 @@ private fun SettingsBottomSheet(
                         .background(cs.surfaceContainerLow)
                         .border(1.dp, cardHairlineColor(), RoundedCornerShape(14.dp))
                         .clickable {
-                            fireHaptic()
                             onToggleHaptics(!state.hapticsEnabled)
                         }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1077,18 +1369,14 @@ private fun SettingsBottomSheet(
                             color = cs.onSurface
                         )
                         Text(
-                            text = "Crisp haptic feedback on toggles, filters & track reordering.",
+                            text = "Android 17 semantic haptic feedback on toggles, filters & track reordering.",
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant
                         )
                     }
-                    Switch(
+                    ExpressiveSwitch(
                         checked = state.hapticsEnabled,
-                        onCheckedChange = onToggleHaptics,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = cs.onPrimary,
-                            checkedTrackColor = cs.primary
-                        )
+                        onCheckedChange = onToggleHaptics
                     )
                 }
                 // #33 Direct Storage Access (Zero-Copy All Files Access)
@@ -1099,7 +1387,7 @@ private fun SettingsBottomSheet(
                         .background(cs.surfaceContainerLow)
                         .border(1.dp, cardHairlineColor(), RoundedCornerShape(14.dp))
                         .clickable {
-                            fireHaptic()
+                            fireHaptic(StudioHaptic.CONFIRM)
                             onOpenDirectStorageSettings()
                         }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1155,7 +1443,6 @@ private fun SettingsBottomSheet(
                         .background(cs.surfaceContainerLow)
                         .border(1.dp, cardHairlineColor(), RoundedCornerShape(14.dp))
                         .clickable {
-                            fireHaptic()
                             onToggleLowBatteryGuard(!state.lowBatteryGuardEnabled)
                         }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1174,13 +1461,9 @@ private fun SettingsBottomSheet(
                             color = cs.onSurfaceVariant
                         )
                     }
-                    Switch(
+                    ExpressiveSwitch(
                         checked = state.lowBatteryGuardEnabled,
-                        onCheckedChange = onToggleLowBatteryGuard,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = cs.onPrimary,
-                            checkedTrackColor = cs.primary
-                        )
+                        onCheckedChange = onToggleLowBatteryGuard
                     )
                 }
                 Row(
@@ -1214,7 +1497,7 @@ private fun SettingsBottomSheet(
                             .clip(PillShape12)
                             .background(if (state.cacheUsageBytes > 0L) cs.secondaryContainer else cs.surfaceContainerHigh)
                             .clickable(enabled = state.cacheUsageBytes > 0L) {
-                                fireHaptic()
+                                fireHaptic(StudioHaptic.CONFIRM)
                                 onClearCache()
                             }
                             .padding(horizontal = 12.dp, vertical = 7.dp)
@@ -1287,7 +1570,6 @@ private fun SettingsBottomSheet(
                                 .background(cs.surfaceContainerLow)
                                 .border(1.dp, cardHairlineColor(), shape)
                                 .clickable {
-                                    fireHaptic()
                                     onChange(!checked)
                                 }
                                 .padding(horizontal = 11.dp, vertical = 9.dp),
@@ -1306,13 +1588,9 @@ private fun SettingsBottomSheet(
                                     color = cs.onSurfaceVariant
                                 )
                             }
-                            Switch(
+                            ExpressiveSwitch(
                                 checked = checked,
-                                onCheckedChange = onChange,
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = cs.onPrimary,
-                                    checkedTrackColor = cs.primary
-                                )
+                                onCheckedChange = onChange
                             )
                         }
                     }
@@ -1395,7 +1673,10 @@ private fun SettingsBottomSheet(
                             color = cs.primary
                         )
                     }
-                    MicroChip(label = "arm64-v8a", emphasized = true, monospace = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        MicroChip(label = "API 37", emphasized = true, monospace = true)
+                        MicroChip(label = "arm64-v8a", emphasized = false, monospace = true)
+                    }
                 }
 
                 HorizontalDivider(color = cardHairlineColor(), thickness = 1.dp)

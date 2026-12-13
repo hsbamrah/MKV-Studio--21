@@ -277,6 +277,13 @@ enum class AppAccentPalette(val label: String) {
     AMETHYST("Amethyst")
 }
 
+enum class AppContrastLevel(val label: String) {
+    SYSTEM("System"),
+    STANDARD("Standard"),
+    MEDIUM("Medium"),
+    HIGH("High")
+}
+
 @Immutable
 @Serializable
 data class RecentFileEntry(

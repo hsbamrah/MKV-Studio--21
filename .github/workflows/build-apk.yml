@@ -42,7 +42,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y python3 curl patchelf binutils xz-utils zstd unzip
 
-      - name: Set up Android SDK and Platform 35
+      - name: Set up Android SDK and Platform 37
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "Using Android SDK at: $SDK_ROOT"
@@ -63,15 +63,16 @@ jobs:
           set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
           set -o pipefail
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          SDK_PLATFORM_PKG="platforms;android-37.0"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "$SDK_PLATFORM_PKG" "build-tools;37.0.0"
 
       - name: Extract App Version & Release Metadata
         id: version
         run: |
           APP_VER="$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')"
           APP_CODE="$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')"
-          APP_VER="${APP_VER:-1.6.0}"
-          APP_CODE="${APP_CODE:-9}"
+          APP_VER="${APP_VER:-1.7.0}"
+          APP_CODE="${APP_CODE:-10}"
           echo "APP_VERSION=$APP_VER" >> "$GITHUB_ENV"
           echo "APP_VERSION_CODE=$APP_CODE" >> "$GITHUB_ENV"
           echo "Detected App Version: v$APP_VER (Build $APP_CODE)"
@@ -101,10 +102,10 @@ jobs:
             done
           done
 
-      - name: Set up Gradle 8.11.1
+      - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.11.1'
+          gradle-version: '9.3.1'
 
       - name: Build Debug APK
         if: ${{ github.event.inputs.build_type != 'release' }}

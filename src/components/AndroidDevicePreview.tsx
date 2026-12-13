@@ -80,6 +80,18 @@ const QUICK_LANGS = ['eng', 'jpn', 'hin', 'tam', 'tel', 'spa', 'fre', 'ger', 'ko
 
 const CHANGELOG_ITEMS = [
   {
+    version: 'v1.7.0',
+    title: 'Android 17 (API 37) & Material 3 Expressive 1.5 Edition',
+    bullets: [
+      'Upgraded target & compile SDK to Android 17 (API 37), AGP 9.1.1, Gradle 9.3.1, Kotlin 2.2.10 & Compose Material 3 1.5.0',
+      'Official MaterialExpressiveTheme (MotionScheme.expressive), MediumFlexibleTopAppBar, HorizontalFloatingToolbar, LinearWavyProgressIndicator, ContainedLoadingIndicator & MaterialShapes',
+      'Android 16/17 Live Updates promoted progress notifications (NotificationCompat.ProgressStyle) for active mux/extract/patch jobs',
+      'Full Predictive Back gesture choreography, System Photo Picker for Cover Art & Multi-Window Drag-and-Drop MKV/track input',
+      'Adaptive WindowSizeClass layouts (Floating Pill Dock, Foldable NavigationRail & Tablet Two-Pane Inspector) + Dynamic Contrast (System/Standard/Medium/High)',
+      'Android 17 semantic haptics, pill-to-squircle morphing CTA, checkmark-morphing switches & 16 KB ELF page-size compliance',
+    ],
+  },
+  {
     version: 'v1.6.0',
     title: 'Zero-Copy In-Place Engine, Direct Storage & Advanced Toolkit',
     bullets: [
@@ -425,11 +437,46 @@ const ExpressiveActionPill: React.FC<{
     type="button"
     disabled={disabled}
     onClick={onClick}
-    className="flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[11px] font-extrabold tracking-[-0.01em] shrink-0 cursor-pointer active:scale-95 transition-transform disabled:opacity-40"
+    className="flex items-center gap-1.5 px-3.5 py-2 rounded-full active:rounded-[12px] text-[11px] font-extrabold tracking-[-0.01em] shrink-0 cursor-pointer active:scale-95 transition-all duration-150 disabled:opacity-40"
     style={{ backgroundColor: primaryBg, color: primaryFg }}
   >
     {icon}
     <span>{label}</span>
+  </button>
+);
+
+const ExpressiveSwitchThumb: React.FC<{
+  checked: boolean;
+  onToggle: () => void;
+  primary: string;
+  onPrimary: string;
+  trackOff: string;
+  thumbOff: string;
+  borderOff: string;
+  compact?: boolean;
+}> = ({ checked, onToggle, primary, onPrimary, trackOff, thumbOff, borderOff, compact = false }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    onClick={onToggle}
+    className={`${compact ? 'w-10 h-5.5' : 'w-11 h-6'} rounded-full p-0.5 transition-colors duration-200 cursor-pointer shrink-0 flex items-center`}
+    style={{
+      backgroundColor: checked ? primary : trackOff,
+      border: `1.5px solid ${checked ? primary : borderOff}`,
+    }}
+  >
+    <span
+      className={`${compact ? 'w-4 h-4' : 'w-[18px] h-[18px]'} rounded-full flex items-center justify-center transition-transform duration-200 ${
+        checked ? (compact ? 'translate-x-[17px]' : 'translate-x-[19px]') : 'translate-x-0'
+      }`}
+      style={{
+        backgroundColor: checked ? onPrimary : thumbOff,
+        color: checked ? primary : trackOff,
+      }}
+    >
+      {checked ? <Check className="w-2.5 h-2.5 stroke-[3]" /> : <X className="w-2.5 h-2.5 stroke-[2.8]" />}
+    </span>
   </button>
 );
 
@@ -463,8 +510,8 @@ function parseTsSeconds(ts: string): number {
 
 export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
   appName,
-  versionName = '1.6.0',
-  versionCode = 9,
+  versionName = '1.7.0',
+  versionCode = 10,
   mkvToolNixVersion = '104.0',
   seedTheme,
   darkMode,
@@ -483,7 +530,9 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
   sampleOptions,
 }) => {
   const [localThemeMode, setLocalThemeMode] = useState<'system' | 'dark' | 'oled' | 'light'>('system');
+  const [localContrastLevel, setLocalContrastLevel] = useState<'system' | 'standard' | 'medium' | 'high'>('system');
   const [localAccent, setLocalAccent] = useState<ExpressiveSeedId>(seedTheme);
+  const [isDragOverPhone, setIsDragOverPhone] = useState(false);
 
   useEffect(() => {
     setLocalAccent(seedTheme);
@@ -495,28 +544,49 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
   const palette = EXPRESSIVE_PALETTES[localAccent];
   const baseT = effectiveDark ? palette.dark : palette.light;
   const t = useMemo(() => {
-    if (!effectiveDark) return baseT;
-    if (isOled) {
+    const base = !effectiveDark
+      ? baseT
+      : isOled
+        ? {
+            ...baseT,
+            surface: '#000000',
+            surfaceContainerLow: '#0A0D13',
+            surfaceContainer: '#111620',
+            surfaceContainerHigh: '#19202E',
+            outlineVariant: '#293448',
+          }
+        : {
+            ...baseT,
+            surface: '#0D1117',
+            surfaceContainerLow: '#131923',
+            surfaceContainer: '#19212E',
+            surfaceContainerHigh: '#212B3B',
+            outlineVariant: '#334157',
+          };
+    if (localContrastLevel === 'high') {
       return {
-        ...baseT,
-        surface: '#000000',
-        surfaceContainerLow: '#0A0D13',
-        surfaceContainer: '#111620',
-        surfaceContainerHigh: '#19202E',
-        outlineVariant: '#293448',
+        ...base,
+        onSurface: effectiveDark ? '#FFFFFF' : '#000000',
+        onSurfaceVariant: effectiveDark ? '#E2E8F0' : '#1E293B',
+        outlineVariant: effectiveDark ? '#94A3B8' : '#475569',
       };
     }
-    return {
-      ...baseT,
-      surface: '#0D1117',
-      surfaceContainerLow: '#131923',
-      surfaceContainer: '#19212E',
-      surfaceContainerHigh: '#212B3B',
-      outlineVariant: '#334157',
-    };
-  }, [baseT, effectiveDark, isOled]);
+    if (localContrastLevel === 'medium') {
+      return {
+        ...base,
+        onSurfaceVariant: effectiveDark ? '#CBD5E1' : '#334155',
+        outlineVariant: effectiveDark ? '#64748B' : '#64748B',
+      };
+    }
+    return base;
+  }, [baseT, effectiveDark, isOled, localContrastLevel]);
 
-  const hairline = `${t.outlineVariant}60`;
+  const hairline =
+    localContrastLevel === 'high'
+      ? `${t.outlineVariant}CC`
+      : localContrastLevel === 'medium'
+        ? `${t.outlineVariant}99`
+        : `${t.outlineVariant}60`;
   const streamColors = useMemo(
     () =>
       effectiveDark
@@ -1330,26 +1400,83 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
         onChange={handleAddCoverFile}
       />
 
-      {/* Physical Android Phone Shell */}
+      {/* Physical Android 17 Phone Shell (supports Multi-Window Drag-and-Drop MKV/Track/Cover) */}
       <div className="relative w-full max-w-[404px] rounded-[42px] p-[10px] shadow-[0_24px_60px_-20px_rgba(15,23,42,0.42)] border border-slate-800/80 bg-[#11151E]">
         <div
           className="relative flex flex-col h-[756px] w-full rounded-[32px] overflow-hidden transition-colors duration-200"
           style={{ backgroundColor: t.surface, color: t.onSurface }}
+          onDragOver={(e) => {
+            e.preventDefault();
+            if (!isDragOverPhone) setIsDragOverPhone(true);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setIsDragOverPhone(false);
+            }
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDragOverPhone(false);
+            const dropped = Array.from(e.dataTransfer.files);
+            if (dropped.length === 0) return;
+            const first = dropped[0];
+            if (first.type.startsWith('image/')) {
+              const url = URL.createObjectURL(first);
+              setCoverPreviewUrl(url);
+              onUpdateContainer((prev) => ({
+                ...prev,
+                attachments: [
+                  ...prev.attachments.filter((a) => !/^cover\./i.test(a.fileName)),
+                  {
+                    id: Date.now(),
+                    fileName: `cover.${first.name.split('.').pop() || 'jpg'}`,
+                    contentType: first.type || 'image/jpeg',
+                    sizeBytes: first.size || 240_000,
+                    description: 'Cover Art',
+                    enabled: true,
+                  },
+                ],
+              }));
+            } else {
+              const nextId = container.tracks.reduce((max, tr) => Math.max(max, tr.id), -1) + 1;
+              const newTrack = createExternalTrackFromFile(first, nextId);
+              onUpdateContainer((prev) => ({ ...prev, tracks: [...prev.tracks, newTrack] }));
+            }
+          }}
         >
-          {/* Status Bar */}
-          <div className="flex items-center justify-between px-6 pt-3 pb-1 text-[11px] font-medium tabular-nums select-none">
-            <span>09:41</span>
-            <div className="w-3.5 h-3.5 rounded-full bg-black/80 ring-1 ring-white/10" />
-            <div className="flex items-center gap-1.5 opacity-85">
-              <span>5G</span>
-              <span>94%</span>
-            </div>
-          </div>
+          {/* Android 17 Status Bar with Live Updates Promoted Progress Chip */}
+          {(() => {
+            const activeLiveJob = jobs.find((j) => j.status === 'running');
+            return (
+              <div className="flex items-center justify-between px-5 pt-3 pb-1 text-[11px] font-medium tabular-nums select-none">
+                <div className="flex items-center gap-1.5">
+                  <span>09:41</span>
+                  {activeLiveJob && (
+                    <button
+                      type="button"
+                      onClick={() => onTabChange('jobs')}
+                      title="Android 17 Live Update Notification — tap to view job"
+                      className="flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-extrabold cursor-pointer"
+                      style={{ backgroundColor: t.primary, color: t.onPrimary }}
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
+                      <span>{activeLiveJob.progress}%</span>
+                    </button>
+                  )}
+                </div>
+                <div className="w-3.5 h-3.5 rounded-full bg-black/80 ring-1 ring-white/10" />
+                <div className="flex items-center gap-1.5 opacity-85">
+                  <span>5G</span>
+                  <span>94%</span>
+                </div>
+              </div>
+            );
+          })()}
 
-          {/* Scroll-aware Expressive Top App Bar with spring-collapsing padding */}
+          {/* MediumFlexibleTopAppBar — Collapses smoothly on scroll with solid tonal container */}
           <div
             className={`flex items-center justify-between gap-2 px-3.5 transition-all duration-200 ${
-              scrolled ? 'py-1.5' : 'py-2.5'
+              scrolled ? 'py-1.5' : 'pt-2.5 pb-3'
             }`}
             style={{
               backgroundColor: scrolled ? t.surfaceContainerLow : t.surface,
@@ -1357,13 +1484,17 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
             }}
           >
             <div className="flex items-center gap-2.5 min-w-0">
-              <StudioLogoSvg size={28} accent={t.primary} />
+              <StudioLogoSvg size={scrolled ? 26 : 30} accent={t.primary} />
               <div className="min-w-0">
-                <div className="text-[15.5px] font-bold tracking-tight truncate leading-tight">
+                <div
+                  className={`font-extrabold tracking-tight truncate leading-tight transition-all duration-200 ${
+                    scrolled ? 'text-[15px]' : 'text-[18px]'
+                  }`}
+                >
                   {appName}
                 </div>
                 <div className="text-[10.5px] truncate" style={{ color: t.onSurfaceVariant }}>
-                  {hasLoadedInput ? container.fileName : 'Matroska Toolkit · ARM64'}
+                  {hasLoadedInput ? container.fileName : 'Matroska Toolkit · ARM64 · API 37'}
                 </div>
               </div>
             </div>
@@ -4029,13 +4160,13 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
               )}
             </div>
 
-            {/* Floating Expressive Action Dock (single full-pill CTA, no extra chevron arrow) */}
+            {/* Floating Expressive Action Dock (solid tonal surface, pill-to-squircle morphing CTA) */}
             {hasLoadedInput && (activeTab === 'mux' || activeTab === 'extract' || activeTab === 'edit') && (
               <div className="absolute bottom-[74px] inset-x-3 z-10 pointer-events-none">
                 <div
-                  className="pointer-events-auto flex items-center justify-between gap-2 px-3 py-2 rounded-[22px] shadow-xl backdrop-blur-md"
+                  className="pointer-events-auto flex items-center justify-between gap-2 px-3 py-2 rounded-[24px] shadow-xl"
                   style={{
-                    backgroundColor: effectiveDark ? `${t.surfaceContainerHigh}EE` : `${t.surfaceContainerLow}F2`,
+                    backgroundColor: t.surfaceContainerHigh,
                     border: `1px solid ${hairline}`,
                   }}
                 >
@@ -4332,9 +4463,9 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
             </div>
           )}
 
-          {/* Settings Sheet (Appearance + Storage + Changelog + About & ARM64 Engines) */}
+          {/* Settings Sheet (Appearance + Contrast + Storage + Changelog + About & ARM64 API 37 Engines) */}
           {showSettingsSheet && (
-            <div className="absolute inset-0 z-30 flex flex-col justify-end bg-black/55 backdrop-blur-[1px]">
+            <div className="absolute inset-0 z-30 flex flex-col justify-end bg-black/55">
               <div
                 className="rounded-t-[28px] px-4 pt-2.5 pb-4 space-y-3 max-h-[86%] overflow-y-auto studio-scroll"
                 style={{ backgroundColor: t.surfaceContainerLow, color: t.onSurface }}
@@ -4369,6 +4500,23 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
                     ]}
                     selected={localThemeMode}
                     onSelect={setLocalThemeMode}
+                    activeBg={t.primaryContainer}
+                    activeFg={t.onPrimaryContainer}
+                    idleBg={t.surfaceContainerHigh}
+                    idleFg={t.onSurfaceVariant}
+                  />
+                  <div className="text-[10px] font-semibold" style={{ color: t.onSurfaceVariant }}>
+                    Contrast Level
+                  </div>
+                  <ConnectedButtonGroup
+                    options={[
+                      { id: 'system' as const, label: 'System' },
+                      { id: 'standard' as const, label: 'Standard' },
+                      { id: 'medium' as const, label: 'Medium' },
+                      { id: 'high' as const, label: 'High' },
+                    ]}
+                    selected={localContrastLevel}
+                    onSelect={setLocalContrastLevel}
                     activeBg={t.primaryContainer}
                     activeFg={t.onPrimaryContainer}
                     idleBg={t.surfaceContainerHigh}
@@ -4447,51 +4595,33 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
                         Warn before heavy muxing below 15% unplugged
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={lowBatteryGuardEnabled}
-                      onClick={() => setLowBatteryGuardEnabled((v) => !v)}
-                      className="w-10 h-5.5 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 flex items-center"
-                      style={{
-                        backgroundColor: lowBatteryGuardEnabled ? t.primary : t.surfaceContainerHigh,
-                        border: `1px solid ${lowBatteryGuardEnabled ? t.primary : hairline}`,
-                      }}
-                    >
-                      <span
-                        className={`w-4 h-4 rounded-full transition-transform duration-200 ${
-                          lowBatteryGuardEnabled ? 'translate-x-[18px]' : 'translate-x-0'
-                        }`}
-                        style={{ backgroundColor: lowBatteryGuardEnabled ? t.onPrimary : t.onSurfaceVariant }}
-                      />
-                    </button>
+                    <ExpressiveSwitchThumb
+                      checked={lowBatteryGuardEnabled}
+                      onToggle={() => setLowBatteryGuardEnabled((v) => !v)}
+                      primary={t.primary}
+                      onPrimary={t.onPrimary}
+                      trackOff={t.surfaceContainerHigh}
+                      thumbOff={t.onSurfaceVariant}
+                      borderOff={hairline}
+                    />
                   </div>
                   <div className="h-px" style={{ backgroundColor: hairline }} />
                   <div className="flex items-center justify-between gap-2 text-[11px]">
                     <div>
                       <div className="font-semibold">Tactile Haptics</div>
                       <div className="text-[10px]" style={{ color: t.onSurfaceVariant }}>
-                        Subtle feedback on toggles &amp; actions
+                        Android 17 semantic haptics on toggles &amp; actions
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={hapticsEnabled}
-                      onClick={() => setHapticsEnabled((v) => !v)}
-                      className="w-10 h-5.5 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 flex items-center"
-                      style={{
-                        backgroundColor: hapticsEnabled ? t.primary : t.surfaceContainerHigh,
-                        border: `1px solid ${hapticsEnabled ? t.primary : hairline}`,
-                      }}
-                    >
-                      <span
-                        className={`w-4 h-4 rounded-full transition-transform duration-200 ${
-                          hapticsEnabled ? 'translate-x-[18px]' : 'translate-x-0'
-                        }`}
-                        style={{ backgroundColor: hapticsEnabled ? t.onPrimary : t.onSurfaceVariant }}
-                      />
-                    </button>
+                    <ExpressiveSwitchThumb
+                      checked={hapticsEnabled}
+                      onToggle={() => setHapticsEnabled((v) => !v)}
+                      primary={t.primary}
+                      onPrimary={t.onPrimary}
+                      trackOff={t.surfaceContainerHigh}
+                      thumbOff={t.onSurfaceVariant}
+                      borderOff={hairline}
+                    />
                   </div>
                   <div className="h-px" style={{ backgroundColor: hairline }} />
                   <div className="flex items-center justify-between gap-2 text-[11px]">
@@ -4563,24 +4693,16 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
                                     {item.sub}
                                   </div>
                                 </div>
-                                <button
-                                  type="button"
-                                  role="switch"
-                                  aria-checked={on}
-                                  onClick={() => setAdvancedSettings((p) => ({ ...p, [item.key]: !p[item.key] }))}
-                                  className="w-9 h-5 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 flex items-center"
-                                  style={{
-                                    backgroundColor: on ? t.primary : t.surfaceContainerHigh,
-                                    border: `1px solid ${on ? t.primary : hairline}`,
-                                  }}
-                                >
-                                  <span
-                                    className={`w-3.5 h-3.5 rounded-full transition-transform duration-200 ${
-                                      on ? 'translate-x-[16px]' : 'translate-x-0'
-                                    }`}
-                                    style={{ backgroundColor: on ? t.onPrimary : t.onSurfaceVariant }}
-                                  />
-                                </button>
+                                <ExpressiveSwitchThumb
+                                  checked={on}
+                                  onToggle={() => setAdvancedSettings((p) => ({ ...p, [item.key]: !p[item.key] }))}
+                                  primary={t.primary}
+                                  onPrimary={t.onPrimary}
+                                  trackOff={t.surfaceContainerHigh}
+                                  thumbOff={t.onSurfaceVariant}
+                                  borderOff={hairline}
+                                  compact
+                                />
                               </div>
                             );
                           })}
@@ -4655,12 +4777,20 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
                         v{versionName} (Build {versionCode})
                       </div>
                     </div>
-                    <span
-                      className="px-2 py-0.5 rounded-full text-[9.5px] font-mono font-bold"
-                      style={{ backgroundColor: t.primaryContainer, color: t.onPrimaryContainer }}
-                    >
-                      arm64-v8a
-                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span
+                        className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold"
+                        style={{ backgroundColor: t.primaryContainer, color: t.onPrimaryContainer }}
+                      >
+                        API 37
+                      </span>
+                      <span
+                        className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold"
+                        style={{ backgroundColor: t.surfaceContainerHigh, color: t.onSurfaceVariant }}
+                      >
+                        arm64-v8a
+                      </span>
+                    </div>
                   </div>
                   <div className="space-y-1.5 pt-1" style={{ borderTop: `1px solid ${hairline}` }}>
                     <div className="text-[11px] font-bold">MKVToolNix Native Engines</div>
@@ -4684,17 +4814,32 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
             </div>
           )}
 
-          {/* Detached Floating Pill Navigation Bar + Soft Bottom Scrim */}
-          <div
-            className="absolute bottom-0 inset-x-0 z-10 pointer-events-none pt-6 pb-1.5 px-3"
-            style={{
-              background: `linear-gradient(to top, ${t.surface} 46%, ${t.surface}CC 76%, transparent 100%)`,
-            }}
-          >
+          {/* Multi-Window Drag-and-Drop Overlay (solid tonal surface, zero blur) */}
+          {isDragOverPhone && (
+            <div className="absolute inset-0 z-40 flex items-center justify-center p-6 bg-black/50 pointer-events-none">
+              <div
+                className="w-full rounded-[28px] p-6 text-center space-y-2 shadow-2xl"
+                style={{
+                  backgroundColor: t.primaryContainer,
+                  color: t.onPrimaryContainer,
+                  border: `2px solid ${t.primary}`,
+                }}
+              >
+                <FolderOpen className="w-8 h-8 mx-auto" />
+                <div className="text-sm font-extrabold">Drop to Import into MKV Studio</div>
+                <div className="text-[11px] opacity-85">
+                  Drop an MKV/MP4, audio/subtitle track, or cover art image.
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Detached Solid Tonal Floating Pill Navigation Bar (zero backdrop blur) */}
+          <div className="absolute bottom-0 inset-x-0 z-10 pointer-events-none pt-3 pb-1.5 px-3">
             <div
-              className="pointer-events-auto grid grid-cols-5 px-1.5 py-1.5 rounded-full shadow-2xl backdrop-blur-md"
+              className="pointer-events-auto grid grid-cols-5 px-1.5 py-1.5 rounded-full shadow-2xl"
               style={{
-                backgroundColor: effectiveDark ? `${t.surfaceContainerHigh}EE` : `${t.surfaceContainerLow}F5`,
+                backgroundColor: t.surfaceContainerHigh,
                 border: `1px solid ${hairline}`,
               }}
             >

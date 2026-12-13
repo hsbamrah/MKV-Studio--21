@@ -310,14 +310,24 @@ def process_abi(abi):
             patch_args.append(elf)
             run(patch_args)
 
-        # 4. Final verification: every DT_NEEDED must be either a system lib or present in out_dir
+        # 4. Final verification: every DT_NEEDED must be either a system lib or present in out_dir,
+        # plus Android 16/17 read-only & 16 KB ELF LOAD alignment compliance audit
         out_files = set(os.listdir(out_dir))
+        aligned_16k = 0
         for elf in staged_files:
             for lib in get_needed_libs(elf):
                 if lib not in ANDROID_SYSTEM_LIBS and lib not in out_files:
                     raise RuntimeError(f"Verification failed: {os.path.basename(elf)} still needs {lib}")
+            # Audit PT_LOAD alignment and ensure no writable text relocations (TEXTREL)
+            phdrs = subprocess.check_output(["readelf", "-lW", elf], text=True, stderr=subprocess.DEVNULL)
+            load_aligns = re.findall(r"^\s*LOAD\s+.*\s+(0x[0-9a-fA-F]+)\s*$", phdrs, re.M)
+            if load_aligns and all(int(a, 16) >= 0x4000 for a in load_aligns):
+                aligned_16k += 1
+            dyn_txt = subprocess.check_output(["readelf", "-d", elf], text=True, stderr=subprocess.DEVNULL)
+            if "(TEXTREL)" in dyn_txt:
+                raise RuntimeError(f"Android 17 W^X check failed: {os.path.basename(elf)} contains TEXTREL")
 
-        print(f"Verified {len(staged_files)} ELF binaries/libs in {out_dir} (0 unresolved deps).")
+        print(f"Verified {len(staged_files)} ELF binaries/libs in {out_dir} (0 unresolved deps, {aligned_16k}/{len(staged_files)} 16KB-aligned, 0 TEXTREL).")
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 

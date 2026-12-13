@@ -2,6 +2,12 @@
 
 All notable changes to **MKV Studio** are documented in this file.
 
+## [v1.7.0] — Android 17 (API 37) & Material 3 Expressive 1.5 Edition
+- **Android 17 (API 37) Target & Toolchain**: Upgraded to `compileSdk = 37`, `targetSdk = 37`, AGP `9.1.1`, Gradle `9.3.1`, Compose BOM `2026.12.00`, official Jetpack Compose Material 3 `1.5.0`, and 16 KB / W^X read-only ELF compliance verification.
+- **Official Material 3 Expressive 1.5 Design System**: Adopted `MaterialExpressiveTheme(motionScheme = MotionScheme.expressive())`, official `MaterialShapes` (`RoundedPolygon`) stream badges, animated `LinearWavyProgressIndicator` / `CircularWavyProgressIndicator`, shape-morphing `ContainedLoadingIndicator`, connected morphing `ButtonGroup` / `ToggleButton` controls, collapsible `MediumFlexibleTopAppBar`, `HorizontalFloatingToolbar` + floating dock navigation, morphing pill↔squircle primary CTAs, and checkmark-morphing expressive switches.
+- **Android 16/17 Live Updates Notifications (`NotificationCompat.ProgressStyle`)**: Active mux/extract/patch jobs request promoted ongoing Live Update status-bar chips with multi-stage progress segments and instant cancel controls.
+- **Adaptive Large-Screen & Multi-Window Ready**: Full `WindowSizeClass` + `NavigationSuiteScaffold` adaptivity (Floating Dock on phones, Navigation Rail on foldables/landscape, Two-Pane master-detail on tablets), `PredictiveBackHandler` choreography, Android Photo Picker (`PickVisualMedia`) for cover art, multi-window drag-and-drop MKV/subtitle input, dynamic system contrast levels, `SharedTransitionLayout`, and rich Android 17 semantic haptics.
+
 ## [v1.6.0] — Zero-Copy In-Place Editing, Direct Storage, Guard & Advanced MKVToolNix
 - **Full In-Place `mkvpropedit` Suite (Zero Remux / Zero Full-File Rewrite)**: Add/replace/rename/delete cover art and attachments, generate/clear track statistics tags, patch video display dimensions/cropping/3D stereo/HDR10 colorimetry, edit global XML tags, patch Segment/Prev/Next linking UIDs, and set Matroska v4 flags + BCP 47 IETF languages directly in milliseconds.
 - **Direct Storage Access (All Files)**: Optional `MANAGE_EXTERNAL_STORAGE` access in Settings resolves SAF files straight to writable POSIX paths so `mkvpropedit` patches headers, cover art, tags, and chapters directly on disk with zero staging copy or full-file rewrite.

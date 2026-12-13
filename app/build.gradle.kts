@@ -1,21 +1,20 @@
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
 
 android {
     namespace = "com.mkvstudio.android"
-    compileSdk = 35
-    buildToolsVersion = "35.0.0"
+    compileSdk = 37
+    buildToolsVersion = "37.0.0"
 
     defaultConfig {
         applicationId = "com.mkvstudio.android"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 9
-        versionName = "1.6.0"
+        targetSdk = 37
+        versionCode = 10
+        versionName = "1.7.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -46,19 +45,14 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     buildFeatures {
         compose = true
         buildConfig = true
     }
 
-    // CRITICAL for Android 10+ (API 29+ W^X):
-    // Forces PackageManager to extract libmkvmerge.so / libmkvextract.so /
-    // libmkvpropedit.so / libmkvinfo.so into applicationInfo.nativeLibraryDir
-    // where SELinux permits direct ProcessBuilder execution.
+    // CRITICAL for Android 10–17 (API 29–37 W^X & read-only executable enforcement):
+    // PackageManager extracts libmkvmerge.so / libmkvextract.so / libmkvpropedit.so /
+    // libmkvinfo.so into read-only applicationInfo.nativeLibraryDir for ProcessBuilder.
     packaging {
         jniLibs {
             useLegacyPackaging = true
@@ -80,7 +74,11 @@ dependencies {
     implementation(libs.androidx.ui)
     implementation(libs.androidx.ui.graphics)
     implementation(libs.androidx.ui.tooling.preview)
+    implementation(libs.androidx.animation)
     implementation(libs.androidx.material3)
+    implementation(libs.androidx.material3.adaptive.navigation.suite)
+    implementation(libs.androidx.material3.window.size.class)
+    implementation(libs.androidx.graphics.shapes)
     implementation(libs.androidx.material.icons.core)
     implementation(libs.androidx.documentfile)
     implementation(libs.kotlinx.coroutines.android)

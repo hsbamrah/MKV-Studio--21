@@ -284,6 +284,13 @@ enum class AppAccentPalette(val label: String) {
     AMETHYST("Amethyst")
 }
 
+enum class AppContrastLevel(val label: String) {
+    SYSTEM("System"),
+    STANDARD("Standard"),
+    MEDIUM("Medium"),
+    HIGH("High")
+}
+
 @Immutable
 @Serializable
 data class RecentFileEntry(
@@ -2646,14 +2653,42 @@ class MkvJobService : Service() {
     }
 
     private fun buildProgressNotification(title: String, progress: Int, jobId: String): Notification {
+        val clamped = progress.coerceIn(0, 100)
+        val stageLabel = when {
+            clamped <= 0 -> "Preparing streams…"
+            clamped < 15 -> "Reading container · $clamped%"
+            clamped < 85 -> "Processing tracks · $clamped%"
+            else -> "Finalizing container · $clamped%"
+        }
+
+        // Android 16/17 Live Updates (Promoted Ongoing Notification with ProgressStyle)
+        val progressStyle = NotificationCompat.ProgressStyle()
+            .setProgressSegments(
+                listOf(
+                    NotificationCompat.ProgressStyle.Segment(15).setColor(0xFF60A5FA.toInt()),
+                    NotificationCompat.ProgressStyle.Segment(70).setColor(0xFF3B64F4.toInt()),
+                    NotificationCompat.ProgressStyle.Segment(15).setColor(0xFF34D399.toInt())
+                )
+            )
+            .apply {
+                if (clamped == 0) {
+                    setProgressIndeterminate(true)
+                } else {
+                    setProgress(clamped)
+                }
+            }
+
         val builder = NotificationCompat.Builder(this, MkvStudioApp.JOBS_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_jobs)
             .setContentTitle(title)
-            .setContentText(if (progress > 0) "$progress%" else "Preparing streams...")
+            .setContentText(stageLabel)
             .setContentIntent(openAppPendingIntent())
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setStyle(progressStyle)
+            .setRequestPromotedOngoing(true)
+            .setShortCriticalText(if (clamped > 0) "$clamped%" else "MKV")
             .setOnlyAlertOnce(true)
             .setOngoing(true)
-            .setProgress(100, progress, progress == 0)
 
         if (jobId.isNotBlank()) {
             val cancelIntent = Intent(this, MkvJobService::class.java).apply {
@@ -2735,6 +2770,7 @@ data class MkvStudioUiState(
     val customPropEditCliArgs: String = "",
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val accentPalette: AppAccentPalette = AppAccentPalette.COBALT,
+    val contrastLevel: AppContrastLevel = AppContrastLevel.SYSTEM,
     val hapticsEnabled: Boolean = true,
     val recentFiles: List<RecentFileEntry> = emptyList(),
     val coverPreviewPath: String? = null,
@@ -2811,6 +2847,11 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
         return AppAccentPalette.entries.firstOrNull { it.name == raw } ?: defaultAccent
     }
 
+    private fun loadSavedContrastLevel(): AppContrastLevel {
+        val raw = prefs.getString("contrast_level", AppContrastLevel.SYSTEM.name)
+        return AppContrastLevel.entries.firstOrNull { it.name == raw } ?: AppContrastLevel.SYSTEM
+    }
+
     private fun loadSavedAdvancedSettings(): AdvancedMkvSettings = AdvancedMkvSettings(
         trimClipEnabled = prefs.getBoolean("adv_trim_clip", false),
         audioAdvancedEnabled = prefs.getBoolean("adv_audio", false),
@@ -2852,6 +2893,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
             advancedSettings = loadSavedAdvancedSettings(),
             themeMode = loadSavedThemeMode(),
             accentPalette = loadSavedAccentPalette(),
+            contrastLevel = loadSavedContrastLevel(),
             hapticsEnabled = prefs.getBoolean("haptics_enabled", true),
             recentFiles = loadRecentFiles(),
             outputDirectoryPath = storage.outputDir.absolutePath,
@@ -3080,6 +3122,11 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
     fun setAccentPalette(palette: AppAccentPalette) {
         prefs.edit().putString("accent_palette", palette.name).apply()
         _uiState.update { it.copy(accentPalette = palette) }
+    }
+
+    fun setContrastLevel(level: AppContrastLevel) {
+        prefs.edit().putString("contrast_level", level.name).apply()
+        _uiState.update { it.copy(contrastLevel = level) }
     }
 
     fun setOverwriteOriginal(enabled: Boolean) {

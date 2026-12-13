@@ -2,6 +2,8 @@ package com.mkvstudio.android.ui.components
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Build
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -29,16 +31,20 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,15 +64,14 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -85,9 +90,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 val CardShape24 = RoundedCornerShape(24.dp)
 val CardShape20 = RoundedCornerShape(20.dp)
@@ -98,60 +100,87 @@ val ChipShape10 = RoundedCornerShape(8.dp)
 val CheckBoxShape = RoundedCornerShape(6.dp)
 
 /**
- * Material 3 Expressive organic geometric shapes (SoftBurst / Cookie, Clover, Rounded Diamond).
+ * Official Jetpack Compose Material 3 Expressive 1.5 MaterialShapes (RoundedPolygon)
+ * powering shape-coded stream badges, completion medallions, and empty-state halos.
  */
-fun softBurstShape(lobes: Int = 10, depth: Float = 0.085f): Shape = GenericShape { size, _ ->
-    val cx = size.width / 2f
-    val cy = size.height / 2f
-    val baseR = minOf(cx, cy) * (1f - depth)
-    val steps = 96
-    for (i in 0..steps) {
-        val theta = (i.toDouble() / steps.toDouble()) * 2.0 * PI
-        val r = baseR * (1f + depth * cos(lobes * theta).toFloat())
-        val x = cx + r * cos(theta).toFloat()
-        val y = cy + r * sin(theta).toFloat()
-        if (i == 0) moveTo(x, y) else lineTo(x, y)
-    }
-    close()
+val ExpressiveCloverShape: Shape
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    @Composable
+    get() = MaterialShapes.Clover4Leaf.toShape()
+
+val ExpressiveCookieShape: Shape
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    @Composable
+    get() = MaterialShapes.Cookie6Sided.toShape()
+
+val ExpressiveSoftBurstShape: Shape
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    @Composable
+    get() = MaterialShapes.SoftBurst.toShape()
+
+val ExpressiveDiamondShape: Shape
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    @Composable
+    get() = MaterialShapes.Diamond.toShape()
+
+val ExpressiveArchShape: Shape
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    @Composable
+    get() = MaterialShapes.Arch.toShape()
+
+/**
+ * Android 17 Expressive semantic haptic vocabulary synchronized with spring detents.
+ */
+enum class StudioHaptic {
+    TICK,
+    SEGMENT_FREQUENT_TICK,
+    CONFIRM,
+    REJECT,
+    TOGGLE_ON,
+    TOGGLE_OFF,
+    GESTURE_ACTIVATE,
+    GESTURE_THRESHOLD_ACTIVATE
 }
 
-val ExpressiveCloverShape: Shape = softBurstShape(lobes = 4, depth = 0.12f)
-val ExpressiveCookieShape: Shape = softBurstShape(lobes = 8, depth = 0.085f)
-val ExpressiveSoftBurstShape: Shape = softBurstShape(lobes = 10, depth = 0.08f)
-val ExpressiveDiamondShape: Shape = GenericShape { size, _ ->
-    val w = size.width
-    val h = size.height
-    val insetX = w * (4.2f / 24f)
-    val insetY = h * (4.2f / 24f)
-    val corner = minOf(w, h) * (4.2f / 24f)
-    val nativePath = android.graphics.Path().apply {
-        addRoundRect(
-            insetX,
-            insetY,
-            w - insetX,
-            h - insetY,
-            corner,
-            corner,
-            android.graphics.Path.Direction.CW
-        )
-        val matrix = android.graphics.Matrix()
-        matrix.setRotate(45f, w / 2f, h / 2f)
-        transform(matrix)
+@Composable
+fun rememberStudioHaptic(): (StudioHaptic) -> Unit {
+    val view = LocalView.current
+    val enabled = LocalHapticsEnabled.current
+    return remember(view, enabled) {
+        { kind ->
+            if (enabled) {
+                val constant = when (kind) {
+                    StudioHaptic.CONFIRM ->
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
+                        else HapticFeedbackConstants.VIRTUAL_KEY
+                    StudioHaptic.REJECT ->
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.REJECT
+                        else HapticFeedbackConstants.LONG_PRESS
+                    StudioHaptic.TOGGLE_ON ->
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) HapticFeedbackConstants.TOGGLE_ON
+                        else HapticFeedbackConstants.CLOCK_TICK
+                    StudioHaptic.TOGGLE_OFF ->
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) HapticFeedbackConstants.TOGGLE_OFF
+                        else HapticFeedbackConstants.CLOCK_TICK
+                    StudioHaptic.GESTURE_ACTIVATE,
+                    StudioHaptic.GESTURE_THRESHOLD_ACTIVATE ->
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE
+                        else HapticFeedbackConstants.LONG_PRESS
+                    StudioHaptic.TICK,
+                    StudioHaptic.SEGMENT_FREQUENT_TICK ->
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+                        else HapticFeedbackConstants.CLOCK_TICK
+                }
+                view.performHapticFeedback(constant)
+            }
+        }
     }
-    addPath(nativePath.asComposePath())
 }
 
 @Composable
 fun rememberExpressiveHaptic(): () -> Unit {
-    val haptic = LocalHapticFeedback.current
-    val enabled = LocalHapticsEnabled.current
-    return remember(haptic, enabled) {
-        {
-            if (enabled) {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            }
-        }
-    }
+    val fire = rememberStudioHaptic()
+    return remember(fire) { { fire(StudioHaptic.TICK) } }
 }
 
 /**
@@ -703,186 +732,64 @@ fun rememberCoverAmbientColor(path: String?): Color? {
 }
 
 /**
- * Material 3 Expressive Wavy Linear Progress Indicator:
- * Continuous sinusoidal active wave that flattens smoothly at 100%, with crisp remaining track.
+ * Official Material 3 Expressive 1.5 LinearWavyProgressIndicator wrapper:
+ * Smoothly animates progress with oscillating wave track during active native I/O and flattens on completion.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ExpressiveWavyProgressIndicator(
     progress: Float?,
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.primary,
     trackColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    waveAmplitude: Dp = 2.8.dp,
-    wavelength: Dp = 20.dp,
-    strokeWidth: Dp = 3.6.dp
+    wavelength: Dp = 20.dp
 ) {
-    val infinite = rememberInfiniteTransition(label = "WavyProgress")
-    val phase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1050, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "WavePhase"
-    )
-    val indeterminateSweep by infinite.animateFloat(
-        initialValue = -0.35f,
-        targetValue = 1.05f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1450, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "WaveSweep"
-    )
-    val targetProg = progress?.coerceIn(0f, 1f) ?: 0.35f
-    val smoothProg by animateFloatAsState(
-        targetValue = targetProg,
-        animationSpec = ExpressiveMotion.defaultSpatial(),
-        label = "WavySmoothProg"
-    )
-    val ampFactor by animateFloatAsState(
-        targetValue = if (progress != null && progress >= 0.995f) 0f else 1f,
-        animationSpec = ExpressiveMotion.defaultEffects(),
-        label = "WaveFlatten"
-    )
-
-    Canvas(
-        modifier = modifier
-            .fillMaxWidth()
-            .height((waveAmplitude * 2 + strokeWidth + 2.dp))
-    ) {
-        val centerY = size.height / 2f
-        val strokePx = strokeWidth.toPx()
-        val ampPx = waveAmplitude.toPx() * ampFactor
-        val lambdaPx = wavelength.toPx().coerceAtLeast(8f)
-        val gapPx = strokePx * 1.4f
-
-        val startX = if (progress != null) strokePx / 2f else (indeterminateSweep * size.width).coerceIn(strokePx / 2f, size.width)
-        val endX = if (progress != null) {
-            (smoothProg * size.width).coerceIn(strokePx / 2f, size.width - strokePx / 2f)
-        } else {
-            ((indeterminateSweep + 0.36f) * size.width).coerceIn(strokePx / 2f, size.width - strokePx / 2f)
-        }
-
-        // Remaining straight track ahead of wave
-        if (progress != null) {
-            val trackStart = (endX + gapPx).coerceAtLeast(strokePx / 2f)
-            if (trackStart < size.width - strokePx / 2f) {
-                drawLine(
-                    color = trackColor,
-                    start = Offset(trackStart, centerY),
-                    end = Offset(size.width - strokePx / 2f, centerY),
-                    strokeWidth = strokePx,
-                    cap = StrokeCap.Round
-                )
-            }
-        } else {
-            drawLine(
-                color = trackColor,
-                start = Offset(strokePx / 2f, centerY),
-                end = Offset(size.width - strokePx / 2f, centerY),
-                strokeWidth = strokePx,
-                cap = StrokeCap.Round
-            )
-        }
-
-        // Active sinusoidal wave path
-        if (endX > startX + 1f) {
-            val path = Path()
-            val step = 3.5f
-            var x = startX
-            var first = true
-            while (x <= endX) {
-                val edgeTaper = ((endX - x) / (lambdaPx * 0.45f)).coerceIn(0f, 1f)
-                val y = centerY + sin(((x / lambdaPx) * 2.0 * PI) - phase).toFloat() * ampPx * edgeTaper
-                if (first) {
-                    path.moveTo(x, y)
-                    first = false
-                } else {
-                    path.lineTo(x, y)
-                }
-                x += step
-            }
-            path.lineTo(endX, centerY)
-            drawPath(
-                path = path,
-                color = color,
-                style = Stroke(
-                    width = strokePx,
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round
-                )
-            )
-        }
+    if (progress != null) {
+        val smoothProg by animateFloatAsState(
+            targetValue = progress.coerceIn(0f, 1f),
+            animationSpec = ExpressiveMotion.defaultSpatial(),
+            label = "WavySmoothProg"
+        )
+        LinearWavyProgressIndicator(
+            progress = { smoothProg },
+            modifier = modifier.fillMaxWidth(),
+            color = color,
+            trackColor = trackColor,
+            wavelength = wavelength
+        )
+    } else {
+        LinearWavyProgressIndicator(
+            modifier = modifier.fillMaxWidth(),
+            color = color,
+            trackColor = trackColor,
+            wavelength = wavelength
+        )
     }
 }
 
 /**
- * Material 3 Expressive Contained Shape-Morphing Loading Indicator:
- * Smoothly rotates & morphs organic 4-lobe clover <-> squircle <-> 6-scallop cookie inside a soft badge.
+ * Official Material 3 Expressive 1.5 ContainedLoadingIndicator:
+ * Hardware-accelerated RoundedPolygon shape-morphing loader inside a crisp tonal container.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ExpressiveMorphingLoader(
-    size: Dp = 26.dp,
+    size: Dp = 28.dp,
     modifier: Modifier = Modifier,
     containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
     contentColor: Color = MaterialTheme.colorScheme.primary
 ) {
-    val infinite = rememberInfiniteTransition(label = "MorphingLoader")
-    val angle by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "MorphAngle"
+    ContainedLoadingIndicator(
+        modifier = modifier.size(size),
+        containerColor = containerColor,
+        indicatorColor = contentColor
     )
-    val morphPhase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1900, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "MorphShape"
-    )
-
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(containerColor),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize(0.66f)) {
-            val cx = this.size.width / 2f
-            val cy = this.size.height / 2f
-            val baseR = minOf(cx, cy) * 0.80f
-            val blend = (sin(morphPhase) + 1f) / 2f // 0..1 morph between 4-lobe clover and 6-scallop cookie
-            val amp4 = 0.20f * (1f - blend)
-            val amp6 = 0.16f * blend
-            val path = Path()
-            val steps = 48
-            for (i in 0..steps) {
-                val theta = (i.toDouble() / steps) * 2.0 * PI
-                val r = baseR * (1.0 + amp4 * cos(4.0 * theta) + amp6 * cos(6.0 * theta)).toFloat()
-                val px = cx + r * cos(theta).toFloat()
-                val py = cy + r * sin(theta).toFloat()
-                if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
-            }
-            path.close()
-            rotate(degrees = angle, pivot = Offset(cx, cy)) {
-                drawPath(path = path, color = contentColor)
-            }
-        }
-    }
 }
 
 /**
- * Material 3 Expressive Connected Morphing Button Group:
- * Tight 6dp inner seams, 22dp outer ends, while the selected segment springs wider (1.22f) & morphs into a primaryContainer pill.
+ * Material 3 Expressive 1.5 Connected Morphing Button Group:
+ * Tight 6dp inner seams, 22dp outer ends; selected segment springs wider (1.22f) & morphs into a primaryContainer pill,
+ * while pressed segments tactilely tighten corners with Android 17 semantic haptics.
  */
 @Composable
 fun ExpressiveConnectedButtonGroup(
@@ -893,6 +800,7 @@ fun ExpressiveConnectedButtonGroup(
     icons: List<ImageVector?> = emptyList()
 ) {
     val cs = MaterialTheme.colorScheme
+    val fireHaptic = rememberStudioHaptic()
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(2.5.dp),
@@ -902,6 +810,8 @@ fun ExpressiveConnectedButtonGroup(
             val selected = idx == selectedIndex
             val isFirst = idx == 0
             val isLast = idx == items.lastIndex
+            val interactionSource = remember { MutableInteractionSource() }
+            val pressed by interactionSource.collectIsPressedAsState()
 
             val itemWeight by animateFloatAsState(
                 targetValue = if (selected) 1.22f else 0.93f,
@@ -909,14 +819,27 @@ fun ExpressiveConnectedButtonGroup(
                 label = "ConnBtnWeight_$idx"
             )
             val startRadius by animateDpAsState(
-                targetValue = if (selected || isFirst) 22.dp else 6.dp,
+                targetValue = when {
+                    pressed -> 10.dp
+                    selected || isFirst -> 22.dp
+                    else -> 6.dp
+                },
                 animationSpec = ExpressiveMotion.fastSpatial(),
                 label = "ConnBtnStartR_$idx"
             )
             val endRadius by animateDpAsState(
-                targetValue = if (selected || isLast) 22.dp else 6.dp,
+                targetValue = when {
+                    pressed -> 10.dp
+                    selected || isLast -> 22.dp
+                    else -> 6.dp
+                },
                 animationSpec = ExpressiveMotion.fastSpatial(),
                 label = "ConnBtnEndR_$idx"
+            )
+            val pressScale by animateFloatAsState(
+                targetValue = if (pressed) 0.96f else 1f,
+                animationSpec = ExpressiveMotion.fastSpatial(),
+                label = "ConnBtnScale_$idx"
             )
             val bg by animateColorAsState(
                 targetValue = if (selected) cs.primaryContainer else cs.surfaceContainerHigh,
@@ -939,9 +862,14 @@ fun ExpressiveConnectedButtonGroup(
             Row(
                 modifier = Modifier
                     .weight(itemWeight)
+                    .scale(pressScale)
                     .clip(shape)
                     .background(bg)
-                    .expressivePressClickable(pressedScale = 0.96f) {
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = LocalIndication.current
+                    ) {
+                        fireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
                         onSelect(idx)
                     }
                     .padding(horizontal = 8.dp, vertical = 8.5.dp),
@@ -1141,8 +1069,8 @@ fun StudioAccordionCard(
 }
 
 /**
- * Material 3 Expressive Floating Action Dock hovering cleanly above the Detached Floating Pill Nav Bar.
- * Uses a single full-pill primary CTA button with tactile spring press feedback.
+ * Material 3 Expressive 1.5 Floating Action Dock hovering cleanly above the Detached Floating Pill Nav Bar.
+ * Uses crisp solid tonal surfaces (no glass blur) and a pill <-> squircle press-morphing primary CTA with CONFIRM haptic.
  */
 @Composable
 fun StickyActionBar(
@@ -1157,6 +1085,21 @@ fun StickyActionBar(
     bottomClearance: Dp = 0.dp
 ) {
     val cs = MaterialTheme.colorScheme
+    val fireHaptic = rememberStudioHaptic()
+    val ctaInteraction = remember { MutableInteractionSource() }
+    val ctaPressed by ctaInteraction.collectIsPressedAsState()
+    val ctaCorner by animateDpAsState(
+        targetValue = if (ctaPressed && enabled) 12.dp else 24.dp,
+        animationSpec = ExpressiveMotion.fastSpatial(),
+        label = "CtaMorphCorner"
+    )
+    val ctaScale by animateFloatAsState(
+        targetValue = if (ctaPressed && enabled) 0.95f else 1f,
+        animationSpec = ExpressiveMotion.fastSpatial(),
+        label = "CtaMorphScale"
+    )
+    val ctaShape = RoundedCornerShape(ctaCorner)
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -1165,9 +1108,9 @@ fun StickyActionBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(elevation = 10.dp, shape = RoundedCornerShape(24.dp))
+                .shadow(elevation = 8.dp, shape = RoundedCornerShape(24.dp))
                 .clip(RoundedCornerShape(24.dp))
-                .background(cs.surfaceContainerHigh.copy(alpha = 0.95f))
+                .background(cs.surfaceContainerHigh)
                 .border(1.dp, cardHairlineColor(), RoundedCornerShape(24.dp))
                 .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1191,7 +1134,11 @@ fun StickyActionBar(
             }
             Row(
                 modifier = Modifier
-                    .clip(CircleShape)
+                    .graphicsLayer {
+                        scaleX = ctaScale
+                        scaleY = ctaScale
+                    }
+                    .clip(ctaShape)
                     .background(
                         when {
                             !enabled -> cs.surfaceContainer
@@ -1199,10 +1146,12 @@ fun StickyActionBar(
                             else -> cs.primary
                         }
                     )
-                    .expressivePressClickable(
-                        enabled = enabled,
-                        pressedScale = 0.95f
+                    .clickable(
+                        interactionSource = ctaInteraction,
+                        indication = LocalIndication.current,
+                        enabled = enabled
                     ) {
+                        fireHaptic(if (isError) StudioHaptic.REJECT else StudioHaptic.CONFIRM)
                         onClick()
                     }
                     .padding(horizontal = 16.dp, vertical = 11.dp),
@@ -1233,6 +1182,44 @@ fun StickyActionBar(
             }
         }
     }
+}
+
+/**
+ * Material 3 Expressive Switch with checkmark/cross morphing thumb icon and semantic TOGGLE_ON / TOGGLE_OFF haptics.
+ */
+@Composable
+fun ExpressiveSwitch(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val cs = MaterialTheme.colorScheme
+    val fireHaptic = rememberStudioHaptic()
+    Switch(
+        checked = checked,
+        onCheckedChange = if (onCheckedChange != null) { next ->
+            fireHaptic(if (next) StudioHaptic.TOGGLE_ON else StudioHaptic.TOGGLE_OFF)
+            onCheckedChange(next)
+        } else null,
+        modifier = modifier,
+        enabled = enabled,
+        thumbContent = {
+            Icon(
+                imageVector = if (checked) StudioIcons.Check else StudioIcons.Close,
+                contentDescription = null,
+                tint = if (checked) cs.primary else cs.surfaceContainerHighest,
+                modifier = Modifier.size(SwitchDefaults.IconSize * 0.8f)
+            )
+        },
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = cs.onPrimary,
+            checkedTrackColor = cs.primary,
+            uncheckedThumbColor = cs.outline,
+            uncheckedTrackColor = cs.surfaceContainerHighest,
+            uncheckedBorderColor = cs.outline
+        )
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1379,6 +1366,9 @@ fun TonalTogglePill(
     useSecondary: Boolean = false
 ) {
     val cs = MaterialTheme.colorScheme
+    val fireHaptic = rememberStudioHaptic()
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
     val bg by animateColorAsState(
         targetValue = when {
             selected && useSecondary -> cs.secondaryContainer
@@ -1398,13 +1388,23 @@ fun TonalTogglePill(
         label = "PillFg"
     )
     val cornerRadius by animateDpAsState(
-        targetValue = if (selected) 20.dp else 10.dp,
+        targetValue = when {
+            pressed -> 8.dp
+            selected -> 20.dp
+            else -> 10.dp
+        },
         animationSpec = ExpressiveMotion.fastSpatial(),
         label = "PillMorph"
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.95f else 1f,
+        animationSpec = ExpressiveMotion.fastSpatial(),
+        label = "PillScale"
     )
     val morphShape = RoundedCornerShape(cornerRadius)
     Box(
         modifier = modifier
+            .scale(scale)
             .clip(morphShape)
             .background(bg)
             .border(
@@ -1412,7 +1412,11 @@ fun TonalTogglePill(
                 color = if (selected) Color.Transparent else cardHairlineColor(),
                 shape = morphShape
             )
-            .expressivePressClickable(pressedScale = 0.95f) {
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current
+            ) {
+                fireHaptic(if (selected) StudioHaptic.TOGGLE_OFF else StudioHaptic.TOGGLE_ON)
                 onClick()
             }
             .padding(horizontal = 12.dp, vertical = 6.5.dp),
@@ -1563,19 +1567,10 @@ fun OverwriteOriginalRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Switch(
+        ExpressiveSwitch(
             checked = active,
-            onCheckedChange = if (enabled) { v ->
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onCheckedChange(v)
-            } else null,
-            enabled = enabled,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = cs.onPrimary,
-                checkedTrackColor = cs.primary,
-                uncheckedThumbColor = cs.outline,
-                uncheckedTrackColor = cs.surfaceContainerHighest
-            )
+            onCheckedChange = if (enabled) onCheckedChange else null,
+            enabled = enabled
         )
     }
 }

@@ -1,5 +1,7 @@
 package com.mkvstudio.android.ui.theme
 
+import android.app.UiModeManager
+import android.content.Context
 import android.os.Build
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
@@ -7,7 +9,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -19,6 +23,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -28,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mkvstudio.android.R
 import com.mkvstudio.android.data.model.AppAccentPalette
+import com.mkvstudio.android.data.model.AppContrastLevel
 import com.mkvstudio.android.data.model.AppThemeMode
 
 val StudioDisplayFont = FontFamily(
@@ -51,33 +57,32 @@ val StudioMonoFont = FontFamily(
 )
 
 /**
- * Material 3 Expressive motion physics: spatial springs carry slight playful overshoot,
- * while effects springs (color/opacity) settle crisply with zero bounce.
+ * Material 3 Expressive motion physics aligned with Compose Material 3 1.5 MotionScheme.expressive().
  */
 object ExpressiveMotion {
     fun <T> fastSpatial(): FiniteAnimationSpec<T> = spring(
-        dampingRatio = 0.70f,
-        stiffness = 720f
+        dampingRatio = 0.65f,
+        stiffness = 780f
     )
 
     fun <T> defaultSpatial(): FiniteAnimationSpec<T> = spring(
-        dampingRatio = 0.78f,
-        stiffness = 420f
+        dampingRatio = 0.74f,
+        stiffness = 400f
     )
 
     fun <T> slowSpatial(): FiniteAnimationSpec<T> = spring(
-        dampingRatio = 0.84f,
-        stiffness = 240f
+        dampingRatio = 0.80f,
+        stiffness = 220f
     )
 
     fun <T> defaultEffects(): FiniteAnimationSpec<T> = spring(
         dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 900f
+        stiffness = 950f
     )
 
     fun <T> fastEffects(): FiniteAnimationSpec<T> = spring(
         dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 1400f
+        stiffness = 1450f
     )
 }
 
@@ -142,12 +147,14 @@ private val CobaltDarkColors = darkColorScheme(
     tertiary = Color(0xFFE5B8F4),
     background = Color(0xFF0D1117),
     surface = Color(0xFF0D1117),
+    surfaceContainerLowest = Color(0xFF080B10),
     surfaceContainerLow = Color(0xFF131923),
     surfaceContainer = Color(0xFF19212E),
     surfaceContainerHigh = Color(0xFF212B3B),
     surfaceContainerHighest = Color(0xFF2B374B),
     onSurface = Color(0xFFE3E2EC),
     onSurfaceVariant = Color(0xFFC4C6D6),
+    outline = Color(0xFF536480),
     outlineVariant = Color(0xFF334157),
     error = Color(0xFFFFB4AB),
     onError = Color(0xFF690005),
@@ -165,11 +172,14 @@ private val CobaltLightColors = lightColorScheme(
     tertiary = Color(0xFF784A8B),
     background = Color(0xFFFAF8FF),
     surface = Color(0xFFFAF8FF),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
     surfaceContainerLow = Color(0xFFF3F2FC),
     surfaceContainer = Color(0xFFECEBF7),
     surfaceContainerHigh = Color(0xFFE5E4F0),
+    surfaceContainerHighest = Color(0xFFDDDCED),
     onSurface = Color(0xFF1A1B23),
     onSurfaceVariant = Color(0xFF444654),
+    outline = Color(0xFF747688),
     outlineVariant = Color(0xFFC5C6D4),
     error = Color(0xFFBA1A1A),
     onError = Color(0xFFFFFFFF),
@@ -240,6 +250,7 @@ private val AmethystLightColors = CobaltLightColors.copy(
 private fun ColorScheme.asOled(): ColorScheme = copy(
     background = Color(0xFF000000),
     surface = Color(0xFF000000),
+    surfaceContainerLowest = Color(0xFF000000),
     surfaceContainerLow = Color(0xFF0A0D13),
     surfaceContainer = Color(0xFF111620),
     surfaceContainerHigh = Color(0xFF19202E),
@@ -247,21 +258,64 @@ private fun ColorScheme.asOled(): ColorScheme = copy(
     outlineVariant = Color(0xFF293448)
 )
 
+/**
+ * Android 14–17 System Dynamic Contrast & Tonal Elevation Depth adjustment.
+ */
+private fun ColorScheme.withContrast(level: AppContrastLevel, useDark: Boolean, systemContrast: Float): ColorScheme {
+    val effective = when (level) {
+        AppContrastLevel.SYSTEM -> when {
+            systemContrast >= 0.66f -> AppContrastLevel.HIGH
+            systemContrast >= 0.33f -> AppContrastLevel.MEDIUM
+            else -> AppContrastLevel.STANDARD
+        }
+        else -> level
+    }
+    if (effective == AppContrastLevel.STANDARD) return this
+    val boost = if (effective == AppContrastLevel.HIGH) 0.52f else 0.26f
+    val fgAnchor = if (useDark) Color.White else Color.Black
+    return copy(
+        primary = lerp(primary, fgAnchor, boost * 0.35f),
+        onSurface = lerp(onSurface, fgAnchor, boost * 0.65f),
+        onSurfaceVariant = lerp(onSurfaceVariant, onSurface, boost * 0.72f),
+        outlineVariant = lerp(outlineVariant, fgAnchor, boost * 0.45f)
+    )
+}
+
 val ExpressiveShapes = Shapes(
     extraSmall = RoundedCornerShape(10.dp),
     small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(22.dp),
+    medium = RoundedCornerShape(20.dp),
+    large = RoundedCornerShape(24.dp),
     extraLarge = RoundedCornerShape(28.dp)
 )
 
+/**
+ * Material 3 Expressive Variable Typography Scale with emphasized display weights
+ * and tabular numerals (tnum) across all technical codec, bitrate, and timecode values.
+ */
 val ExpressiveTypography = Typography(
+    displayMedium = TextStyle(
+        fontFamily = StudioDisplayFont,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 28.sp,
+        lineHeight = 34.sp,
+        letterSpacing = (-0.65).sp,
+        fontFeatureSettings = "tnum"
+    ),
     displaySmall = TextStyle(
+        fontFamily = StudioDisplayFont,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 24.sp,
+        lineHeight = 30.sp,
+        letterSpacing = (-0.55).sp,
+        fontFeatureSettings = "tnum"
+    ),
+    headlineLarge = TextStyle(
         fontFamily = StudioDisplayFont,
         fontWeight = FontWeight.ExtraBold,
         fontSize = 23.sp,
         lineHeight = 29.sp,
-        letterSpacing = (-0.5).sp,
+        letterSpacing = (-0.45).sp,
         fontFeatureSettings = "tnum"
     ),
     headlineMedium = TextStyle(
@@ -272,20 +326,43 @@ val ExpressiveTypography = Typography(
         letterSpacing = (-0.4).sp,
         fontFeatureSettings = "tnum"
     ),
-    titleLarge = TextStyle(
+    headlineSmall = TextStyle(
         fontFamily = StudioDisplayFont,
         fontWeight = FontWeight.Bold,
-        fontSize = 17.sp,
-        lineHeight = 22.sp,
-        letterSpacing = (-0.25).sp,
+        fontSize = 18.sp,
+        lineHeight = 24.sp,
+        letterSpacing = (-0.3).sp,
+        fontFeatureSettings = "tnum"
+    ),
+    titleLarge = TextStyle(
+        fontFamily = StudioDisplayFont,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 17.5.sp,
+        lineHeight = 22.5.sp,
+        letterSpacing = (-0.28).sp,
         fontFeatureSettings = "tnum"
     ),
     titleMedium = TextStyle(
         fontFamily = StudioBodyFont,
         fontWeight = FontWeight.Bold,
-        fontSize = 14.sp,
-        lineHeight = 19.sp,
-        letterSpacing = (-0.12).sp,
+        fontSize = 14.5.sp,
+        lineHeight = 19.5.sp,
+        letterSpacing = (-0.14).sp,
+        fontFeatureSettings = "tnum"
+    ),
+    titleSmall = TextStyle(
+        fontFamily = StudioBodyFont,
+        fontWeight = FontWeight.Bold,
+        fontSize = 13.sp,
+        lineHeight = 17.5.sp,
+        letterSpacing = (-0.08).sp,
+        fontFeatureSettings = "tnum"
+    ),
+    bodyLarge = TextStyle(
+        fontFamily = StudioBodyFont,
+        fontWeight = FontWeight.Medium,
+        fontSize = 14.5.sp,
+        lineHeight = 20.sp,
         fontFeatureSettings = "tnum"
     ),
     bodyMedium = TextStyle(
@@ -326,14 +403,18 @@ val ExpressiveTypography = Typography(
 )
 
 val LocalHapticsEnabled = staticCompositionLocalOf { true }
+val LocalContrastLevel = staticCompositionLocalOf { AppContrastLevel.SYSTEM }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MkvStudioTheme(
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     accentPalette: AppAccentPalette = AppAccentPalette.COBALT,
+    contrastLevel: AppContrastLevel = AppContrastLevel.SYSTEM,
     hapticsEnabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
+    val context = LocalContext.current
     val systemDark = isSystemInDarkTheme()
     val useDark = when (themeMode) {
         AppThemeMode.SYSTEM -> systemDark
@@ -342,9 +423,15 @@ fun MkvStudioTheme(
     }
     val useOled = themeMode == AppThemeMode.OLED
 
+    val systemContrast = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        runCatching {
+            val uiMode = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+            uiMode?.contrast ?: 0f
+        }.getOrDefault(0f)
+    } else 0f
+
     val baseScheme = when {
         accentPalette == AppAccentPalette.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
             if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
         accentPalette == AppAccentPalette.EMERALD -> if (useDark) EmeraldDarkColors else EmeraldLightColors
@@ -353,15 +440,18 @@ fun MkvStudioTheme(
         else -> if (useDark) CobaltDarkColors else CobaltLightColors
     }
 
-    val colorScheme = if (useOled) baseScheme.asOled() else baseScheme
+    val oledScheme = if (useOled) baseScheme.asOled() else baseScheme
+    val colorScheme = oledScheme.withContrast(contrastLevel, useDark, systemContrast)
     val streamPalette = if (useDark) DarkStreamPalette else LightStreamPalette
 
     CompositionLocalProvider(
         LocalStreamPalette provides streamPalette,
-        LocalHapticsEnabled provides hapticsEnabled
+        LocalHapticsEnabled provides hapticsEnabled,
+        LocalContrastLevel provides contrastLevel
     ) {
-        MaterialTheme(
+        MaterialExpressiveTheme(
             colorScheme = colorScheme,
+            motionScheme = MotionScheme.expressive(),
             typography = ExpressiveTypography,
             shapes = ExpressiveShapes,
             content = content

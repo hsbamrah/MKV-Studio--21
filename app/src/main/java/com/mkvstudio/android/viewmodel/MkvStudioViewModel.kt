@@ -48,6 +48,7 @@ data class MkvStudioUiState(
     val customPropEditCliArgs: String = "",
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val accentPalette: AppAccentPalette = AppAccentPalette.COBALT,
+    val contrastLevel: AppContrastLevel = AppContrastLevel.SYSTEM,
     val hapticsEnabled: Boolean = true,
     val recentFiles: List<RecentFileEntry> = emptyList(),
     val coverPreviewPath: String? = null,
@@ -124,6 +125,11 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
         return AppAccentPalette.entries.firstOrNull { it.name == raw } ?: defaultAccent
     }
 
+    private fun loadSavedContrastLevel(): AppContrastLevel {
+        val raw = prefs.getString("contrast_level", AppContrastLevel.SYSTEM.name)
+        return AppContrastLevel.entries.firstOrNull { it.name == raw } ?: AppContrastLevel.SYSTEM
+    }
+
     private fun loadSavedAdvancedSettings(): AdvancedMkvSettings = AdvancedMkvSettings(
         trimClipEnabled = prefs.getBoolean("adv_trim_clip", false),
         audioAdvancedEnabled = prefs.getBoolean("adv_audio", false),
@@ -165,6 +171,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
             advancedSettings = loadSavedAdvancedSettings(),
             themeMode = loadSavedThemeMode(),
             accentPalette = loadSavedAccentPalette(),
+            contrastLevel = loadSavedContrastLevel(),
             hapticsEnabled = prefs.getBoolean("haptics_enabled", true),
             recentFiles = loadRecentFiles(),
             outputDirectoryPath = storage.outputDir.absolutePath,
@@ -393,6 +400,11 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
     fun setAccentPalette(palette: AppAccentPalette) {
         prefs.edit().putString("accent_palette", palette.name).apply()
         _uiState.update { it.copy(accentPalette = palette) }
+    }
+
+    fun setContrastLevel(level: AppContrastLevel) {
+        prefs.edit().putString("contrast_level", level.name).apply()
+        _uiState.update { it.copy(contrastLevel = level) }
     }
 
     fun setOverwriteOriginal(enabled: Boolean) {

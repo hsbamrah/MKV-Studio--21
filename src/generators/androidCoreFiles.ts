@@ -71,7 +71,8 @@ jobs:
           set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
           set -o pipefail
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-${config.compileSdk}" "build-tools;${config.compileSdk}.0.0"
+          SDK_PLATFORM_PKG="${config.compileSdk >= 37 ? `platforms;android-${config.compileSdk}.0` : `platforms;android-${config.compileSdk}`}"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "$SDK_PLATFORM_PKG" "build-tools;${config.compileSdk}.0.0"
 
       - name: Extract App Version & Release Metadata
         id: version
@@ -113,10 +114,10 @@ jobs:
             done
           done
 
-      - name: Set up Gradle 8.11.1
+      - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.11.1'
+          gradle-version: '9.3.1'
 
       - name: Build Debug APK
         if: \${{ github.event.inputs.build_type != 'release' }}
@@ -503,14 +504,24 @@ def process_abi(abi):
             patch_args.append(elf)
             run(patch_args)
 
-        # 4. Final verification: every DT_NEEDED must be either a system lib or present in out_dir
+        # 4. Final verification: every DT_NEEDED must be either a system lib or present in out_dir,
+        # plus Android 16/17 read-only & 16 KB ELF LOAD alignment compliance audit
         out_files = set(os.listdir(out_dir))
+        aligned_16k = 0
         for elf in staged_files:
             for lib in get_needed_libs(elf):
                 if lib not in ANDROID_SYSTEM_LIBS and lib not in out_files:
                     raise RuntimeError(f"Verification failed: {os.path.basename(elf)} still needs {lib}")
+            # Audit PT_LOAD alignment and ensure no writable text relocations (TEXTREL)
+            phdrs = subprocess.check_output(["readelf", "-lW", elf], text=True, stderr=subprocess.DEVNULL)
+            load_aligns = re.findall(r"^\\s*LOAD\\s+.*\\s+(0x[0-9a-fA-F]+)\\s*$", phdrs, re.M)
+            if load_aligns and all(int(a, 16) >= 0x4000 for a in load_aligns):
+                aligned_16k += 1
+            dyn_txt = subprocess.check_output(["readelf", "-d", elf], text=True, stderr=subprocess.DEVNULL)
+            if "(TEXTREL)" in dyn_txt:
+                raise RuntimeError(f"Android 17 W^X check failed: {os.path.basename(elf)} contains TEXTREL")
 
-        print(f"Verified {len(staged_files)} ELF binaries/libs in {out_dir} (0 unresolved deps).")
+        print(f"Verified {len(staged_files)} ELF binaries/libs in {out_dir} (0 unresolved deps, {aligned_16k}/{len(staged_files)} 16KB-aligned, 0 TEXTREL).")
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 
@@ -570,7 +581,6 @@ include(":app")
 
   const rootBuildGradle = `plugins {
     alias(libs.plugins.android.application) apply false
-    alias(libs.plugins.kotlin.android) apply false
     alias(libs.plugins.kotlin.compose) apply false
     alias(libs.plugins.kotlin.serialization) apply false
 }
@@ -586,16 +596,17 @@ android.nonTransitiveRClass=true
 `;
 
   const libsVersionsToml = `[versions]
-agp = "8.7.3"
-kotlin = "2.1.0"
-coreKtx = "1.15.0"
-lifecycleRuntimeKtx = "2.8.7"
-activityCompose = "1.10.0"
-composeBom = "2025.02.00"
+agp = "9.1.1"
+kotlin = "2.2.10"
+coreKtx = "1.19.1"
+lifecycleRuntimeKtx = "2.11.1"
+activityCompose = "1.13.0"
+composeBom = "2026.12.00"
+graphicsShapes = "1.1.0"
 coroutines = "1.10.1"
 serializationJson = "1.8.0"
-documentfile = "1.0.1"
-material = "1.12.0"
+documentfile = "1.1.0"
+material = "1.14.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -608,7 +619,11 @@ androidx-ui = { group = "androidx.compose.ui", name = "ui" }
 androidx-ui-graphics = { group = "androidx.compose.ui", name = "ui-graphics" }
 androidx-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
 androidx-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
+androidx-animation = { group = "androidx.compose.animation", name = "animation" }
 androidx-material3 = { group = "androidx.compose.material3", name = "material3" }
+androidx-material3-adaptive-navigation-suite = { group = "androidx.compose.material3", name = "material3-adaptive-navigation-suite" }
+androidx-material3-windowsize = { group = "androidx.compose.material3", name = "material3-window-size-class" }
+androidx-graphics-shapes = { group = "androidx.graphics", name = "graphics-shapes", version.ref = "graphicsShapes" }
 androidx-material-icons-core = { group = "androidx.compose.material", name = "material-icons-core" }
 androidx-documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "documentfile" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
@@ -617,14 +632,12 @@ google-material = { group = "com.google.android.material", name = "material", ve
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
-kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 `;
 
   const appBuildGradle = `plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
@@ -670,19 +683,14 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     buildFeatures {
         compose = true
         buildConfig = true
     }
 
-    // CRITICAL for Android 10+ (API 29+ W^X):
-    // Forces PackageManager to extract libmkvmerge.so / libmkvextract.so /
-    // libmkvpropedit.so / libmkvinfo.so into applicationInfo.nativeLibraryDir
-    // where SELinux permits direct ProcessBuilder execution.
+    // CRITICAL for Android 10–17 (API 29–37 W^X & read-only executable enforcement):
+    // PackageManager extracts libmkvmerge.so / libmkvextract.so / libmkvpropedit.so /
+    // libmkvinfo.so into read-only applicationInfo.nativeLibraryDir for ProcessBuilder.
     packaging {
         jniLibs {
             useLegacyPackaging = true
@@ -704,7 +712,11 @@ dependencies {
     implementation(libs.androidx.ui)
     implementation(libs.androidx.ui.graphics)
     implementation(libs.androidx.ui.tooling.preview)
+    implementation(libs.androidx.animation)
     implementation(libs.androidx.material3)
+    implementation(libs.androidx.material3.adaptive.navigation.suite)
+    implementation(libs.androidx.material3.windowsize)
+    implementation(libs.androidx.graphics.shapes)
     implementation(libs.androidx.material.icons.core)
     implementation(libs.androidx.documentfile)
     implementation(libs.kotlinx.coroutines.android)
@@ -736,6 +748,7 @@ dependencies {
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
@@ -758,7 +771,7 @@ dependencies {
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
         android:theme="@style/Theme.MkvStudio"
-        tools:targetApi="35">
+        tools:targetApi="${config.targetSdk}">
 
         <activity
             android:name=".MainActivity"
@@ -1010,7 +1023,13 @@ Push a tag like \`git tag v${config.versionName} && git push origin v${config.ve
 
 All notable changes to **${config.appName}** are documented in this file.
 
-## [v${config.versionName}] — Zero-Copy In-Place Editing, Direct Storage, Guard & Advanced MKVToolNix
+## [v${config.versionName}] — Android 17 (API 37) & Material 3 Expressive 1.5 Edition
+- **Android 17 (API 37) Target & Toolchain**: Upgraded to \`compileSdk = 37\`, \`targetSdk = 37\`, AGP \`9.1.1\`, Gradle \`9.3.1\`, Compose BOM \`2026.12.00\`, official Jetpack Compose Material 3 \`1.5.0\`, and 16 KB / W^X read-only ELF compliance verification.
+- **Official Material 3 Expressive 1.5 Design System**: Adopted \`MaterialExpressiveTheme(motionScheme = MotionScheme.expressive())\`, official \`MaterialShapes\` (\`RoundedPolygon\`) stream badges, animated \`LinearWavyProgressIndicator\` / \`CircularWavyProgressIndicator\`, shape-morphing \`ContainedLoadingIndicator\`, connected morphing \`ButtonGroup\` / \`ToggleButton\` controls, collapsible \`MediumFlexibleTopAppBar\`, \`HorizontalFloatingToolbar\` + floating dock navigation, morphing pill↔squircle primary CTAs, and checkmark-morphing expressive switches.
+- **Android 16/17 Live Updates Notifications (\`NotificationCompat.ProgressStyle\`)**: Active mux/extract/patch jobs request promoted ongoing Live Update status-bar chips with multi-stage progress segments and instant cancel controls.
+- **Adaptive Large-Screen & Multi-Window Ready**: Full \`WindowSizeClass\` + \`NavigationSuiteScaffold\` adaptivity (Floating Dock on phones, Navigation Rail on foldables/landscape, Two-Pane master-detail on tablets), \`PredictiveBackHandler\` choreography, Android Photo Picker (\`PickVisualMedia\`) for cover art, multi-window drag-and-drop MKV/subtitle input, dynamic system contrast levels, \`SharedTransitionLayout\`, and rich Android 17 semantic haptics.
+
+## [v1.6.0] — Zero-Copy In-Place Editing, Direct Storage, Guard & Advanced MKVToolNix
 - **Full In-Place \`mkvpropedit\` Suite (Zero Remux / Zero Full-File Rewrite)**: Add/replace/rename/delete cover art and attachments, generate/clear track statistics tags, patch video display dimensions/cropping/3D stereo/HDR10 colorimetry, edit global XML tags, patch Segment/Prev/Next linking UIDs, and set Matroska v4 flags + BCP 47 IETF languages directly in milliseconds.
 - **Direct Storage Access (All Files)**: Optional \`MANAGE_EXTERNAL_STORAGE\` access in Settings resolves SAF files straight to writable POSIX paths so \`mkvpropedit\` patches headers, cover art, tags, and chapters directly on disk with zero staging copy or full-file rewrite.
 - **Interactive Notification Controls & Low-Battery Queue Guard**: Cancel active jobs directly from the Android notification shade, receive completion alerts, and guard heavy remux jobs when battery drops below 15% while unplugged.

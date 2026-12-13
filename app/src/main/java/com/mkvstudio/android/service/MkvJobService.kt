@@ -122,14 +122,42 @@ class MkvJobService : Service() {
     }
 
     private fun buildProgressNotification(title: String, progress: Int, jobId: String): Notification {
+        val clamped = progress.coerceIn(0, 100)
+        val stageLabel = when {
+            clamped <= 0 -> "Preparing streams…"
+            clamped < 15 -> "Reading container · $clamped%"
+            clamped < 85 -> "Processing tracks · $clamped%"
+            else -> "Finalizing container · $clamped%"
+        }
+
+        // Android 16/17 Live Updates (Promoted Ongoing Notification with ProgressStyle)
+        val progressStyle = NotificationCompat.ProgressStyle()
+            .setProgressSegments(
+                listOf(
+                    NotificationCompat.ProgressStyle.Segment(15).setColor(0xFF60A5FA.toInt()),
+                    NotificationCompat.ProgressStyle.Segment(70).setColor(0xFF3B64F4.toInt()),
+                    NotificationCompat.ProgressStyle.Segment(15).setColor(0xFF34D399.toInt())
+                )
+            )
+            .apply {
+                if (clamped == 0) {
+                    setProgressIndeterminate(true)
+                } else {
+                    setProgress(clamped)
+                }
+            }
+
         val builder = NotificationCompat.Builder(this, MkvStudioApp.JOBS_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_jobs)
             .setContentTitle(title)
-            .setContentText(if (progress > 0) "$progress%" else "Preparing streams...")
+            .setContentText(stageLabel)
             .setContentIntent(openAppPendingIntent())
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setStyle(progressStyle)
+            .setRequestPromotedOngoing(true)
+            .setShortCriticalText(if (clamped > 0) "$clamped%" else "MKV")
             .setOnlyAlertOnce(true)
             .setOngoing(true)
-            .setProgress(100, progress, progress == 0)
 
         if (jobId.isNotBlank()) {
             val cancelIntent = Intent(this, MkvJobService::class.java).apply {

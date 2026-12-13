@@ -28,12 +28,15 @@ class MkvStudioApp : Application() {
     override fun onCreate() {
         super.onCreate()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            // IMPORTANCE_DEFAULT (silenced) qualifies ongoing jobs for Android 16/17 Live Updates status-bar chips
             val channel = NotificationChannel(
                 JOBS_CHANNEL_ID,
                 getString(R.string.channel_jobs_name),
-                NotificationManager.IMPORTANCE_LOW
+                NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = getString(R.string.channel_jobs_desc)
+                setSound(null, null)
+                enableVibration(false)
             }
             getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
         }
@@ -43,6 +46,8 @@ class MkvStudioApp : Application() {
 
   const themeKt = `package ${pkg}.ui.theme
 
+import android.app.UiModeManager
+import android.content.Context
 import android.os.Build
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
@@ -50,7 +55,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -62,6 +69,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -71,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ${pkg}.R
 import ${pkg}.data.model.AppAccentPalette
+import ${pkg}.data.model.AppContrastLevel
 import ${pkg}.data.model.AppThemeMode
 
 val StudioDisplayFont = FontFamily(
@@ -94,33 +103,32 @@ val StudioMonoFont = FontFamily(
 )
 
 /**
- * Material 3 Expressive motion physics: spatial springs carry slight playful overshoot,
- * while effects springs (color/opacity) settle crisply with zero bounce.
+ * Material 3 Expressive motion physics aligned with Compose Material 3 1.5 MotionScheme.expressive().
  */
 object ExpressiveMotion {
     fun <T> fastSpatial(): FiniteAnimationSpec<T> = spring(
-        dampingRatio = 0.70f,
-        stiffness = 720f
+        dampingRatio = 0.65f,
+        stiffness = 780f
     )
 
     fun <T> defaultSpatial(): FiniteAnimationSpec<T> = spring(
-        dampingRatio = 0.78f,
-        stiffness = 420f
+        dampingRatio = 0.74f,
+        stiffness = 400f
     )
 
     fun <T> slowSpatial(): FiniteAnimationSpec<T> = spring(
-        dampingRatio = 0.84f,
-        stiffness = 240f
+        dampingRatio = 0.80f,
+        stiffness = 220f
     )
 
     fun <T> defaultEffects(): FiniteAnimationSpec<T> = spring(
         dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 900f
+        stiffness = 950f
     )
 
     fun <T> fastEffects(): FiniteAnimationSpec<T> = spring(
         dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 1400f
+        stiffness = 1450f
     )
 }
 
@@ -185,12 +193,14 @@ private val CobaltDarkColors = darkColorScheme(
     tertiary = ${hexToKotlinColor(cobalt.dark.tertiary)},
     background = Color(0xFF0D1117),
     surface = Color(0xFF0D1117),
+    surfaceContainerLowest = Color(0xFF080B10),
     surfaceContainerLow = Color(0xFF131923),
     surfaceContainer = Color(0xFF19212E),
     surfaceContainerHigh = Color(0xFF212B3B),
     surfaceContainerHighest = Color(0xFF2B374B),
     onSurface = ${hexToKotlinColor(cobalt.dark.onSurface)},
     onSurfaceVariant = ${hexToKotlinColor(cobalt.dark.onSurfaceVariant)},
+    outline = Color(0xFF536480),
     outlineVariant = Color(0xFF334157),
     error = Color(0xFFFFB4AB),
     onError = Color(0xFF690005),
@@ -208,11 +218,14 @@ private val CobaltLightColors = lightColorScheme(
     tertiary = ${hexToKotlinColor(cobalt.light.tertiary)},
     background = ${hexToKotlinColor(cobalt.light.surface)},
     surface = ${hexToKotlinColor(cobalt.light.surface)},
+    surfaceContainerLowest = Color(0xFFFFFFFF),
     surfaceContainerLow = ${hexToKotlinColor(cobalt.light.surfaceContainerLow)},
     surfaceContainer = ${hexToKotlinColor(cobalt.light.surfaceContainer)},
     surfaceContainerHigh = ${hexToKotlinColor(cobalt.light.surfaceContainerHigh)},
+    surfaceContainerHighest = Color(0xFFDDDCED),
     onSurface = ${hexToKotlinColor(cobalt.light.onSurface)},
     onSurfaceVariant = ${hexToKotlinColor(cobalt.light.onSurfaceVariant)},
+    outline = Color(0xFF747688),
     outlineVariant = ${hexToKotlinColor(cobalt.light.outlineVariant)},
     error = Color(0xFFBA1A1A),
     onError = Color(0xFFFFFFFF),
@@ -283,6 +296,7 @@ private val AmethystLightColors = CobaltLightColors.copy(
 private fun ColorScheme.asOled(): ColorScheme = copy(
     background = Color(0xFF000000),
     surface = Color(0xFF000000),
+    surfaceContainerLowest = Color(0xFF000000),
     surfaceContainerLow = Color(0xFF0A0D13),
     surfaceContainer = Color(0xFF111620),
     surfaceContainerHigh = Color(0xFF19202E),
@@ -290,21 +304,64 @@ private fun ColorScheme.asOled(): ColorScheme = copy(
     outlineVariant = Color(0xFF293448)
 )
 
+/**
+ * Android 14–17 System Dynamic Contrast & Tonal Elevation Depth adjustment.
+ */
+private fun ColorScheme.withContrast(level: AppContrastLevel, useDark: Boolean, systemContrast: Float): ColorScheme {
+    val effective = when (level) {
+        AppContrastLevel.SYSTEM -> when {
+            systemContrast >= 0.66f -> AppContrastLevel.HIGH
+            systemContrast >= 0.33f -> AppContrastLevel.MEDIUM
+            else -> AppContrastLevel.STANDARD
+        }
+        else -> level
+    }
+    if (effective == AppContrastLevel.STANDARD) return this
+    val boost = if (effective == AppContrastLevel.HIGH) 0.52f else 0.26f
+    val fgAnchor = if (useDark) Color.White else Color.Black
+    return copy(
+        primary = lerp(primary, fgAnchor, boost * 0.35f),
+        onSurface = lerp(onSurface, fgAnchor, boost * 0.65f),
+        onSurfaceVariant = lerp(onSurfaceVariant, onSurface, boost * 0.72f),
+        outlineVariant = lerp(outlineVariant, fgAnchor, boost * 0.45f)
+    )
+}
+
 val ExpressiveShapes = Shapes(
     extraSmall = RoundedCornerShape(10.dp),
     small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(22.dp),
+    medium = RoundedCornerShape(20.dp),
+    large = RoundedCornerShape(24.dp),
     extraLarge = RoundedCornerShape(28.dp)
 )
 
+/**
+ * Material 3 Expressive Variable Typography Scale with emphasized display weights
+ * and tabular numerals (tnum) across all technical codec, bitrate, and timecode values.
+ */
 val ExpressiveTypography = Typography(
+    displayMedium = TextStyle(
+        fontFamily = StudioDisplayFont,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 28.sp,
+        lineHeight = 34.sp,
+        letterSpacing = (-0.65).sp,
+        fontFeatureSettings = "tnum"
+    ),
     displaySmall = TextStyle(
+        fontFamily = StudioDisplayFont,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 24.sp,
+        lineHeight = 30.sp,
+        letterSpacing = (-0.55).sp,
+        fontFeatureSettings = "tnum"
+    ),
+    headlineLarge = TextStyle(
         fontFamily = StudioDisplayFont,
         fontWeight = FontWeight.ExtraBold,
         fontSize = 23.sp,
         lineHeight = 29.sp,
-        letterSpacing = (-0.5).sp,
+        letterSpacing = (-0.45).sp,
         fontFeatureSettings = "tnum"
     ),
     headlineMedium = TextStyle(
@@ -315,20 +372,43 @@ val ExpressiveTypography = Typography(
         letterSpacing = (-0.4).sp,
         fontFeatureSettings = "tnum"
     ),
-    titleLarge = TextStyle(
+    headlineSmall = TextStyle(
         fontFamily = StudioDisplayFont,
         fontWeight = FontWeight.Bold,
-        fontSize = 17.sp,
-        lineHeight = 22.sp,
-        letterSpacing = (-0.25).sp,
+        fontSize = 18.sp,
+        lineHeight = 24.sp,
+        letterSpacing = (-0.3).sp,
+        fontFeatureSettings = "tnum"
+    ),
+    titleLarge = TextStyle(
+        fontFamily = StudioDisplayFont,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 17.5.sp,
+        lineHeight = 22.5.sp,
+        letterSpacing = (-0.28).sp,
         fontFeatureSettings = "tnum"
     ),
     titleMedium = TextStyle(
         fontFamily = StudioBodyFont,
         fontWeight = FontWeight.Bold,
-        fontSize = 14.sp,
-        lineHeight = 19.sp,
-        letterSpacing = (-0.12).sp,
+        fontSize = 14.5.sp,
+        lineHeight = 19.5.sp,
+        letterSpacing = (-0.14).sp,
+        fontFeatureSettings = "tnum"
+    ),
+    titleSmall = TextStyle(
+        fontFamily = StudioBodyFont,
+        fontWeight = FontWeight.Bold,
+        fontSize = 13.sp,
+        lineHeight = 17.5.sp,
+        letterSpacing = (-0.08).sp,
+        fontFeatureSettings = "tnum"
+    ),
+    bodyLarge = TextStyle(
+        fontFamily = StudioBodyFont,
+        fontWeight = FontWeight.Medium,
+        fontSize = 14.5.sp,
+        lineHeight = 20.sp,
         fontFeatureSettings = "tnum"
     ),
     bodyMedium = TextStyle(
@@ -369,14 +449,18 @@ val ExpressiveTypography = Typography(
 )
 
 val LocalHapticsEnabled = staticCompositionLocalOf { true }
+val LocalContrastLevel = staticCompositionLocalOf { AppContrastLevel.SYSTEM }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MkvStudioTheme(
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     accentPalette: AppAccentPalette = AppAccentPalette.COBALT,
+    contrastLevel: AppContrastLevel = AppContrastLevel.SYSTEM,
     hapticsEnabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
+    val context = LocalContext.current
     val systemDark = isSystemInDarkTheme()
     val useDark = when (themeMode) {
         AppThemeMode.SYSTEM -> systemDark
@@ -385,9 +469,15 @@ fun MkvStudioTheme(
     }
     val useOled = themeMode == AppThemeMode.OLED
 
+    val systemContrast = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        runCatching {
+            val uiMode = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+            uiMode?.contrast ?: 0f
+        }.getOrDefault(0f)
+    } else 0f
+
     val baseScheme = when {
         accentPalette == AppAccentPalette.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
             if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
         accentPalette == AppAccentPalette.EMERALD -> if (useDark) EmeraldDarkColors else EmeraldLightColors
@@ -396,15 +486,18 @@ fun MkvStudioTheme(
         else -> if (useDark) CobaltDarkColors else CobaltLightColors
     }
 
-    val colorScheme = if (useOled) baseScheme.asOled() else baseScheme
+    val oledScheme = if (useOled) baseScheme.asOled() else baseScheme
+    val colorScheme = oledScheme.withContrast(contrastLevel, useDark, systemContrast)
     val streamPalette = if (useDark) DarkStreamPalette else LightStreamPalette
 
     CompositionLocalProvider(
         LocalStreamPalette provides streamPalette,
-        LocalHapticsEnabled provides hapticsEnabled
+        LocalHapticsEnabled provides hapticsEnabled,
+        LocalContrastLevel provides contrastLevel
     ) {
-        MaterialTheme(
+        MaterialExpressiveTheme(
             colorScheme = colorScheme,
+            motionScheme = MotionScheme.expressive(),
             typography = ExpressiveTypography,
             shapes = ExpressiveShapes,
             content = content
@@ -715,6 +808,8 @@ object StudioIcons {
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Build
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -742,16 +837,20 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -771,15 +870,14 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -798,9 +896,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 val CardShape24 = RoundedCornerShape(24.dp)
 val CardShape20 = RoundedCornerShape(20.dp)
@@ -811,60 +906,87 @@ val ChipShape10 = RoundedCornerShape(8.dp)
 val CheckBoxShape = RoundedCornerShape(6.dp)
 
 /**
- * Material 3 Expressive organic geometric shapes (SoftBurst / Cookie, Clover, Rounded Diamond).
+ * Official Jetpack Compose Material 3 Expressive 1.5 MaterialShapes (RoundedPolygon)
+ * powering shape-coded stream badges, completion medallions, and empty-state halos.
  */
-fun softBurstShape(lobes: Int = 10, depth: Float = 0.085f): Shape = GenericShape { size, _ ->
-    val cx = size.width / 2f
-    val cy = size.height / 2f
-    val baseR = minOf(cx, cy) * (1f - depth)
-    val steps = 96
-    for (i in 0..steps) {
-        val theta = (i.toDouble() / steps.toDouble()) * 2.0 * PI
-        val r = baseR * (1f + depth * cos(lobes * theta).toFloat())
-        val x = cx + r * cos(theta).toFloat()
-        val y = cy + r * sin(theta).toFloat()
-        if (i == 0) moveTo(x, y) else lineTo(x, y)
-    }
-    close()
+val ExpressiveCloverShape: Shape
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    @Composable
+    get() = MaterialShapes.Clover4Leaf.toShape()
+
+val ExpressiveCookieShape: Shape
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    @Composable
+    get() = MaterialShapes.Cookie6Sided.toShape()
+
+val ExpressiveSoftBurstShape: Shape
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    @Composable
+    get() = MaterialShapes.SoftBurst.toShape()
+
+val ExpressiveDiamondShape: Shape
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    @Composable
+    get() = MaterialShapes.Diamond.toShape()
+
+val ExpressiveArchShape: Shape
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    @Composable
+    get() = MaterialShapes.Arch.toShape()
+
+/**
+ * Android 17 Expressive semantic haptic vocabulary synchronized with spring detents.
+ */
+enum class StudioHaptic {
+    TICK,
+    SEGMENT_FREQUENT_TICK,
+    CONFIRM,
+    REJECT,
+    TOGGLE_ON,
+    TOGGLE_OFF,
+    GESTURE_ACTIVATE,
+    GESTURE_THRESHOLD_ACTIVATE
 }
 
-val ExpressiveCloverShape: Shape = softBurstShape(lobes = 4, depth = 0.12f)
-val ExpressiveCookieShape: Shape = softBurstShape(lobes = 8, depth = 0.085f)
-val ExpressiveSoftBurstShape: Shape = softBurstShape(lobes = 10, depth = 0.08f)
-val ExpressiveDiamondShape: Shape = GenericShape { size, _ ->
-    val w = size.width
-    val h = size.height
-    val insetX = w * (4.2f / 24f)
-    val insetY = h * (4.2f / 24f)
-    val corner = minOf(w, h) * (4.2f / 24f)
-    val nativePath = android.graphics.Path().apply {
-        addRoundRect(
-            insetX,
-            insetY,
-            w - insetX,
-            h - insetY,
-            corner,
-            corner,
-            android.graphics.Path.Direction.CW
-        )
-        val matrix = android.graphics.Matrix()
-        matrix.setRotate(45f, w / 2f, h / 2f)
-        transform(matrix)
+@Composable
+fun rememberStudioHaptic(): (StudioHaptic) -> Unit {
+    val view = LocalView.current
+    val enabled = LocalHapticsEnabled.current
+    return remember(view, enabled) {
+        { kind ->
+            if (enabled) {
+                val constant = when (kind) {
+                    StudioHaptic.CONFIRM ->
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
+                        else HapticFeedbackConstants.VIRTUAL_KEY
+                    StudioHaptic.REJECT ->
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.REJECT
+                        else HapticFeedbackConstants.LONG_PRESS
+                    StudioHaptic.TOGGLE_ON ->
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) HapticFeedbackConstants.TOGGLE_ON
+                        else HapticFeedbackConstants.CLOCK_TICK
+                    StudioHaptic.TOGGLE_OFF ->
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) HapticFeedbackConstants.TOGGLE_OFF
+                        else HapticFeedbackConstants.CLOCK_TICK
+                    StudioHaptic.GESTURE_ACTIVATE,
+                    StudioHaptic.GESTURE_THRESHOLD_ACTIVATE ->
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE
+                        else HapticFeedbackConstants.LONG_PRESS
+                    StudioHaptic.TICK,
+                    StudioHaptic.SEGMENT_FREQUENT_TICK ->
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+                        else HapticFeedbackConstants.CLOCK_TICK
+                }
+                view.performHapticFeedback(constant)
+            }
+        }
     }
-    addPath(nativePath.asComposePath())
 }
 
 @Composable
 fun rememberExpressiveHaptic(): () -> Unit {
-    val haptic = LocalHapticFeedback.current
-    val enabled = LocalHapticsEnabled.current
-    return remember(haptic, enabled) {
-        {
-            if (enabled) {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            }
-        }
-    }
+    val fire = rememberStudioHaptic()
+    return remember(fire) { { fire(StudioHaptic.TICK) } }
 }
 
 /**
@@ -1416,186 +1538,64 @@ fun rememberCoverAmbientColor(path: String?): Color? {
 }
 
 /**
- * Material 3 Expressive Wavy Linear Progress Indicator:
- * Continuous sinusoidal active wave that flattens smoothly at 100%, with crisp remaining track.
+ * Official Material 3 Expressive 1.5 LinearWavyProgressIndicator wrapper:
+ * Smoothly animates progress with oscillating wave track during active native I/O and flattens on completion.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ExpressiveWavyProgressIndicator(
     progress: Float?,
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.primary,
     trackColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    waveAmplitude: Dp = 2.8.dp,
-    wavelength: Dp = 20.dp,
-    strokeWidth: Dp = 3.6.dp
+    wavelength: Dp = 20.dp
 ) {
-    val infinite = rememberInfiniteTransition(label = "WavyProgress")
-    val phase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1050, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "WavePhase"
-    )
-    val indeterminateSweep by infinite.animateFloat(
-        initialValue = -0.35f,
-        targetValue = 1.05f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1450, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "WaveSweep"
-    )
-    val targetProg = progress?.coerceIn(0f, 1f) ?: 0.35f
-    val smoothProg by animateFloatAsState(
-        targetValue = targetProg,
-        animationSpec = ExpressiveMotion.defaultSpatial(),
-        label = "WavySmoothProg"
-    )
-    val ampFactor by animateFloatAsState(
-        targetValue = if (progress != null && progress >= 0.995f) 0f else 1f,
-        animationSpec = ExpressiveMotion.defaultEffects(),
-        label = "WaveFlatten"
-    )
-
-    Canvas(
-        modifier = modifier
-            .fillMaxWidth()
-            .height((waveAmplitude * 2 + strokeWidth + 2.dp))
-    ) {
-        val centerY = size.height / 2f
-        val strokePx = strokeWidth.toPx()
-        val ampPx = waveAmplitude.toPx() * ampFactor
-        val lambdaPx = wavelength.toPx().coerceAtLeast(8f)
-        val gapPx = strokePx * 1.4f
-
-        val startX = if (progress != null) strokePx / 2f else (indeterminateSweep * size.width).coerceIn(strokePx / 2f, size.width)
-        val endX = if (progress != null) {
-            (smoothProg * size.width).coerceIn(strokePx / 2f, size.width - strokePx / 2f)
-        } else {
-            ((indeterminateSweep + 0.36f) * size.width).coerceIn(strokePx / 2f, size.width - strokePx / 2f)
-        }
-
-        // Remaining straight track ahead of wave
-        if (progress != null) {
-            val trackStart = (endX + gapPx).coerceAtLeast(strokePx / 2f)
-            if (trackStart < size.width - strokePx / 2f) {
-                drawLine(
-                    color = trackColor,
-                    start = Offset(trackStart, centerY),
-                    end = Offset(size.width - strokePx / 2f, centerY),
-                    strokeWidth = strokePx,
-                    cap = StrokeCap.Round
-                )
-            }
-        } else {
-            drawLine(
-                color = trackColor,
-                start = Offset(strokePx / 2f, centerY),
-                end = Offset(size.width - strokePx / 2f, centerY),
-                strokeWidth = strokePx,
-                cap = StrokeCap.Round
-            )
-        }
-
-        // Active sinusoidal wave path
-        if (endX > startX + 1f) {
-            val path = Path()
-            val step = 3.5f
-            var x = startX
-            var first = true
-            while (x <= endX) {
-                val edgeTaper = ((endX - x) / (lambdaPx * 0.45f)).coerceIn(0f, 1f)
-                val y = centerY + sin(((x / lambdaPx) * 2.0 * PI) - phase).toFloat() * ampPx * edgeTaper
-                if (first) {
-                    path.moveTo(x, y)
-                    first = false
-                } else {
-                    path.lineTo(x, y)
-                }
-                x += step
-            }
-            path.lineTo(endX, centerY)
-            drawPath(
-                path = path,
-                color = color,
-                style = Stroke(
-                    width = strokePx,
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round
-                )
-            )
-        }
+    if (progress != null) {
+        val smoothProg by animateFloatAsState(
+            targetValue = progress.coerceIn(0f, 1f),
+            animationSpec = ExpressiveMotion.defaultSpatial(),
+            label = "WavySmoothProg"
+        )
+        LinearWavyProgressIndicator(
+            progress = { smoothProg },
+            modifier = modifier.fillMaxWidth(),
+            color = color,
+            trackColor = trackColor,
+            wavelength = wavelength
+        )
+    } else {
+        LinearWavyProgressIndicator(
+            modifier = modifier.fillMaxWidth(),
+            color = color,
+            trackColor = trackColor,
+            wavelength = wavelength
+        )
     }
 }
 
 /**
- * Material 3 Expressive Contained Shape-Morphing Loading Indicator:
- * Smoothly rotates & morphs organic 4-lobe clover <-> squircle <-> 6-scallop cookie inside a soft badge.
+ * Official Material 3 Expressive 1.5 ContainedLoadingIndicator:
+ * Hardware-accelerated RoundedPolygon shape-morphing loader inside a crisp tonal container.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ExpressiveMorphingLoader(
-    size: Dp = 26.dp,
+    size: Dp = 28.dp,
     modifier: Modifier = Modifier,
     containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
     contentColor: Color = MaterialTheme.colorScheme.primary
 ) {
-    val infinite = rememberInfiniteTransition(label = "MorphingLoader")
-    val angle by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "MorphAngle"
+    ContainedLoadingIndicator(
+        modifier = modifier.size(size),
+        containerColor = containerColor,
+        indicatorColor = contentColor
     )
-    val morphPhase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1900, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "MorphShape"
-    )
-
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(containerColor),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize(0.66f)) {
-            val cx = this.size.width / 2f
-            val cy = this.size.height / 2f
-            val baseR = minOf(cx, cy) * 0.80f
-            val blend = (sin(morphPhase) + 1f) / 2f // 0..1 morph between 4-lobe clover and 6-scallop cookie
-            val amp4 = 0.20f * (1f - blend)
-            val amp6 = 0.16f * blend
-            val path = Path()
-            val steps = 48
-            for (i in 0..steps) {
-                val theta = (i.toDouble() / steps) * 2.0 * PI
-                val r = baseR * (1.0 + amp4 * cos(4.0 * theta) + amp6 * cos(6.0 * theta)).toFloat()
-                val px = cx + r * cos(theta).toFloat()
-                val py = cy + r * sin(theta).toFloat()
-                if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
-            }
-            path.close()
-            rotate(degrees = angle, pivot = Offset(cx, cy)) {
-                drawPath(path = path, color = contentColor)
-            }
-        }
-    }
 }
 
 /**
- * Material 3 Expressive Connected Morphing Button Group:
- * Tight 6dp inner seams, 22dp outer ends, while the selected segment springs wider (1.22f) & morphs into a primaryContainer pill.
+ * Material 3 Expressive 1.5 Connected Morphing Button Group:
+ * Tight 6dp inner seams, 22dp outer ends; selected segment springs wider (1.22f) & morphs into a primaryContainer pill,
+ * while pressed segments tactilely tighten corners with Android 17 semantic haptics.
  */
 @Composable
 fun ExpressiveConnectedButtonGroup(
@@ -1606,6 +1606,7 @@ fun ExpressiveConnectedButtonGroup(
     icons: List<ImageVector?> = emptyList()
 ) {
     val cs = MaterialTheme.colorScheme
+    val fireHaptic = rememberStudioHaptic()
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(2.5.dp),
@@ -1615,6 +1616,8 @@ fun ExpressiveConnectedButtonGroup(
             val selected = idx == selectedIndex
             val isFirst = idx == 0
             val isLast = idx == items.lastIndex
+            val interactionSource = remember { MutableInteractionSource() }
+            val pressed by interactionSource.collectIsPressedAsState()
 
             val itemWeight by animateFloatAsState(
                 targetValue = if (selected) 1.22f else 0.93f,
@@ -1622,14 +1625,27 @@ fun ExpressiveConnectedButtonGroup(
                 label = "ConnBtnWeight_$idx"
             )
             val startRadius by animateDpAsState(
-                targetValue = if (selected || isFirst) 22.dp else 6.dp,
+                targetValue = when {
+                    pressed -> 10.dp
+                    selected || isFirst -> 22.dp
+                    else -> 6.dp
+                },
                 animationSpec = ExpressiveMotion.fastSpatial(),
                 label = "ConnBtnStartR_$idx"
             )
             val endRadius by animateDpAsState(
-                targetValue = if (selected || isLast) 22.dp else 6.dp,
+                targetValue = when {
+                    pressed -> 10.dp
+                    selected || isLast -> 22.dp
+                    else -> 6.dp
+                },
                 animationSpec = ExpressiveMotion.fastSpatial(),
                 label = "ConnBtnEndR_$idx"
+            )
+            val pressScale by animateFloatAsState(
+                targetValue = if (pressed) 0.96f else 1f,
+                animationSpec = ExpressiveMotion.fastSpatial(),
+                label = "ConnBtnScale_$idx"
             )
             val bg by animateColorAsState(
                 targetValue = if (selected) cs.primaryContainer else cs.surfaceContainerHigh,
@@ -1652,9 +1668,14 @@ fun ExpressiveConnectedButtonGroup(
             Row(
                 modifier = Modifier
                     .weight(itemWeight)
+                    .scale(pressScale)
                     .clip(shape)
                     .background(bg)
-                    .expressivePressClickable(pressedScale = 0.96f) {
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = LocalIndication.current
+                    ) {
+                        fireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
                         onSelect(idx)
                     }
                     .padding(horizontal = 8.dp, vertical = 8.5.dp),
@@ -1854,8 +1875,8 @@ fun StudioAccordionCard(
 }
 
 /**
- * Material 3 Expressive Floating Action Dock hovering cleanly above the Detached Floating Pill Nav Bar.
- * Uses a single full-pill primary CTA button with tactile spring press feedback.
+ * Material 3 Expressive 1.5 Floating Action Dock hovering cleanly above the Detached Floating Pill Nav Bar.
+ * Uses crisp solid tonal surfaces (no glass blur) and a pill <-> squircle press-morphing primary CTA with CONFIRM haptic.
  */
 @Composable
 fun StickyActionBar(
@@ -1870,6 +1891,21 @@ fun StickyActionBar(
     bottomClearance: Dp = 0.dp
 ) {
     val cs = MaterialTheme.colorScheme
+    val fireHaptic = rememberStudioHaptic()
+    val ctaInteraction = remember { MutableInteractionSource() }
+    val ctaPressed by ctaInteraction.collectIsPressedAsState()
+    val ctaCorner by animateDpAsState(
+        targetValue = if (ctaPressed && enabled) 12.dp else 24.dp,
+        animationSpec = ExpressiveMotion.fastSpatial(),
+        label = "CtaMorphCorner"
+    )
+    val ctaScale by animateFloatAsState(
+        targetValue = if (ctaPressed && enabled) 0.95f else 1f,
+        animationSpec = ExpressiveMotion.fastSpatial(),
+        label = "CtaMorphScale"
+    )
+    val ctaShape = RoundedCornerShape(ctaCorner)
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -1878,9 +1914,9 @@ fun StickyActionBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(elevation = 10.dp, shape = RoundedCornerShape(24.dp))
+                .shadow(elevation = 8.dp, shape = RoundedCornerShape(24.dp))
                 .clip(RoundedCornerShape(24.dp))
-                .background(cs.surfaceContainerHigh.copy(alpha = 0.95f))
+                .background(cs.surfaceContainerHigh)
                 .border(1.dp, cardHairlineColor(), RoundedCornerShape(24.dp))
                 .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1904,7 +1940,11 @@ fun StickyActionBar(
             }
             Row(
                 modifier = Modifier
-                    .clip(CircleShape)
+                    .graphicsLayer {
+                        scaleX = ctaScale
+                        scaleY = ctaScale
+                    }
+                    .clip(ctaShape)
                     .background(
                         when {
                             !enabled -> cs.surfaceContainer
@@ -1912,10 +1952,12 @@ fun StickyActionBar(
                             else -> cs.primary
                         }
                     )
-                    .expressivePressClickable(
-                        enabled = enabled,
-                        pressedScale = 0.95f
+                    .clickable(
+                        interactionSource = ctaInteraction,
+                        indication = LocalIndication.current,
+                        enabled = enabled
                     ) {
+                        fireHaptic(if (isError) StudioHaptic.REJECT else StudioHaptic.CONFIRM)
                         onClick()
                     }
                     .padding(horizontal = 16.dp, vertical = 11.dp),
@@ -1946,6 +1988,44 @@ fun StickyActionBar(
             }
         }
     }
+}
+
+/**
+ * Material 3 Expressive Switch with checkmark/cross morphing thumb icon and semantic TOGGLE_ON / TOGGLE_OFF haptics.
+ */
+@Composable
+fun ExpressiveSwitch(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val cs = MaterialTheme.colorScheme
+    val fireHaptic = rememberStudioHaptic()
+    Switch(
+        checked = checked,
+        onCheckedChange = if (onCheckedChange != null) { next ->
+            fireHaptic(if (next) StudioHaptic.TOGGLE_ON else StudioHaptic.TOGGLE_OFF)
+            onCheckedChange(next)
+        } else null,
+        modifier = modifier,
+        enabled = enabled,
+        thumbContent = {
+            Icon(
+                imageVector = if (checked) StudioIcons.Check else StudioIcons.Close,
+                contentDescription = null,
+                tint = if (checked) cs.primary else cs.surfaceContainerHighest,
+                modifier = Modifier.size(SwitchDefaults.IconSize * 0.8f)
+            )
+        },
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = cs.onPrimary,
+            checkedTrackColor = cs.primary,
+            uncheckedThumbColor = cs.outline,
+            uncheckedTrackColor = cs.surfaceContainerHighest,
+            uncheckedBorderColor = cs.outline
+        )
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -2092,6 +2172,9 @@ fun TonalTogglePill(
     useSecondary: Boolean = false
 ) {
     val cs = MaterialTheme.colorScheme
+    val fireHaptic = rememberStudioHaptic()
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
     val bg by animateColorAsState(
         targetValue = when {
             selected && useSecondary -> cs.secondaryContainer
@@ -2111,13 +2194,23 @@ fun TonalTogglePill(
         label = "PillFg"
     )
     val cornerRadius by animateDpAsState(
-        targetValue = if (selected) 20.dp else 10.dp,
+        targetValue = when {
+            pressed -> 8.dp
+            selected -> 20.dp
+            else -> 10.dp
+        },
         animationSpec = ExpressiveMotion.fastSpatial(),
         label = "PillMorph"
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.95f else 1f,
+        animationSpec = ExpressiveMotion.fastSpatial(),
+        label = "PillScale"
     )
     val morphShape = RoundedCornerShape(cornerRadius)
     Box(
         modifier = modifier
+            .scale(scale)
             .clip(morphShape)
             .background(bg)
             .border(
@@ -2125,7 +2218,11 @@ fun TonalTogglePill(
                 color = if (selected) Color.Transparent else cardHairlineColor(),
                 shape = morphShape
             )
-            .expressivePressClickable(pressedScale = 0.95f) {
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current
+            ) {
+                fireHaptic(if (selected) StudioHaptic.TOGGLE_OFF else StudioHaptic.TOGGLE_ON)
                 onClick()
             }
             .padding(horizontal = 12.dp, vertical = 6.5.dp),
@@ -2276,19 +2373,10 @@ fun OverwriteOriginalRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Switch(
+        ExpressiveSwitch(
             checked = active,
-            onCheckedChange = if (enabled) { v ->
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onCheckedChange(v)
-            } else null,
-            enabled = enabled,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = cs.onPrimary,
-                checkedTrackColor = cs.primary,
-                uncheckedThumbColor = cs.outline,
-                uncheckedTrackColor = cs.surfaceContainerHighest
-            )
+            onCheckedChange = if (enabled) onCheckedChange else null,
+            enabled = enabled
         )
     }
 }
@@ -2296,20 +2384,26 @@ fun OverwriteOriginalRow(
 
   const mainActivityKt = `package ${pkg}
 
+import android.app.Activity
+import android.content.ClipDescription
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.expandVertically
@@ -2318,9 +2412,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -2328,17 +2424,23 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
+import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
+import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.mimeTypes
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -2346,6 +2448,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ${pkg}.data.model.AdvancedMkvSettings
 import ${pkg}.data.model.AppAccentPalette
+import ${pkg}.data.model.AppContrastLevel
 import ${pkg}.data.model.AppThemeMode
 import ${pkg}.data.model.JobStatus
 import ${pkg}.data.model.MkvTool
@@ -2357,6 +2460,8 @@ import ${pkg}.ui.theme.MkvStudioTheme
 import ${pkg}.ui.theme.StudioMonoFont
 import ${pkg}.viewmodel.MkvStudioUiState
 import ${pkg}.viewmodel.MkvStudioViewModel
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
 
 enum class StudioDestination(val label: String) {
     MUX("Mux"),
@@ -2380,6 +2485,19 @@ private data class ChangelogRelease(
 private val APP_CHANGELOG = listOf(
     ChangelogRelease(
         version = "v${config.versionName}",
+        title = "Android 17 (API 37) & Material 3 Expressive 1.5 Edition",
+        highlights = listOf(
+            "Upgraded build stack to Android 17 (compileSdk 37 / targetSdk 37), AGP 9.1.1, Gradle 9.3.1, Kotlin 2.2.10 & Compose Material 3 1.5.0",
+            "Official MaterialExpressiveTheme (MotionScheme.expressive), MediumFlexibleTopAppBar, HorizontalFloatingToolbar, LinearWavyProgressIndicator, ContainedLoadingIndicator & MaterialShapes polygons",
+            "Android 16/17 Live Updates promoted progress notifications (NotificationCompat.ProgressStyle) for active mux/extract/patch jobs",
+            "Full Predictive Back gesture choreography, System Photo Picker for Cover Art & Multi-Window Drag-and-Drop MKV/track input",
+            "Adaptive WindowSizeClass layouts: Phone Floating Pill Dock, Foldable/Landscape NavigationRail & Tablet Two-Pane Master-Detail",
+            "Dynamic Contrast levels (System, Standard, Medium, High), Android 17 semantic haptics, pill-to-squircle morphing CTA & checkmark-morphing switches",
+            "16 KB ELF page-size & zero-TEXTREL native binary compliance checks for Android 15-17 devices"
+        )
+    ),
+    ChangelogRelease(
+        version = "v1.6.0",
         title = "Zero-Copy In-Place Suite, Direct Storage & Pro Settings",
         highlights = listOf(
             "Full in-place mkvpropedit suite: add/replace/rename/delete Cover Art & Attachments, Track Statistics Tags, Video Crop/Geometry/HDR10, Global XML Tags, Segment Linking UIDs, and Matroska v4 Flags + BCP 47",
@@ -2396,7 +2514,7 @@ private val APP_CHANGELOG = listOf(
             "Replaced raw JSON dump with Structured Container Inspection (Container, Streams, Attachments & Chapters) + live search",
             "Replaced oversized red remove-input circle with a sleek compact 24dp close button",
             "Removed extra chevron dropdown arrow from the floating primary action button above the navigation bar",
-            "Completed Material 3 Expressive APK parity: translucent overlay action docks, spring press-scale feedback, primaryContainer connected pills, unobscured Tri-Tone swatches, 28dp drag handles & pill snackbars"
+            "Completed Material 3 Expressive APK parity: crisp overlay action docks, spring press-scale feedback, primaryContainer connected pills, unobscured Tri-Tone swatches & 28dp drag handles"
         )
     ),
     ChangelogRelease(
@@ -2426,7 +2544,6 @@ private val APP_CHANGELOG = listOf(
         highlights = listOf(
             "Expressive spring physics across tabs, accordions, button groups & predictive back",
             "Detached Floating Pill Navigation Bar hovering above gesture bar with auto-IME hide",
-            "Expressive SplitButtons on Mux, Headers & Chapters for 1-tap Overwrite vs Save Copy",
             "Connected morphing Button Groups on Track Filters, Edit Tabs & Settings Theme",
             "Animated Wavy Progress indicators on active Jobs & file imports + Shape-Morphing loaders",
             "Android 16 Segmented Card Stacks with 22dp outer / 5dp inner corner geometry",
@@ -2485,18 +2602,25 @@ class MainActivity : ComponentActivity() {
 
     private val studioViewModel: MkvStudioViewModel by viewModels()
 
+    @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handleIncomingIntent(intent)
         setContent {
             val state by studioViewModel.uiState.collectAsStateWithLifecycle()
+            val windowSizeClass = calculateWindowSizeClass(this)
             MkvStudioTheme(
                 themeMode = state.themeMode,
                 accentPalette = state.accentPalette,
+                contrastLevel = state.contrastLevel,
                 hapticsEnabled = state.hapticsEnabled
             ) {
-                MkvStudioRoot(vm = studioViewModel, state = state)
+                MkvStudioRoot(
+                    vm = studioViewModel,
+                    state = state,
+                    windowWidthSizeClass = windowSizeClass.widthSizeClass
+                )
             }
         }
     }
@@ -2520,10 +2644,22 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(
+    ExperimentalMaterial3Api::class,
+    ExperimentalMaterial3ExpressiveApi::class,
+    ExperimentalLayoutApi::class,
+    ExperimentalSharedTransitionApi::class,
+    ExperimentalFoundationApi::class
+)
 @Composable
-fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
+fun MkvStudioRoot(
+    vm: MkvStudioViewModel,
+    state: MkvStudioUiState,
+    windowWidthSizeClass: WindowWidthSizeClass = WindowWidthSizeClass.Compact
+) {
     val context = LocalContext.current
+    val activity = context as? Activity
+    val fireHaptic = rememberStudioHaptic()
     var currentTab by remember { mutableStateOf(StudioDestination.MUX) }
     var editSubTab by remember { mutableStateOf(EditSubTab.HEADERS) }
     var pendingTrackType by remember { mutableStateOf<String?>(null) }
@@ -2531,6 +2667,30 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
     var pendingExportPath by remember { mutableStateOf<String?>(null) }
     var pendingReplaceAttachmentId by remember { mutableStateOf<Int?>(null) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
+    var isDragTargetActive by remember { mutableStateOf(false) }
+
+    // Android 17 Predictive Back Gesture Choreography:
+    // Edit -> Chapters swipes smoothly back to Headers; secondary tabs swipe smoothly back to Mux.
+    val canPredictiveBackToHeaders = currentTab == StudioDestination.EDIT && editSubTab == EditSubTab.CHAPTERS
+    val canPredictiveBackToMux = currentTab != StudioDestination.MUX && !canPredictiveBackToHeaders
+
+    PredictiveBackHandler(enabled = canPredictiveBackToHeaders || canPredictiveBackToMux) { progressFlow ->
+        try {
+            progressFlow.collect { backEvent ->
+                predictiveBackProgress = backEvent.progress.coerceIn(0f, 1f)
+            }
+            fireHaptic(StudioHaptic.GESTURE_THRESHOLD_ACTIVATE)
+            if (canPredictiveBackToHeaders) {
+                editSubTab = EditSubTab.HEADERS
+            } else {
+                currentTab = StudioDestination.MUX
+            }
+            predictiveBackProgress = 0f
+        } catch (_: CancellationException) {
+            predictiveBackProgress = 0f
+        }
+    }
 
     val openAllFilesAccessSettings = remember(context) {
         {
@@ -2557,23 +2717,8 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
     val headersListState = rememberLazyListState()
     val chaptersListState = rememberLazyListState()
     val inspectScrollState = rememberScrollState()
+    val detailInspectScrollState = rememberScrollState()
     val jobsListState = rememberLazyListState()
-
-    val isScrolled by remember(currentTab, editSubTab) {
-        derivedStateOf {
-            when (currentTab) {
-                StudioDestination.MUX -> muxListState.canScrollBackward
-                StudioDestination.EXTRACT -> extractListState.canScrollBackward
-                StudioDestination.EDIT -> if (editSubTab == EditSubTab.HEADERS) {
-                    headersListState.canScrollBackward
-                } else {
-                    chaptersListState.canScrollBackward
-                }
-                StudioDestination.INSPECT -> inspectScrollState.value > 0
-                StudioDestination.JOBS -> jobsListState.canScrollBackward
-            }
-        }
-    }
 
     val openContainerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -2594,12 +2739,13 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
         contract = ActivityResultContracts.OpenDocument()
     ) { uri -> uri?.let { vm.addExternalAttachment(it) } }
 
+    // Android System Photo Picker for Cover Art (privacy-preserving, zero storage permission)
     val addCoverLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
+        contract = ActivityResultContracts.PickVisualMedia()
     ) { uri -> uri?.let { vm.addCoverArt(it) } }
 
     val addPropEditCoverLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
+        contract = ActivityResultContracts.PickVisualMedia()
     ) { uri -> uri?.let { vm.addPropEditCoverArt(it) } }
 
     val addPropEditAttachmentLauncher = rememberLauncherForActivityResult(
@@ -2641,543 +2787,766 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
         vm.estimateMuxOutputBytes(state)
     }
 
+    // Multi-Window Drag-and-Drop MKV / Track / Cover Art Target (Android 17 Desktop & Split-Screen)
+    val activeFileLoaded by rememberUpdatedState(state.activeFilePath != null)
+    val dragAndDropTarget = remember(activity) {
+        object : DragAndDropTarget {
+            override fun onEntered(event: DragAndDropEvent) {
+                isDragTargetActive = true
+            }
+
+            override fun onExited(event: DragAndDropEvent) {
+                isDragTargetActive = false
+            }
+
+            override fun onEnded(event: DragAndDropEvent) {
+                isDragTargetActive = false
+            }
+
+            override fun onDrop(event: DragAndDropEvent): Boolean {
+                isDragTargetActive = false
+                val androidEvent = event.toAndroidDragEvent()
+                val clipData = androidEvent.clipData ?: return false
+                if (clipData.itemCount <= 0) return false
+                val uri = clipData.getItemAt(0)?.uri ?: return false
+                runCatching { activity?.requestDragAndDropPermissions(androidEvent) }
+                val mime = context.contentResolver.getType(uri)?.lowercase(Locale.US).orEmpty()
+                val pathLower = uri.toString().lowercase(Locale.US)
+                fireHaptic(StudioHaptic.CONFIRM)
+                when {
+                    activeFileLoaded && (mime.startsWith("image/") ||
+                        pathLower.endsWith(".jpg") || pathLower.endsWith(".jpeg") ||
+                        pathLower.endsWith(".png") || pathLower.endsWith(".webp")) -> {
+                        vm.addCoverArt(uri)
+                    }
+                    activeFileLoaded && (mime.startsWith("audio/") ||
+                        mime.startsWith("text/") ||
+                        pathLower.endsWith(".srt") || pathLower.endsWith(".ass") ||
+                        pathLower.endsWith(".ssa") || pathLower.endsWith(".vtt") ||
+                        pathLower.endsWith(".sup") || pathLower.endsWith(".aac") ||
+                        pathLower.endsWith(".ac3") || pathLower.endsWith(".flac") ||
+                        pathLower.endsWith(".opus") || pathLower.endsWith(".dts")) -> {
+                        vm.addExternalTrack(uri, null)
+                    }
+                    else -> {
+                        vm.loadPrimaryContainer(uri)
+                    }
+                }
+                return true
+            }
+        }
+    }
+
     val cs = MaterialTheme.colorScheme
     val runningJobs = state.jobs.count { it.status == JobStatus.RUNNING }
     val imeVisible = WindowInsets.isImeVisible
-    val topBarBg by animateColorAsState(
-        targetValue = if (isScrolled) cs.surfaceContainerLow else cs.surface,
-        animationSpec = ExpressiveMotion.defaultEffects(),
-        label = "TopBarBg"
-    )
-    val topBarVerticalPad by animateDpAsState(
-        targetValue = if (isScrolled) 8.dp else 12.dp,
-        animationSpec = ExpressiveMotion.fastSpatial(),
-        label = "TopBarPad"
-    )
+    val useNavigationRail = windowWidthSizeClass != WindowWidthSizeClass.Compact
+    val showTabletInspectorPane = windowWidthSizeClass == WindowWidthSizeClass.Expanded &&
+        state.activeFilePath != null &&
+        currentTab != StudioDestination.INSPECT
+    val topBarScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
-    Scaffold(
-        containerColor = cs.surface,
-        topBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(topBarBg)
-                    .statusBarsPadding()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = topBarVerticalPad),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    StudioLogoMark(size = 30.dp)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "${config.appName}",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = cs.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (state.activeFilePath != null) state.activeFileName else "Matroska Toolkit · ARM64",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .dragAndDropTarget(
+                shouldStartDragAndDrop = { event ->
+                    val mimes = event.mimeTypes()
+                    mimes.isEmpty() || mimes.any { m ->
+                        m.startsWith("video/") ||
+                            m.startsWith("audio/") ||
+                            m.startsWith("image/") ||
+                            m.startsWith("text/") ||
+                            m == "application/x-matroska" ||
+                            m == "application/octet-stream" ||
+                            m == ClipDescription.MIMETYPE_TEXT_URILIST ||
+                            m == "*/*"
                     }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(cs.surfaceContainerHigh)
-                                .border(1.dp, cardHairlineColor(), CircleShape)
-                                .expressivePressClickable(pressedScale = 0.92f) {
-                                    vm.refreshAvailableStorage()
-                                    showSettingsSheet = true
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = StudioIcons.Settings,
-                                contentDescription = "Settings",
-                                tint = cs.onSurfaceVariant,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-                        Row(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(cs.secondaryContainer)
-                                .expressivePressClickable(pressedScale = 0.94f) {
-                                    openContainerLauncher.launch(arrayOf("*/*"))
-                                }
-                                .padding(horizontal = 13.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = StudioIcons.FolderOpen,
-                                contentDescription = "Open MKV",
-                                tint = cs.onSecondaryContainer,
-                                modifier = Modifier.size(15.dp)
-                            )
+                },
+                target = dragAndDropTarget
+            )
+    ) {
+        Scaffold(
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(topBarScrollBehavior.nestedScrollConnection),
+            containerColor = cs.surface,
+            topBar = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    MediumFlexibleTopAppBar(
+                        title = {
                             Text(
-                                text = "Open",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = cs.onSecondaryContainer,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-
-                // Material 3 Expressive Wavy Import Progress + Morphing Loader while staging/probing
-                if (state.isLoadingFile) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            ExpressiveMorphingLoader(
-                                size = 20.dp,
-                                containerColor = cs.primaryContainer,
-                                contentColor = cs.primary
-                            )
-                            Text(
-                                text = state.statusMessage ?: "Opening Matroska container...",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = cs.primary,
+                                text = "${config.appName}",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                        }
-                        ExpressiveWavyProgressIndicator(
-                            progress = state.loadProgress?.let { it.coerceIn(0, 100) / 100f },
-                            color = cs.primary,
-                            trackColor = cs.surfaceContainerHigh
-                        )
-                    }
-                }
-
-                // Integrated Inline Error & Low-Battery Alert Banners (zero pop-up toasts!)
-                AnimatedVisibility(
-                    visible = !state.errorMessage.isNullOrBlank(),
-                    enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
-                    exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
-                ) {
-                    state.errorMessage?.let { errText ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 14.dp, end = 14.dp, bottom = 8.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(cs.errorContainer)
-                                .border(1.dp, cs.error.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = StudioIcons.Warning,
-                                contentDescription = "Error",
-                                tint = cs.onErrorContainer,
-                                modifier = Modifier.size(16.dp)
-                            )
+                        },
+                        subtitle = {
                             Text(
-                                text = errText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onErrorContainer,
-                                modifier = Modifier.weight(1f)
+                                text = if (state.activeFilePath != null) {
+                                    state.activeFileName
+                                } else {
+                                    "Matroska Toolkit · ARM64 · API 37"
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Box(
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .background(cs.error.copy(alpha = 0.16f))
-                                    .expressivePressClickable(pressedScale = 0.88f) { vm.dismissError() },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = StudioIcons.Close,
-                                    contentDescription = "Dismiss error",
-                                    tint = cs.onErrorContainer,
-                                    modifier = Modifier.size(13.dp)
-                                )
+                        },
+                        navigationIcon = {
+                            Box(modifier = Modifier.padding(start = 12.dp, end = 6.dp)) {
+                                StudioLogoMark(size = 30.dp)
                             }
-                        }
-                    }
-                }
-
-                AnimatedVisibility(
-                    visible = !state.lowBatteryWarning.isNullOrBlank(),
-                    enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
-                    exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
-                ) {
-                    state.lowBatteryWarning?.let { warnText ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 14.dp, end = 14.dp, bottom = 8.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(cs.tertiaryContainer)
-                                .border(1.dp, cs.tertiary.copy(alpha = 0.3f), RoundedCornerShape(16.dp))
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = StudioIcons.Warning,
-                                contentDescription = "Low Battery",
-                                tint = cs.onTertiaryContainer,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = warnText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onTertiaryContainer,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(cs.tertiary)
-                                    .expressivePressClickable(pressedScale = 0.92f) {
-                                        vm.bypassLowBatteryAndRun()
-                                        currentTab = StudioDestination.JOBS
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                            ) {
-                                Text(
-                                    text = "Run Anyway",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = cs.onTertiary
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .background(cs.onTertiaryContainer.copy(alpha = 0.12f))
-                                    .expressivePressClickable(pressedScale = 0.88f) { vm.dismissLowBatteryWarning() },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = StudioIcons.Close,
-                                    contentDescription = "Dismiss",
-                                    tint = cs.onTertiaryContainer,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (isScrolled) {
-                    HorizontalDivider(color = cardHairlineColor(), thickness = 1.dp)
-                }
-            }
-        },
-        bottomBar = {
-            if (!imeVisible) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, cs.surface.copy(alpha = 0.90f))
-                            )
-                        )
-                        .navigationBarsPadding()
-                        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .shadow(elevation = 14.dp, shape = CircleShape)
-                            .clip(CircleShape)
-                            .background(cs.surfaceContainerHigh.copy(alpha = 0.95f))
-                            .border(1.dp, cardHairlineColor(), CircleShape)
-                            .padding(horizontal = 6.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        StudioDestination.entries.forEach { dest ->
-                            val active = currentTab == dest
-                            val pillBg by animateColorAsState(
-                                targetValue = if (active) cs.secondaryContainer else Color.Transparent,
-                                animationSpec = ExpressiveMotion.defaultEffects(),
-                                label = "NavPillBg"
-                            )
-                            val iconTint by animateColorAsState(
-                                targetValue = if (active) cs.onSecondaryContainer else cs.onSurfaceVariant,
-                                animationSpec = ExpressiveMotion.defaultEffects(),
-                                label = "NavIconTint"
-                            )
-                            val pillWidth by animateDpAsState(
-                                targetValue = if (active) 56.dp else 44.dp,
-                                animationSpec = ExpressiveMotion.fastSpatial(),
-                                label = "NavPillWidth"
-                            )
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(22.dp))
-                                    .expressivePressClickable(pressedScale = 0.93f) {
-                                        if (currentTab != dest) {
-                                            currentTab = dest
-                                        }
-                                    }
-                                    .padding(vertical = 3.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                        },
+                        actions = {
+                            Row(
+                                modifier = Modifier.padding(end = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .width(pillWidth)
-                                        .height(30.dp)
+                                        .size(36.dp)
                                         .clip(CircleShape)
-                                        .background(pillBg),
+                                        .background(cs.surfaceContainerHigh)
+                                        .border(1.dp, cardHairlineColor(), CircleShape)
+                                        .expressivePressClickable(pressedScale = 0.92f) {
+                                            vm.refreshAvailableStorage()
+                                            showSettingsSheet = true
+                                        },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = destinationIcon(dest),
-                                        contentDescription = dest.label,
-                                        tint = iconTint,
-                                        modifier = Modifier.size(18.dp)
+                                        imageVector = StudioIcons.Settings,
+                                        contentDescription = "Settings",
+                                        tint = cs.onSurfaceVariant,
+                                        modifier = Modifier.size(17.dp)
                                     )
-                                    if (dest == StudioDestination.JOBS && runningJobs > 0) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .offset(x = (-8).dp, y = 2.dp)
-                                                .size(15.dp)
-                                                .clip(CircleShape)
-                                                .background(cs.primary),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = runningJobs.toString(),
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = cs.onPrimary
-                                            )
-                                        }
-                                    }
                                 }
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(cs.secondaryContainer)
+                                        .expressivePressClickable(pressedScale = 0.94f) {
+                                            openContainerLauncher.launch(arrayOf("*/*"))
+                                        }
+                                        .padding(horizontal = 13.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = StudioIcons.FolderOpen,
+                                        contentDescription = "Open MKV",
+                                        tint = cs.onSecondaryContainer,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "Open",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = cs.onSecondaryContainer,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = cs.surface,
+                            scrolledContainerColor = cs.surfaceContainerLow,
+                            titleContentColor = cs.onSurface,
+                            subtitleContentColor = cs.onSurfaceVariant
+                        ),
+                        scrollBehavior = topBarScrollBehavior
+                    )
+
+                    // Material 3 Expressive 1.5 Wavy Import Progress + ContainedLoadingIndicator
+                    if (state.isLoadingFile) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(cs.surface)
+                                .padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                ExpressiveMorphingLoader(
+                                    size = 20.dp,
+                                    containerColor = cs.primaryContainer,
+                                    contentColor = cs.primary
+                                )
                                 Text(
-                                    text = dest.label,
-                                    fontSize = 10.sp,
-                                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
-                                    color = if (active) cs.onSurface else cs.onSurfaceVariant,
+                                    text = state.statusMessage ?: "Opening Matroska container...",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = cs.primary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            ExpressiveWavyProgressIndicator(
+                                progress = state.loadProgress?.let { it.coerceIn(0, 100) / 100f },
+                                color = cs.primary,
+                                trackColor = cs.surfaceContainerHigh
+                            )
+                        }
+                    }
+
+                    // Integrated Inline Error & Low-Battery Alert Banners (zero pop-up toasts!)
+                    AnimatedVisibility(
+                        visible = !state.errorMessage.isNullOrBlank(),
+                        enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
+                        exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
+                    ) {
+                        state.errorMessage?.let { errText ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(cs.surface)
+                                    .padding(start = 14.dp, end = 14.dp, bottom = 8.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(cs.errorContainer)
+                                    .border(1.dp, cs.error.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = StudioIcons.Warning,
+                                    contentDescription = "Error",
+                                    tint = cs.onErrorContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = errText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .background(cs.error.copy(alpha = 0.16f))
+                                        .expressivePressClickable(pressedScale = 0.88f) { vm.dismissError() },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = StudioIcons.Close,
+                                        contentDescription = "Dismiss error",
+                                        tint = cs.onErrorContainer,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = !state.lowBatteryWarning.isNullOrBlank(),
+                        enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
+                        exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
+                    ) {
+                        state.lowBatteryWarning?.let { warnText ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(cs.surface)
+                                    .padding(start = 14.dp, end = 14.dp, bottom = 8.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(cs.tertiaryContainer)
+                                    .border(1.dp, cs.tertiary.copy(alpha = 0.3f), RoundedCornerShape(16.dp))
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = StudioIcons.Warning,
+                                    contentDescription = "Low Battery",
+                                    tint = cs.onTertiaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = warnText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onTertiaryContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(cs.tertiary)
+                                        .expressivePressClickable(pressedScale = 0.92f) {
+                                            vm.bypassLowBatteryAndRun()
+                                            currentTab = StudioDestination.JOBS
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = "Run Anyway",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = cs.onTertiary
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .background(cs.onTertiaryContainer.copy(alpha = 0.12f))
+                                        .expressivePressClickable(pressedScale = 0.88f) { vm.dismissLowBatteryWarning() },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = StudioIcons.Close,
+                                        contentDescription = "Dismiss",
+                                        tint = cs.onTertiaryContainer,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (topBarScrollBehavior.state.collapsedFraction > 0.05f) {
+                        HorizontalDivider(color = cardHairlineColor(), thickness = 1.dp)
+                    }
+                }
+            },
+            bottomBar = {
+                if (!useNavigationRail && !imeVisible) {
+                    // Compact Phone: Crisp Solid Tonal Detached Floating Pill Navigation Dock (zero glass blur)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .shadow(elevation = 10.dp, shape = CircleShape)
+                                .clip(CircleShape)
+                                .background(cs.surfaceContainerHigh)
+                                .border(1.dp, cardHairlineColor(), CircleShape)
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            StudioDestination.entries.forEach { dest ->
+                                val active = currentTab == dest
+                                val pillBg by animateColorAsState(
+                                    targetValue = if (active) cs.secondaryContainer else Color.Transparent,
+                                    animationSpec = ExpressiveMotion.defaultEffects(),
+                                    label = "NavPillBg"
+                                )
+                                val iconTint by animateColorAsState(
+                                    targetValue = if (active) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                                    animationSpec = ExpressiveMotion.defaultEffects(),
+                                    label = "NavIconTint"
+                                )
+                                val pillWidth by animateDpAsState(
+                                    targetValue = if (active) 56.dp else 44.dp,
+                                    animationSpec = ExpressiveMotion.fastSpatial(),
+                                    label = "NavPillWidth"
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(22.dp))
+                                        .expressivePressClickable(pressedScale = 0.93f) {
+                                            if (currentTab != dest) {
+                                                fireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
+                                                currentTab = dest
+                                            }
+                                        }
+                                        .padding(vertical = 3.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(pillWidth)
+                                            .height(30.dp)
+                                            .clip(CircleShape)
+                                            .background(pillBg),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = destinationIcon(dest),
+                                            contentDescription = dest.label,
+                                            tint = iconTint,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        if (dest == StudioDestination.JOBS && runningJobs > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .offset(x = (-8).dp, y = 2.dp)
+                                                    .size(15.dp)
+                                                    .clip(CircleShape)
+                                                    .background(cs.primary),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = runningJobs.toString(),
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = cs.onPrimary
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = dest.label,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
+                                        color = if (active) cs.onSurface else cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
-    ) { padding ->
-        val bottomNavInset = padding.calculateBottomPadding()
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = padding.calculateTopPadding())
-                .imePadding()
-        ) {
-            AnimatedContent(
-                targetState = currentTab,
-                transitionSpec = {
-                    (fadeIn(ExpressiveMotion.defaultEffects()) +
-                        slideInVertically(ExpressiveMotion.fastSpatial()) { it / 32 }) togetherWith
-                        fadeOut(ExpressiveMotion.fastEffects())
-                },
-                label = "ExpressiveTabSwitch"
-            ) { tab ->
-                when (tab) {
-                    StudioDestination.MUX -> MultiplexerScreen(
-                        state = state,
-                        listState = muxListState,
-                        estimatedOutputBytes = estimatedOutputBytes,
-                        bottomNavInset = bottomNavInset,
-                        onOpenFile = { openContainerLauncher.launch(arrayOf("*/*")) },
-                        onOpenRecent = vm::openRecentFile,
-                        onRemoveRecent = vm::removeRecentFile,
-                        onClearInput = vm::clearLoadedInput,
-                        onAddAudio = {
-                            pendingTrackType = "audio"
-                            addTrackLauncher.launch(arrayOf("*/*"))
-                        },
-                        onAddSubtitle = {
-                            pendingTrackType = "subtitles"
-                            addTrackLauncher.launch(arrayOf("*/*"))
-                        },
-                        onAddMediaFile = {
-                            pendingTrackType = null
-                            addTrackLauncher.launch(arrayOf("*/*"))
-                        },
-                        onAppendFile = { appendContainerLauncher.launch(arrayOf("*/*")) },
-                        onRemoveAppendedFile = vm::removeAppendedFile,
-                        onMoveAppendedFile = vm::moveAppendedFile,
-                        onAddAttachment = { addAttachmentLauncher.launch(arrayOf("*/*")) },
-                        onAddCover = { addCoverLauncher.launch(arrayOf("image/*")) },
-                        onToggleAttachment = vm::toggleAttachment,
-                        onRemoveAttachment = vm::removeAttachment,
-                        onSegmentTitleChange = vm::updateSegmentTitle,
-                        onOutputFileNameChange = vm::updateOutputFileName,
-                        onToggleOverwriteOriginal = vm::setOverwriteOriginal,
-                        onUpdateTrack = vm::updateTrackById,
-                        onRemoveTrack = vm::removeTrackById,
-                        onMoveTrack = vm::moveTrackById,
-                        onBulkSelectTracks = vm::bulkSetTrackSelection,
-                        onKeepDefaultTracks = vm::keepDefaultTracksOnly,
-                        onMeasureTrackSize = vm::calculateTrackSize,
-                        onUpdateSplit = vm::updateSplitConfig,
-                        onToggleWebmMode = vm::setMuxWebmMode,
-                        onToggleStripGlobalTags = vm::setMuxStripGlobalTags,
-                        onToggleStripTrackTags = vm::setMuxStripTrackTags,
-                        onToggleGenChaptersOnAppend = vm::setMuxGenerateChaptersOnAppend,
-                        onCustomCliArgsChange = vm::updateCustomMuxCliArgs,
-                        liveCommandPreview = if (state.advancedSettings.proCliModeEnabled) vm.buildLiveMuxCommandPreview(state) else "",
-                        onRefreshStorage = vm::refreshAvailableStorage,
-                        onClearCache = vm::clearTemporaryCache,
-                        onStartMux = {
-                            if (vm.startMuxJob()) {
-                                currentTab = StudioDestination.JOBS
-                            }
+        ) { padding ->
+            val bottomNavInset = if (useNavigationRail) 0.dp else padding.calculateBottomPadding()
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = padding.calculateTopPadding())
+                    .imePadding()
+            ) {
+                // Medium (Foldables/Landscape) & Expanded (Tablets): Expressive NavigationRail
+                if (useNavigationRail) {
+                    NavigationRail(
+                        containerColor = cs.surfaceContainerLow,
+                        contentColor = cs.onSurfaceVariant
+                    ) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        StudioDestination.entries.forEach { dest ->
+                            val active = currentTab == dest
+                            NavigationRailItem(
+                                selected = active,
+                                onClick = {
+                                    if (currentTab != dest) {
+                                        fireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
+                                        currentTab = dest
+                                    }
+                                },
+                                icon = {
+                                    Box {
+                                        Icon(
+                                            imageVector = destinationIcon(dest),
+                                            contentDescription = dest.label,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                        if (dest == StudioDestination.JOBS && runningJobs > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .offset(x = 6.dp, y = (-4).dp)
+                                                    .size(14.dp)
+                                                    .clip(CircleShape)
+                                                    .background(cs.primary),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = runningJobs.toString(),
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = cs.onPrimary
+                                                )
+                                            }
+                                        }
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = dest.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = cs.onSecondaryContainer,
+                                    selectedTextColor = cs.onSurface,
+                                    indicatorColor = cs.secondaryContainer,
+                                    unselectedIconColor = cs.onSurfaceVariant,
+                                    unselectedTextColor = cs.onSurfaceVariant
+                                )
+                            )
                         }
-                    )
-                    StudioDestination.EXTRACT -> ExtractorScreen(
-                        state = state,
-                        listState = extractListState,
-                        bottomNavInset = bottomNavInset,
-                        onOpenFile = { openContainerLauncher.launch(arrayOf("*/*")) },
-                        onMeasureTrackSize = vm::calculateTrackSize,
-                        onExtract = { trackIds, attIds, ch, ogm, tags, cue, ts ->
-                            if (vm.startExtractJob(trackIds, attIds, ch, ogm, tags, cue, ts)) {
-                                currentTab = StudioDestination.JOBS
-                            }
-                        }
-                    )
-                    StudioDestination.EDIT -> Column(modifier = Modifier.fillMaxSize()) {
-                        ExpressiveConnectedButtonGroup(
-                            items = listOf(
-                                "Headers",
-                                if (state.chapters.isNotEmpty()) "Chapters (\${state.chapters.size})" else "Chapters"
-                            ),
-                            icons = listOf(StudioIcons.Sliders, StudioIcons.Bookmark),
-                            selectedIndex = if (editSubTab == EditSubTab.HEADERS) 0 else 1,
-                            onSelect = { idx ->
-                                editSubTab = if (idx == 0) EditSubTab.HEADERS else EditSubTab.CHAPTERS
-                            },
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                        )
+                    }
+                    VerticalDivider(color = cardHairlineColor(), thickness = 1.dp)
+                }
 
-                        Crossfade(
-                            targetState = editSubTab,
-                            animationSpec = ExpressiveMotion.defaultEffects(),
-                            modifier = Modifier.weight(1f),
-                            label = "EditSubCrossfade"
-                        ) { sub ->
-                            if (sub == EditSubTab.HEADERS) {
-                                HeaderEditorScreen(
+                // Primary Workspace Pane with Predictive Back Choreography & SharedTransitionLayout
+                Box(
+                    modifier = Modifier
+                        .weight(if (showTabletInspectorPane) 1.35f else 1f)
+                        .fillMaxHeight()
+                        .scale(1f - (predictiveBackProgress * 0.04f))
+                        .offset(x = (predictiveBackProgress * 18f).dp)
+                ) {
+                    SharedTransitionLayout {
+                        AnimatedContent(
+                            targetState = currentTab,
+                            transitionSpec = {
+                                (fadeIn(ExpressiveMotion.defaultEffects()) +
+                                    slideInVertically(ExpressiveMotion.fastSpatial()) { it / 32 }) togetherWith
+                                    fadeOut(ExpressiveMotion.fastEffects())
+                            },
+                            label = "ExpressiveTabSwitch"
+                        ) { tab ->
+                            when (tab) {
+                                StudioDestination.MUX -> MultiplexerScreen(
                                     state = state,
-                                    listState = headersListState,
+                                    listState = muxListState,
+                                    estimatedOutputBytes = estimatedOutputBytes,
                                     bottomNavInset = bottomNavInset,
                                     onOpenFile = { openContainerLauncher.launch(arrayOf("*/*")) },
-                                    onEnableDirectStorage = openAllFilesAccessSettings,
-                                    onTitleChange = vm::updateSegmentTitle,
-                                    onDateChange = vm::updateDateUtc,
-                                    onSegmentUidChange = vm::updateSegmentUid,
-                                    onPrevUidChange = vm::updatePrevSegmentUid,
-                                    onNextUidChange = vm::updateNextSegmentUid,
+                                    onOpenRecent = vm::openRecentFile,
+                                    onRemoveRecent = vm::removeRecentFile,
+                                    onClearInput = vm::clearLoadedInput,
+                                    onAddAudio = {
+                                        pendingTrackType = "audio"
+                                        addTrackLauncher.launch(arrayOf("*/*"))
+                                    },
+                                    onAddSubtitle = {
+                                        pendingTrackType = "subtitles"
+                                        addTrackLauncher.launch(arrayOf("*/*"))
+                                    },
+                                    onAddMediaFile = {
+                                        pendingTrackType = null
+                                        addTrackLauncher.launch(arrayOf("*/*"))
+                                    },
+                                    onAppendFile = { appendContainerLauncher.launch(arrayOf("*/*")) },
+                                    onRemoveAppendedFile = vm::removeAppendedFile,
+                                    onMoveAppendedFile = vm::moveAppendedFile,
+                                    onAddAttachment = { addAttachmentLauncher.launch(arrayOf("*/*")) },
+                                    onAddCover = {
+                                        addCoverLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    onToggleAttachment = vm::toggleAttachment,
+                                    onRemoveAttachment = vm::removeAttachment,
+                                    onSegmentTitleChange = vm::updateSegmentTitle,
+                                    onOutputFileNameChange = vm::updateOutputFileName,
                                     onToggleOverwriteOriginal = vm::setOverwriteOriginal,
                                     onUpdateTrack = vm::updateTrackById,
-                                    onAddCoverInPlace = { addPropEditCoverLauncher.launch(arrayOf("image/*")) },
-                                    onAddAttachmentInPlace = { addPropEditAttachmentLauncher.launch(arrayOf("*/*")) },
-                                    onReplaceAttachmentInPlace = { attId ->
-                                        pendingReplaceAttachmentId = attId
-                                        replacePropEditAttachmentLauncher.launch(arrayOf("*/*"))
-                                    },
-                                    onRenameAttachmentInPlace = vm::renamePropEditAttachment,
-                                    onRemovePendingAttachmentOp = vm::removePendingPropEditAttachmentOp,
-                                    onToggleDeleteAttachment = vm::toggleDeleteAttachmentOnPropEdit,
-                                    onSetTrackStatsAction = vm::setTrackStatsAction,
-                                    onUpdateGlobalTags = vm::updateGlobalTagFields,
-                                    onToggleRemoveChapters = vm::toggleRemoveChaptersOnPropEdit,
-                                    onToggleRemoveTags = vm::toggleRemoveTagsOnPropEdit,
-                                    onCustomCliArgsChange = vm::updateCustomPropEditCliArgs,
-                                    liveCommandPreview = if (state.advancedSettings.proCliModeEnabled) vm.buildLivePropEditCommandPreview(state) else "",
-                                    onApplyInPlace = {
-                                        vm.applyHeaderEditsInPlace()
-                                        currentTab = StudioDestination.JOBS
+                                    onRemoveTrack = vm::removeTrackById,
+                                    onMoveTrack = vm::moveTrackById,
+                                    onBulkSelectTracks = vm::bulkSetTrackSelection,
+                                    onKeepDefaultTracks = vm::keepDefaultTracksOnly,
+                                    onMeasureTrackSize = vm::calculateTrackSize,
+                                    onUpdateSplit = vm::updateSplitConfig,
+                                    onToggleWebmMode = vm::setMuxWebmMode,
+                                    onToggleStripGlobalTags = vm::setMuxStripGlobalTags,
+                                    onToggleStripTrackTags = vm::setMuxStripTrackTags,
+                                    onToggleGenChaptersOnAppend = vm::setMuxGenerateChaptersOnAppend,
+                                    onCustomCliArgsChange = vm::updateCustomMuxCliArgs,
+                                    liveCommandPreview = if (state.advancedSettings.proCliModeEnabled) vm.buildLiveMuxCommandPreview(state) else "",
+                                    onRefreshStorage = vm::refreshAvailableStorage,
+                                    onClearCache = vm::clearTemporaryCache,
+                                    onStartMux = {
+                                        if (vm.startMuxJob()) {
+                                            currentTab = StudioDestination.JOBS
+                                        }
                                     }
                                 )
-                            } else {
-                                ChapterEditorScreen(
+                                StudioDestination.EXTRACT -> ExtractorScreen(
                                     state = state,
-                                    listState = chaptersListState,
+                                    listState = extractListState,
                                     bottomNavInset = bottomNavInset,
                                     onOpenFile = { openContainerLauncher.launch(arrayOf("*/*")) },
-                                    onEnableDirectStorage = openAllFilesAccessSettings,
-                                    onAddChapter = vm::addChapter,
-                                    onImportChapters = { importChaptersLauncher.launch(arrayOf("*/*")) },
-                                    onImportTimestampsText = vm::importChaptersFromText,
-                                    onRemoveChapter = vm::removeChapter,
-                                    onToggleOverwriteOriginal = vm::setOverwriteOriginal,
-                                    onWriteChapters = {
-                                        vm.applyChaptersOnly()
-                                        currentTab = StudioDestination.JOBS
+                                    onMeasureTrackSize = vm::calculateTrackSize,
+                                    onExtract = { trackIds, attIds, ch, ogm, tags, cue, ts ->
+                                        if (vm.startExtractJob(trackIds, attIds, ch, ogm, tags, cue, ts)) {
+                                            currentTab = StudioDestination.JOBS
+                                        }
+                                    }
+                                )
+                                StudioDestination.EDIT -> Column(modifier = Modifier.fillMaxSize()) {
+                                    ExpressiveConnectedButtonGroup(
+                                        items = listOf(
+                                            "Headers",
+                                            if (state.chapters.isNotEmpty()) "Chapters (\${state.chapters.size})" else "Chapters"
+                                        ),
+                                        icons = listOf(StudioIcons.Sliders, StudioIcons.Bookmark),
+                                        selectedIndex = if (editSubTab == EditSubTab.HEADERS) 0 else 1,
+                                        onSelect = { idx ->
+                                            editSubTab = if (idx == 0) EditSubTab.HEADERS else EditSubTab.CHAPTERS
+                                        },
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                    )
+
+                                    Crossfade(
+                                        targetState = editSubTab,
+                                        animationSpec = ExpressiveMotion.defaultEffects(),
+                                        modifier = Modifier.weight(1f),
+                                        label = "EditSubCrossfade"
+                                    ) { sub ->
+                                        if (sub == EditSubTab.HEADERS) {
+                                            HeaderEditorScreen(
+                                                state = state,
+                                                listState = headersListState,
+                                                bottomNavInset = bottomNavInset,
+                                                onOpenFile = { openContainerLauncher.launch(arrayOf("*/*")) },
+                                                onEnableDirectStorage = openAllFilesAccessSettings,
+                                                onTitleChange = vm::updateSegmentTitle,
+                                                onDateChange = vm::updateDateUtc,
+                                                onSegmentUidChange = vm::updateSegmentUid,
+                                                onPrevUidChange = vm::updatePrevSegmentUid,
+                                                onNextUidChange = vm::updateNextSegmentUid,
+                                                onToggleOverwriteOriginal = vm::setOverwriteOriginal,
+                                                onUpdateTrack = vm::updateTrackById,
+                                                onAddCoverInPlace = {
+                                                    addPropEditCoverLauncher.launch(
+                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                    )
+                                                },
+                                                onAddAttachmentInPlace = { addPropEditAttachmentLauncher.launch(arrayOf("*/*")) },
+                                                onReplaceAttachmentInPlace = { attId ->
+                                                    pendingReplaceAttachmentId = attId
+                                                    replacePropEditAttachmentLauncher.launch(arrayOf("*/*"))
+                                                },
+                                                onRenameAttachmentInPlace = vm::renamePropEditAttachment,
+                                                onRemovePendingAttachmentOp = vm::removePendingPropEditAttachmentOp,
+                                                onToggleDeleteAttachment = vm::toggleDeleteAttachmentOnPropEdit,
+                                                onSetTrackStatsAction = vm::setTrackStatsAction,
+                                                onUpdateGlobalTags = vm::updateGlobalTagFields,
+                                                onToggleRemoveChapters = vm::toggleRemoveChaptersOnPropEdit,
+                                                onToggleRemoveTags = vm::toggleRemoveTagsOnPropEdit,
+                                                onCustomCliArgsChange = vm::updateCustomPropEditCliArgs,
+                                                liveCommandPreview = if (state.advancedSettings.proCliModeEnabled) vm.buildLivePropEditCommandPreview(state) else "",
+                                                onApplyInPlace = {
+                                                    vm.applyHeaderEditsInPlace()
+                                                    currentTab = StudioDestination.JOBS
+                                                }
+                                            )
+                                        } else {
+                                            ChapterEditorScreen(
+                                                state = state,
+                                                listState = chaptersListState,
+                                                bottomNavInset = bottomNavInset,
+                                                onOpenFile = { openContainerLauncher.launch(arrayOf("*/*")) },
+                                                onEnableDirectStorage = openAllFilesAccessSettings,
+                                                onAddChapter = vm::addChapter,
+                                                onImportChapters = { importChaptersLauncher.launch(arrayOf("*/*")) },
+                                                onImportTimestampsText = vm::importChaptersFromText,
+                                                onRemoveChapter = vm::removeChapter,
+                                                onToggleOverwriteOriginal = vm::setOverwriteOriginal,
+                                                onWriteChapters = {
+                                                    vm.applyChaptersOnly()
+                                                    currentTab = StudioDestination.JOBS
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                                StudioDestination.INSPECT -> InspectorScreen(
+                                    state = state,
+                                    scrollState = inspectScrollState,
+                                    bottomNavInset = bottomNavInset,
+                                    onOpenFile = { openContainerLauncher.launch(arrayOf("*/*")) }
+                                )
+                                StudioDestination.JOBS -> JobQueueScreen(
+                                    state = state,
+                                    listState = jobsListState,
+                                    bottomNavInset = bottomNavInset,
+                                    onCancel = vm::cancelJob,
+                                    onClearFinished = vm::clearFinishedJobs,
+                                    onSaveToFolder = { jobId, path ->
+                                        pendingExportJobId = jobId
+                                        pendingExportPath = path
+                                        exportFolderLauncher.launch(null)
                                     }
                                 )
                             }
                         }
                     }
-                    StudioDestination.INSPECT -> InspectorScreen(
-                        state = state,
-                        scrollState = inspectScrollState,
-                        bottomNavInset = bottomNavInset,
-                        onOpenFile = { openContainerLauncher.launch(arrayOf("*/*")) }
+                }
+
+                // Expanded Tablet Two-Pane Detail: Live Container Inspector alongside active editor
+                if (showTabletInspectorPane) {
+                    VerticalDivider(color = cardHairlineColor(), thickness = 1.dp)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(cs.surfaceContainerLowest)
+                    ) {
+                        InspectorScreen(
+                            state = state,
+                            scrollState = detailInspectScrollState,
+                            bottomNavInset = 0.dp,
+                            onOpenFile = { openContainerLauncher.launch(arrayOf("*/*")) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Crisp Solid Tonal Multi-Window Drag-and-Drop Overlay (zero backdrop blur)
+        AnimatedVisibility(
+            visible = isDragTargetActive,
+            enter = fadeIn(ExpressiveMotion.fastEffects()),
+            exit = fadeOut(ExpressiveMotion.fastEffects())
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(cs.scrim.copy(alpha = 0.45f))
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth(0.85f)
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(cs.primaryContainer)
+                        .border(2.dp, cs.primary, RoundedCornerShape(28.dp))
+                        .padding(horizontal = 24.dp, vertical = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = StudioIcons.FolderOpen,
+                        contentDescription = null,
+                        tint = cs.onPrimaryContainer,
+                        modifier = Modifier.size(34.dp)
                     )
-                    StudioDestination.JOBS -> JobQueueScreen(
-                        state = state,
-                        listState = jobsListState,
-                        bottomNavInset = bottomNavInset,
-                        onCancel = vm::cancelJob,
-                        onClearFinished = vm::clearFinishedJobs,
-                        onSaveToFolder = { jobId, path ->
-                            pendingExportJobId = jobId
-                            pendingExportPath = path
-                            exportFolderLauncher.launch(null)
-                        }
+                    Text(
+                        text = "Drop to Import into MKV Studio",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = cs.onPrimaryContainer
+                    )
+                    Text(
+                        text = if (state.activeFilePath != null) {
+                            "Drop an MKV/MP4 to open, audio/subtitle to add track, or image for cover art."
+                        } else {
+                            "Drop any MKV, MP4, WebM, or Matroska file to inspect & mux."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onPrimaryContainer
                     )
                 }
             }
         }
     }
 
-    // Settings Bottom Sheet (Appearance + Storage & Guard + Advanced MKVToolNix Settings + Changelog + About)
+    // Settings Bottom Sheet (Appearance + Contrast + Storage & Guard + Advanced MKVToolNix Settings + Changelog + About)
     if (showSettingsSheet) {
         SettingsBottomSheet(
             state = state,
             onDismiss = { showSettingsSheet = false },
             onSelectTheme = vm::setThemeMode,
             onSelectAccent = vm::setAccentPalette,
+            onSelectContrast = vm::setContrastLevel,
             onToggleOverwrite = vm::setOverwriteOriginal,
             onToggleHaptics = vm::setHapticsEnabled,
             onOpenDirectStorageSettings = openAllFilesAccessSettings,
@@ -3195,6 +3564,7 @@ private fun SettingsBottomSheet(
     onDismiss: () -> Unit,
     onSelectTheme: (AppThemeMode) -> Unit,
     onSelectAccent: (AppAccentPalette) -> Unit,
+    onSelectContrast: (AppContrastLevel) -> Unit,
     onToggleOverwrite: (Boolean) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onOpenDirectStorageSettings: () -> Unit,
@@ -3204,7 +3574,7 @@ private fun SettingsBottomSheet(
 ) {
     val cs = MaterialTheme.colorScheme
     val sp = LocalStreamPalette.current
-    val fireHaptic = rememberExpressiveHaptic()
+    val fireHaptic = rememberStudioHaptic()
     var advancedExpanded by remember { mutableStateOf(false) }
     var changelogExpanded by remember { mutableStateOf(false) }
 
@@ -3251,7 +3621,7 @@ private fun SettingsBottomSheet(
                 }
             }
 
-            // 1. Appearance (Theme Mode + Android 16 Tri-Tone Accent Swatches)
+            // 1. Appearance (Theme Mode + Android 17 Contrast Level + Tri-Tone Accent Swatches)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -3271,6 +3641,17 @@ private fun SettingsBottomSheet(
                     items = AppThemeMode.entries.map { it.label },
                     selectedIndex = AppThemeMode.entries.indexOf(state.themeMode).coerceAtLeast(0),
                     onSelect = { idx -> onSelectTheme(AppThemeMode.entries[idx]) }
+                )
+
+                Text(
+                    text = "Contrast Level",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant
+                )
+                ExpressiveConnectedButtonGroup(
+                    items = AppContrastLevel.entries.map { it.label },
+                    selectedIndex = AppContrastLevel.entries.indexOf(state.contrastLevel).coerceAtLeast(0),
+                    onSelect = { idx -> onSelectContrast(AppContrastLevel.entries[idx]) }
                 )
 
                 Text(
@@ -3305,7 +3686,7 @@ private fun SettingsBottomSheet(
                                     shape = RoundedCornerShape(16.dp)
                                 )
                                 .clickable {
-                                    fireHaptic()
+                                    fireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
                                     onSelectAccent(palette)
                                 }
                                 .padding(vertical = 9.dp),
@@ -3359,7 +3740,6 @@ private fun SettingsBottomSheet(
                         .background(cs.surfaceContainerLow)
                         .border(1.dp, cardHairlineColor(), RoundedCornerShape(14.dp))
                         .clickable {
-                            fireHaptic()
                             onToggleHaptics(!state.hapticsEnabled)
                         }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -3373,18 +3753,14 @@ private fun SettingsBottomSheet(
                             color = cs.onSurface
                         )
                         Text(
-                            text = "Crisp haptic feedback on toggles, filters & track reordering.",
+                            text = "Android 17 semantic haptic feedback on toggles, filters & track reordering.",
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant
                         )
                     }
-                    Switch(
+                    ExpressiveSwitch(
                         checked = state.hapticsEnabled,
-                        onCheckedChange = onToggleHaptics,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = cs.onPrimary,
-                            checkedTrackColor = cs.primary
-                        )
+                        onCheckedChange = onToggleHaptics
                     )
                 }
                 // #33 Direct Storage Access (Zero-Copy All Files Access)
@@ -3395,7 +3771,7 @@ private fun SettingsBottomSheet(
                         .background(cs.surfaceContainerLow)
                         .border(1.dp, cardHairlineColor(), RoundedCornerShape(14.dp))
                         .clickable {
-                            fireHaptic()
+                            fireHaptic(StudioHaptic.CONFIRM)
                             onOpenDirectStorageSettings()
                         }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -3451,7 +3827,6 @@ private fun SettingsBottomSheet(
                         .background(cs.surfaceContainerLow)
                         .border(1.dp, cardHairlineColor(), RoundedCornerShape(14.dp))
                         .clickable {
-                            fireHaptic()
                             onToggleLowBatteryGuard(!state.lowBatteryGuardEnabled)
                         }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -3470,13 +3845,9 @@ private fun SettingsBottomSheet(
                             color = cs.onSurfaceVariant
                         )
                     }
-                    Switch(
+                    ExpressiveSwitch(
                         checked = state.lowBatteryGuardEnabled,
-                        onCheckedChange = onToggleLowBatteryGuard,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = cs.onPrimary,
-                            checkedTrackColor = cs.primary
-                        )
+                        onCheckedChange = onToggleLowBatteryGuard
                     )
                 }
                 Row(
@@ -3510,7 +3881,7 @@ private fun SettingsBottomSheet(
                             .clip(PillShape12)
                             .background(if (state.cacheUsageBytes > 0L) cs.secondaryContainer else cs.surfaceContainerHigh)
                             .clickable(enabled = state.cacheUsageBytes > 0L) {
-                                fireHaptic()
+                                fireHaptic(StudioHaptic.CONFIRM)
                                 onClearCache()
                             }
                             .padding(horizontal = 12.dp, vertical = 7.dp)
@@ -3583,7 +3954,6 @@ private fun SettingsBottomSheet(
                                 .background(cs.surfaceContainerLow)
                                 .border(1.dp, cardHairlineColor(), shape)
                                 .clickable {
-                                    fireHaptic()
                                     onChange(!checked)
                                 }
                                 .padding(horizontal = 11.dp, vertical = 9.dp),
@@ -3602,13 +3972,9 @@ private fun SettingsBottomSheet(
                                     color = cs.onSurfaceVariant
                                 )
                             }
-                            Switch(
+                            ExpressiveSwitch(
                                 checked = checked,
-                                onCheckedChange = onChange,
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = cs.onPrimary,
-                                    checkedTrackColor = cs.primary
-                                )
+                                onCheckedChange = onChange
                             )
                         }
                     }
@@ -3691,7 +4057,10 @@ private fun SettingsBottomSheet(
                             color = cs.primary
                         )
                     }
-                    MicroChip(label = "arm64-v8a", emphasized = true, monospace = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        MicroChip(label = "API 37", emphasized = true, monospace = true)
+                        MicroChip(label = "arm64-v8a", emphasized = false, monospace = true)
+                    }
                 }
 
                 HorizontalDivider(color = cardHairlineColor(), thickness = 1.dp)
@@ -3810,7 +4179,7 @@ private val QUICK_ISO_LANGUAGES = listOf(
     "eng", "jpn", "hin", "tam", "tel", "spa", "fre", "ger", "kor", "und"
 )
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun MultiplexerScreen(
     state: MkvStudioUiState,
@@ -4135,10 +4504,10 @@ fun MultiplexerScreen(
                 }
             }
 
-            // 2. Material 3 Expressive Floating Pill Action Toolbar (+ expandable FAB-style More menu)
+            // 2. Official Material 3 Expressive 1.5 HorizontalFloatingToolbar (+ expandable squircle-to-circle More toggle)
             item(key = "toolstrip") {
                 var moreActionsOpen by remember { mutableStateOf(false) }
-                val fireHaptic = rememberExpressiveHaptic()
+                val fireHaptic = rememberStudioHaptic()
                 val moreAngle by animateFloatAsState(
                     targetValue = if (moreActionsOpen) 45f else 0f,
                     animationSpec = ExpressiveMotion.fastSpatial(),
@@ -4161,15 +4530,16 @@ fun MultiplexerScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
+                        HorizontalFloatingToolbar(
+                            expanded = true,
+                            colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
+                                toolbarContainerColor = cs.surfaceContainerHigh,
+                                toolbarContentColor = cs.onSurface
+                            ),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(CircleShape)
-                                .background(cs.surfaceContainerHigh)
                                 .border(1.dp, cardHairlineColor(), CircleShape)
-                                .padding(horizontal = 4.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             ToolstripButton(
                                 label = "Audio",
@@ -4203,10 +4573,11 @@ fun MultiplexerScreen(
                         // Detached Expressive squircle-to-circle morphing + More toggle
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(48.dp)
                                 .clip(RoundedCornerShape(moreRadius))
                                 .background(if (moreActionsOpen) cs.primary else cs.primaryContainer)
                                 .expressivePressClickable(pressedScale = 0.92f) {
+                                    fireHaptic(if (moreActionsOpen) StudioHaptic.TOGGLE_OFF else StudioHaptic.TOGGLE_ON)
                                     moreActionsOpen = !moreActionsOpen
                                 },
                             contentAlignment = Alignment.Center
@@ -4237,7 +4608,7 @@ fun MultiplexerScreen(
                                     .clip(CircleShape)
                                     .background(cs.primaryContainer)
                                     .clickable {
-                                        fireHaptic()
+                                        fireHaptic(StudioHaptic.CONFIRM)
                                         moreActionsOpen = false
                                         onAddCover()
                                     }
@@ -4261,7 +4632,7 @@ fun MultiplexerScreen(
                                     .clip(CircleShape)
                                     .background(cs.secondaryContainer)
                                     .clickable {
-                                        fireHaptic()
+                                        fireHaptic(StudioHaptic.CONFIRM)
                                         moreActionsOpen = false
                                         onAddAttachment()
                                     }

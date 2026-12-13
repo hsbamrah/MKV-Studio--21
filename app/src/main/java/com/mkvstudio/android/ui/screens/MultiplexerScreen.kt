@@ -56,7 +56,7 @@ private val QUICK_ISO_LANGUAGES = listOf(
     "eng", "jpn", "hin", "tam", "tel", "spa", "fre", "ger", "kor", "und"
 )
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun MultiplexerScreen(
     state: MkvStudioUiState,
@@ -381,10 +381,10 @@ fun MultiplexerScreen(
                 }
             }
 
-            // 2. Material 3 Expressive Floating Pill Action Toolbar (+ expandable FAB-style More menu)
+            // 2. Official Material 3 Expressive 1.5 HorizontalFloatingToolbar (+ expandable squircle-to-circle More toggle)
             item(key = "toolstrip") {
                 var moreActionsOpen by remember { mutableStateOf(false) }
-                val fireHaptic = rememberExpressiveHaptic()
+                val fireHaptic = rememberStudioHaptic()
                 val moreAngle by animateFloatAsState(
                     targetValue = if (moreActionsOpen) 45f else 0f,
                     animationSpec = ExpressiveMotion.fastSpatial(),
@@ -407,15 +407,16 @@ fun MultiplexerScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
+                        HorizontalFloatingToolbar(
+                            expanded = true,
+                            colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
+                                toolbarContainerColor = cs.surfaceContainerHigh,
+                                toolbarContentColor = cs.onSurface
+                            ),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(CircleShape)
-                                .background(cs.surfaceContainerHigh)
                                 .border(1.dp, cardHairlineColor(), CircleShape)
-                                .padding(horizontal = 4.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             ToolstripButton(
                                 label = "Audio",
@@ -449,10 +450,11 @@ fun MultiplexerScreen(
                         // Detached Expressive squircle-to-circle morphing + More toggle
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(48.dp)
                                 .clip(RoundedCornerShape(moreRadius))
                                 .background(if (moreActionsOpen) cs.primary else cs.primaryContainer)
                                 .expressivePressClickable(pressedScale = 0.92f) {
+                                    fireHaptic(if (moreActionsOpen) StudioHaptic.TOGGLE_OFF else StudioHaptic.TOGGLE_ON)
                                     moreActionsOpen = !moreActionsOpen
                                 },
                             contentAlignment = Alignment.Center
@@ -483,7 +485,7 @@ fun MultiplexerScreen(
                                     .clip(CircleShape)
                                     .background(cs.primaryContainer)
                                     .clickable {
-                                        fireHaptic()
+                                        fireHaptic(StudioHaptic.CONFIRM)
                                         moreActionsOpen = false
                                         onAddCover()
                                     }
@@ -507,7 +509,7 @@ fun MultiplexerScreen(
                                     .clip(CircleShape)
                                     .background(cs.secondaryContainer)
                                     .clickable {
-                                        fireHaptic()
+                                        fireHaptic(StudioHaptic.CONFIRM)
                                         moreActionsOpen = false
                                         onAddAttachment()
                                     }

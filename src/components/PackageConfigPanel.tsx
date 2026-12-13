@@ -125,8 +125,9 @@ export const PackageConfigPanel: React.FC<PackageConfigPanelProps> = ({
               onChange={(e) => onUpdateConfig({ targetSdk: Number(e.target.value) })}
               className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm font-mono bg-white outline-none focus:border-slate-500"
             >
-              <option value={34}>API 34 (Android 14)</option>
               <option value={35}>API 35 (Android 15)</option>
+              <option value={36}>API 36 (Android 16)</option>
+              <option value={37}>API 37 (Android 17)</option>
             </select>
           </div>
           <div>
@@ -137,6 +138,8 @@ export const PackageConfigPanel: React.FC<PackageConfigPanelProps> = ({
               className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm font-mono bg-white outline-none focus:border-slate-500"
             >
               <option value={35}>API 35 (Android 15)</option>
+              <option value={36}>API 36 (Android 16)</option>
+              <option value={37}>API 37 (Android 17)</option>
             </select>
           </div>
         </div>
