@@ -63,23 +63,67 @@ class SafStorageHelper(private val context: Context) {
         )
     }
 
-    private fun tryResolveDirectReadableFile(uri: Uri): File? {
+    fun hasAllFilesAccess(): Boolean {
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            Environment.getExternalStorageDirectory().canWrite()
+        }
+    }
+
+    fun tryResolveDirectReadableFile(uri: Uri): File? {
         if (uri.scheme.equals("file", ignoreCase = true)) {
             val path = uri.path ?: return null
             val f = File(path)
             if (f.exists() && f.isFile && f.canRead()) return f
         }
-        // Fast zero-copy path for primary external storage when readable by the app
+        // Fast zero-copy path for primary external storage, SD cards, and raw downloads URIs
         runCatching {
-            if (DocumentsContract.isDocumentUri(context, uri) &&
-                uri.authority == "com.android.externalstorage.documents"
-            ) {
+            if (DocumentsContract.isDocumentUri(context, uri)) {
                 val docId = DocumentsContract.getDocumentId(uri)
-                val parts = docId.split(":", limit = 2)
-                if (parts.size == 2 && parts[0].equals("primary", ignoreCase = true)) {
-                    val candidate = File(Environment.getExternalStorageDirectory(), parts[1])
-                    if (candidate.exists() && candidate.isFile && candidate.canRead()) {
-                        return candidate
+                when (uri.authority) {
+                    "com.android.externalstorage.documents" -> {
+                        val parts = docId.split(":", limit = 2)
+                        if (parts.size == 2) {
+                            val vol = parts[0]
+                            val rel = parts[1].trimStart('/')
+                            val candidate = when {
+                                vol.equals("primary", ignoreCase = true) ->
+                                    File(Environment.getExternalStorageDirectory(), rel)
+                                vol.equals("home", ignoreCase = true) ->
+                                    File(File(Environment.getExternalStorageDirectory(), "Documents"), rel)
+                                else ->
+                                    File("/storage/$vol", rel)
+                            }
+                            if (candidate.exists() && candidate.isFile && candidate.canRead()) {
+                                return candidate
+                            }
+                        }
+                    }
+                    "com.android.providers.downloads.documents" -> {
+                        if (docId.startsWith("raw:", ignoreCase = true)) {
+                            val candidate = File(docId.removePrefix("raw:"))
+                            if (candidate.exists() && candidate.isFile && candidate.canRead()) {
+                                return candidate
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // MediaStore _data fallback when Direct Storage Access is granted
+        if (hasAllFilesAccess()) {
+            runCatching {
+                context.contentResolver.query(uri, arrayOf("_data"), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val idx = c.getColumnIndex("_data")
+                        if (idx >= 0) {
+                            val p = c.getString(idx)
+                            if (!p.isNullOrBlank()) {
+                                val f = File(p)
+                                if (f.exists() && f.isFile && f.canRead()) return f
+                            }
+                        }
                     }
                 }
             }
@@ -519,6 +563,10 @@ class SafStorageHelper(private val context: Context) {
         }
 
     fun writeChaptersXml(xmlContent: String, fileName: String = "chapters_edited.xml"): File {
+        return File(stagingDir, fileName).apply { writeText(xmlContent) }
+    }
+
+    fun writeTagsXml(xmlContent: String, fileName: String = "global_tags.xml"): File {
         return File(stagingDir, fileName).apply { writeText(xmlContent) }
     }
 }

@@ -11,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -31,7 +32,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,6 +48,7 @@ import com.mkvstudio.android.data.model.SplitMode
 import com.mkvstudio.android.ui.components.*
 import com.mkvstudio.android.ui.theme.ExpressiveMotion
 import com.mkvstudio.android.ui.theme.LocalStreamPalette
+import com.mkvstudio.android.ui.theme.StudioMonoFont
 import com.mkvstudio.android.viewmodel.MkvStudioUiState
 import java.util.Locale
 
@@ -83,6 +87,12 @@ fun MultiplexerScreen(
     onKeepDefaultTracks: (String?) -> Unit,
     onMeasureTrackSize: (Int) -> Unit,
     onUpdateSplit: (SplitConfig) -> Unit,
+    onToggleWebmMode: (Boolean) -> Unit,
+    onToggleStripGlobalTags: (Boolean) -> Unit,
+    onToggleStripTrackTags: (Boolean) -> Unit,
+    onToggleGenChaptersOnAppend: (Boolean) -> Unit,
+    onCustomCliArgsChange: (String) -> Unit,
+    liveCommandPreview: String = "",
     onRefreshStorage: () -> Unit,
     onClearCache: () -> Unit,
     onStartMux: () -> Unit
@@ -90,6 +100,7 @@ fun MultiplexerScreen(
     val cs = MaterialTheme.colorScheme
     val sp = LocalStreamPalette.current
     val haptic = LocalHapticFeedback.current
+    val clipboard = LocalClipboardManager.current
 
     // Welcome Canvas empty state when no container is loaded
     if (state.activeFilePath == null && state.tracks.isEmpty()) {
@@ -109,7 +120,17 @@ fun MultiplexerScreen(
     var appendExpanded by remember { mutableStateOf(false) }
     var attachmentsExpanded by remember { mutableStateOf(false) }
     var splittingExpanded by remember { mutableStateOf(false) }
+    var outputOptionsExpanded by remember { mutableStateOf(false) }
+    var proCliExpanded by remember { mutableStateOf(false) }
+    var copiedMuxCli by remember { mutableStateOf(false) }
     var storageExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(copiedMuxCli) {
+        if (copiedMuxCli) {
+            kotlinx.coroutines.delay(1500)
+            copiedMuxCli = false
+        }
+    }
 
     val selectedCount = state.tracks.count { it.selectedForMux }
     val videoCount = state.tracks.count { it.type == "video" }
@@ -1023,11 +1044,14 @@ fun MultiplexerScreen(
                     badgeHighlighted = isSplitActive,
                     modifier = Modifier.padding(top = 10.dp)
                 ) {
+                    val availableSplitModes = remember(state.advancedSettings.trimClipEnabled) {
+                        SplitMode.entries.filter { it != SplitMode.PARTS || state.advancedSettings.trimClipEnabled }
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        SplitMode.entries.forEach { mode ->
+                        availableSplitModes.forEach { mode ->
                             TonalTogglePill(
                                 label = mode.label,
                                 selected = state.splitConfig.mode == mode,
@@ -1036,6 +1060,7 @@ fun MultiplexerScreen(
                                         SplitMode.SIZE -> "4000M"
                                         SplitMode.DURATION -> "00:30:00"
                                         SplitMode.TIMESTAMPS -> "00:15:00,00:45:00"
+                                        SplitMode.PARTS -> "00:01:00-00:05:00,+00:10:00-00:12:30"
                                         else -> ""
                                     }
                                     onUpdateSplit(state.splitConfig.copy(mode = mode, value = defaultVal))
@@ -1052,6 +1077,7 @@ fun MultiplexerScreen(
                             label = when (state.splitConfig.mode) {
                                 SplitMode.SIZE -> "Part Size (e.g. 4000M, 2G)"
                                 SplitMode.DURATION -> "Part Duration (e.g. 00:30:00)"
+                                SplitMode.PARTS -> "Trim Ranges (--split parts:, + merges)"
                                 else -> "Timestamps (comma-separated)"
                             },
                             monospace = true
@@ -1091,6 +1117,130 @@ fun MultiplexerScreen(
                                 )
                                 Text("Link parts", style = MaterialTheme.typography.labelMedium, color = cs.onSurface)
                             }
+                        }
+                    }
+                }
+            }
+
+            // 7b. Optional Advanced Accordion: WebM, Tag Sanitizer & Auto-Chapters
+            if (state.advancedSettings.subWebmSanitizerEnabled) {
+                item(key = "accordion_output_options") {
+                    val activeOpts = listOf(
+                        state.muxWebmMode,
+                        state.muxStripGlobalTags,
+                        state.muxStripTrackTags,
+                        state.muxGenerateChaptersOnAppend
+                    ).count { it }
+                    StudioAccordionCard(
+                        title = "Output Options & Sanitizer",
+                        badge = if (activeOpts == 0) "Default" else "$activeOpts active",
+                        icon = StudioIcons.Sliders,
+                        expanded = outputOptionsExpanded || activeOpts > 0,
+                        onToggle = { outputOptionsExpanded = !outputOptionsExpanded },
+                        badgeHighlighted = activeOpts > 0,
+                        modifier = Modifier.padding(top = 10.dp)
+                    ) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            TonalTogglePill(
+                                label = "WebM Mode (--webm)",
+                                selected = state.muxWebmMode,
+                                onClick = { onToggleWebmMode(!state.muxWebmMode) }
+                            )
+                            TonalTogglePill(
+                                label = "Strip Global Tags",
+                                selected = state.muxStripGlobalTags,
+                                onClick = { onToggleStripGlobalTags(!state.muxStripGlobalTags) }
+                            )
+                            TonalTogglePill(
+                                label = "Strip Track Tags",
+                                selected = state.muxStripTrackTags,
+                                onClick = { onToggleStripTrackTags(!state.muxStripTrackTags) }
+                            )
+                            TonalTogglePill(
+                                label = "Auto-Chapters on Append",
+                                selected = state.muxGenerateChaptersOnAppend,
+                                onClick = { onToggleGenChaptersOnAppend(!state.muxGenerateChaptersOnAppend) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 7c. Optional Advanced Accordion: Live CLI Preview & Custom Extra Flags
+            if (state.advancedSettings.proCliModeEnabled) {
+                item(key = "accordion_pro_cli") {
+                    StudioAccordionCard(
+                        title = "Pro CLI & Custom Flags",
+                        badge = if (state.customMuxCliArgs.isNotBlank()) "Custom flags" else "Preview",
+                        icon = StudioIcons.Terminal,
+                        expanded = proCliExpanded || state.customMuxCliArgs.isNotBlank(),
+                        onToggle = { proCliExpanded = !proCliExpanded },
+                        badgeHighlighted = state.customMuxCliArgs.isNotBlank(),
+                        modifier = Modifier.padding(top = 10.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Live mkvmerge Command",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = cs.onSurfaceVariant
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (copiedMuxCli) cs.primaryContainer else cs.surfaceContainerHigh)
+                                        .clickable {
+                                            clipboard.setText(AnnotatedString(liveCommandPreview))
+                                            copiedMuxCli = true
+                                        }
+                                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (copiedMuxCli) StudioIcons.Check else StudioIcons.Copy,
+                                        contentDescription = null,
+                                        tint = if (copiedMuxCli) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = if (copiedMuxCli) "Copied" else "Copy",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (copiedMuxCli) cs.onPrimaryContainer else cs.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(cs.surfaceContainerLow)
+                                    .border(1.dp, cardHairlineColor(), RoundedCornerShape(12.dp))
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(10.dp)
+                            ) {
+                                Text(
+                                    text = liveCommandPreview.ifBlank { "mkvmerge ..." },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = StudioMonoFont,
+                                    color = cs.onSurface,
+                                    maxLines = 4
+                                )
+                            }
+                            StudioTextField(
+                                value = state.customMuxCliArgs,
+                                onValueChange = onCustomCliArgsChange,
+                                label = "Custom Extra CLI Flags (optional)",
+                                placeholder = "e.g. --clusters-in-meta-seek --engage no_cue_duration",
+                                monospace = true
+                            )
                         }
                     }
                 }
@@ -1337,6 +1487,16 @@ fun MultiplexerScreen(
                     }
                 }
 
+                if (state.advancedSettings.matroskaV4FlagsEnabled) {
+                    StudioTextField(
+                        value = trackToEdit.languageIetf,
+                        onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(languageIetf = v) } },
+                        label = "BCP 47 Language IETF",
+                        placeholder = "e.g. en-US, ja-JP, pt-BR",
+                        monospace = true
+                    )
+                }
+
                 Text(
                     text = "Track Flags",
                     style = MaterialTheme.typography.bodySmall,
@@ -1371,6 +1531,154 @@ fun MultiplexerScreen(
                         selected = trackToEdit.commentaryFlag,
                         onClick = { onUpdateTrack(trackToEdit.id) { it.copy(commentaryFlag = !it.commentaryFlag) } }
                     )
+                    if (state.advancedSettings.matroskaV4FlagsEnabled) {
+                        TonalTogglePill(
+                            label = "Original",
+                            selected = trackToEdit.originalFlag,
+                            onClick = { onUpdateTrack(trackToEdit.id) { it.copy(originalFlag = !it.originalFlag) } }
+                        )
+                        TonalTogglePill(
+                            label = "Visual Imp.",
+                            selected = trackToEdit.visualImpairedFlag,
+                            onClick = { onUpdateTrack(trackToEdit.id) { it.copy(visualImpairedFlag = !it.visualImpairedFlag) } }
+                        )
+                        TonalTogglePill(
+                            label = "Text Desc.",
+                            selected = trackToEdit.textDescriptionsFlag,
+                            onClick = { onUpdateTrack(trackToEdit.id) { it.copy(textDescriptionsFlag = !it.textDescriptionsFlag) } }
+                        )
+                    }
+                }
+
+                if (state.advancedSettings.audioAdvancedEnabled && trackToEdit.type == "audio") {
+                    Text(
+                        text = "Advanced Audio Options",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        TonalTogglePill(
+                            label = "Strip Core (--reduce-to-core)",
+                            selected = trackToEdit.reduceToCore,
+                            onClick = { onUpdateTrack(trackToEdit.id) { it.copy(reduceToCore = !it.reduceToCore) } },
+                            useSecondary = true
+                        )
+                        TonalTogglePill(
+                            label = "HE-AAC SBR (--aac-is-sbr)",
+                            selected = trackToEdit.aacIsSbr,
+                            onClick = { onUpdateTrack(trackToEdit.id) { it.copy(aacIsSbr = !it.aacIsSbr) } },
+                            useSecondary = true
+                        )
+                    }
+                }
+
+                if (state.advancedSettings.subWebmSanitizerEnabled && trackToEdit.type == "subtitles") {
+                    StudioTextField(
+                        value = trackToEdit.subCharset,
+                        onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(subCharset = v) } },
+                        label = "Subtitle Charset (--sub-charset)",
+                        placeholder = "e.g. UTF-8, Windows-1252, Shift_JIS",
+                        monospace = true
+                    )
+                }
+
+                if (state.advancedSettings.videoGeometryHdrEnabled && trackToEdit.type == "video") {
+                    Text(
+                        text = "Video FPS, Cropping, 3D & HDR10",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant
+                    )
+                    StudioTextField(
+                        value = trackToEdit.defaultDuration,
+                        onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(defaultDuration = v) } },
+                        label = "Default Duration / FPS",
+                        placeholder = "e.g. 24000/1001p, 25p, 60p",
+                        monospace = true
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StudioTextField(
+                            value = trackToEdit.cropLeft.toString(),
+                            onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(cropLeft = v.toIntOrNull() ?: 0) } },
+                            label = "Crop L",
+                            numeric = true,
+                            monospace = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StudioTextField(
+                            value = trackToEdit.cropTop.toString(),
+                            onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(cropTop = v.toIntOrNull() ?: 0) } },
+                            label = "Crop T",
+                            numeric = true,
+                            monospace = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StudioTextField(
+                            value = trackToEdit.cropRight.toString(),
+                            onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(cropRight = v.toIntOrNull() ?: 0) } },
+                            label = "Crop R",
+                            numeric = true,
+                            monospace = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StudioTextField(
+                            value = trackToEdit.cropBottom.toString(),
+                            onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(cropBottom = v.toIntOrNull() ?: 0) } },
+                            label = "Crop B",
+                            numeric = true,
+                            monospace = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(null to "3D Off", 1 to "Side-by-Side", 3 to "Top-Bottom").forEach { (mode, lbl) ->
+                            TonalTogglePill(
+                                label = lbl,
+                                selected = trackToEdit.stereoMode == mode,
+                                onClick = { onUpdateTrack(trackToEdit.id) { it.copy(stereoMode = mode) } },
+                                useSecondary = true
+                            )
+                        }
+                        val isHdr10Preset = trackToEdit.colourPrimaries == 9 && trackToEdit.colourTransfer == 16
+                        TonalTogglePill(
+                            label = if (isHdr10Preset) "HDR10 PQ Active" else "Apply HDR10 PQ",
+                            selected = isHdr10Preset,
+                            onClick = {
+                                onUpdateTrack(trackToEdit.id) {
+                                    if (isHdr10Preset) {
+                                        it.copy(colourPrimaries = null, colourTransfer = null, colourMatrix = null, colourRange = null)
+                                    } else {
+                                        it.copy(colourPrimaries = 9, colourTransfer = 16, colourMatrix = 9, colourRange = 1)
+                                    }
+                                }
+                            }
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StudioTextField(
+                            value = trackToEdit.maxCll?.toString().orEmpty(),
+                            onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(maxCll = v.toIntOrNull()) } },
+                            label = "MaxCLL (nits)",
+                            placeholder = "1000",
+                            numeric = true,
+                            monospace = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StudioTextField(
+                            value = trackToEdit.maxFall?.toString().orEmpty(),
+                            onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(maxFall = v.toIntOrNull()) } },
+                            label = "MaxFALL (nits)",
+                            placeholder = "400",
+                            numeric = true,
+                            monospace = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
 
                 Text(

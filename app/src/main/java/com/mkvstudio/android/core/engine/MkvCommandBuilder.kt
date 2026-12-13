@@ -4,8 +4,13 @@ import com.mkvstudio.android.data.model.AppendedFile
 import com.mkvstudio.android.data.model.EditableAttachment
 import com.mkvstudio.android.data.model.EditableChapter
 import com.mkvstudio.android.data.model.EditableTrack
+import com.mkvstudio.android.data.model.GlobalTagFields
+import com.mkvstudio.android.data.model.PropEditAttachmentOp
+import com.mkvstudio.android.data.model.PropEditAttachmentOpType
 import com.mkvstudio.android.data.model.SplitConfig
 import com.mkvstudio.android.data.model.SplitMode
+import com.mkvstudio.android.data.model.TrackHeaderSnapshot
+import com.mkvstudio.android.data.model.TrackStatsAction
 
 object MkvCommandBuilder {
 
@@ -150,6 +155,40 @@ object MkvCommandBuilder {
         return if (ISO_DATE_REGEX.matches(noFrac)) noFrac else null
     }
 
+    private val HEX_UID_REGEX = Regex("""^(?:0x)?[0-9a-fA-F]{32}$""")
+
+    fun sanitizeHexUid(raw: String?): String? {
+        val cleaned = raw?.trim()?.replace(" ", "")?.replace("-", "") ?: return null
+        if (cleaned.isEmpty()) return null
+        if (!HEX_UID_REGEX.matches(cleaned)) return null
+        return if (cleaned.startsWith("0x", ignoreCase = true)) cleaned else "0x$cleaned"
+    }
+
+    fun tokenizeCliArgs(raw: String): List<String> {
+        val out = mutableListOf<String>()
+        val cur = StringBuilder()
+        var inSingle = false
+        var inDouble = false
+        var i = 0
+        while (i < raw.length) {
+            val c = raw[i]
+            when {
+                c == '\'' && !inDouble -> inSingle = !inSingle
+                c == '"' && !inSingle -> inDouble = !inDouble
+                c.isWhitespace() && !inSingle && !inDouble -> {
+                    if (cur.isNotEmpty()) {
+                        out += cur.toString()
+                        cur.clear()
+                    }
+                }
+                else -> cur.append(c)
+            }
+            i++
+        }
+        if (cur.isNotEmpty()) out += cur.toString()
+        return out
+    }
+
     fun buildMuxArgs(
         outputPath: String,
         primaryFilePath: String?,
@@ -159,12 +198,23 @@ object MkvCommandBuilder {
         chaptersXmlPath: String?,
         stripExistingChapters: Boolean,
         splitConfig: SplitConfig,
-        appendedFiles: List<AppendedFile> = emptyList()
+        appendedFiles: List<AppendedFile> = emptyList(),
+        webmMode: Boolean = false,
+        stripGlobalTags: Boolean = false,
+        stripTrackTags: Boolean = false,
+        generateChaptersOnAppend: Boolean = false,
+        extraCliArgs: String = ""
     ): List<String> {
         val args = mutableListOf("-o", outputPath)
 
+        if (webmMode) {
+            args += "--webm"
+        }
         if (segmentTitle.isNotBlank()) {
             args += listOf("--title", segmentTitle.trim())
+        }
+        if (stripGlobalTags) {
+            args += "--no-global-tags"
         }
 
         val grouped = linkedMapOf<String, MutableList<EditableTrack>>()
@@ -197,6 +247,10 @@ object MkvCommandBuilder {
             if (subIds.isNotEmpty()) args += listOf("--subtitle-tracks", subIds.joinToString(","))
             else args += "--no-subtitles"
 
+            if (stripTrackTags) {
+                args += "--no-track-tags"
+            }
+
             // Input-file attachment & chapter options MUST precede the input file
             if (isPrimary) {
                 if (existingAttachments.isNotEmpty()) {
@@ -214,7 +268,7 @@ object MkvCommandBuilder {
 
             enabled.forEach { track ->
                 val localId = track.sourceTrackId
-                val lang = track.language.trim().ifBlank { "und" }
+                val lang = track.languageIetf.trim().ifBlank { track.language.trim().ifBlank { "und" } }
                 args += listOf("--language", "$localId:$lang")
                 if (track.name.isNotBlank()) {
                     args += listOf("--track-name", "$localId:${track.name.trim()}")
@@ -224,6 +278,15 @@ object MkvCommandBuilder {
                 args += listOf("--track-enabled-flag", "$localId:${if (track.trackEnabledFlag) "yes" else "no"}")
                 args += listOf("--commentary-flag", "$localId:${if (track.commentaryFlag) "yes" else "no"}")
                 args += listOf("--hearing-impaired-flag", "$localId:${if (track.hearingImpairedFlag) "yes" else "no"}")
+                if (track.originalFlag) {
+                    args += listOf("--original-flag", "$localId:yes")
+                }
+                if (track.visualImpairedFlag) {
+                    args += listOf("--visual-impaired-flag", "$localId:yes")
+                }
+                if (track.textDescriptionsFlag) {
+                    args += listOf("--text-descriptions-flag", "$localId:yes")
+                }
 
                 val stretchClean = track.stretchFactor.trim()
                 if (track.delayMs != 0 || stretchClean.isNotEmpty()) {
@@ -235,12 +298,41 @@ object MkvCommandBuilder {
                     args += listOf("--compression", "$localId:${track.compression}")
                 }
 
-                val dispDims = track.displayDimensions?.trim().orEmpty()
-                if (track.type == "video" &&
-                    DISPLAY_DIMS_REGEX.matches(dispDims) &&
-                    dispDims != track.pixelDimensions?.trim()
-                ) {
-                    args += listOf("--display-dimensions", "$localId:$dispDims")
+                if (track.type == "audio") {
+                    if (track.reduceToCore) {
+                        args += listOf("--reduce-to-core", "$localId")
+                    }
+                    if (track.aacIsSbr) {
+                        args += listOf("--aac-is-sbr", "$localId:1")
+                    }
+                }
+
+                if (track.type == "subtitles" && track.subCharset.isNotBlank()) {
+                    args += listOf("--sub-charset", "$localId:${track.subCharset.trim()}")
+                }
+
+                if (track.type == "video") {
+                    val dispDims = track.displayDimensions?.trim().orEmpty()
+                    if (DISPLAY_DIMS_REGEX.matches(dispDims) && dispDims != track.pixelDimensions?.trim()) {
+                        args += listOf("--display-dimensions", "$localId:$dispDims")
+                    }
+                    if (track.defaultDuration.isNotBlank()) {
+                        args += listOf("--default-duration", "$localId:${track.defaultDuration.trim()}")
+                    }
+                    if (track.cropLeft > 0 || track.cropTop > 0 || track.cropRight > 0 || track.cropBottom > 0) {
+                        args += listOf("--cropping", "$localId:${track.cropLeft},${track.cropTop},${track.cropRight},${track.cropBottom}")
+                    }
+                    track.stereoMode?.let { sm ->
+                        if (sm >= 0) args += listOf("--stereo-mode", "$localId:$sm")
+                    }
+                    track.colourMatrix?.let { args += listOf("--colour-matrix-coefficients", "$localId:$it") }
+                    track.colourRange?.let { args += listOf("--colour-range", "$localId:$it") }
+                    track.colourTransfer?.let { args += listOf("--colour-transfer-characteristics", "$localId:$it") }
+                    track.colourPrimaries?.let { args += listOf("--colour-primaries", "$localId:$it") }
+                    track.maxCll?.let { args += listOf("--max-content-light", "$localId:$it") }
+                    track.maxFall?.let { args += listOf("--max-frame-light", "$localId:$it") }
+                    if (track.maxLuminance.isNotBlank()) args += listOf("--max-luminance", "$localId:${track.maxLuminance.trim()}")
+                    if (track.minLuminance.isNotBlank()) args += listOf("--min-luminance", "$localId:${track.minLuminance.trim()}")
                 }
             }
 
@@ -263,6 +355,10 @@ object MkvCommandBuilder {
             }
         }
 
+        if (generateChaptersOnAppend && appendedFiles.isNotEmpty()) {
+            args += listOf("--generate-chapters", "when-appending")
+        }
+
         // External attachments (global options with explicit clean display name)
         attachments.filter { it.isExternal && it.enabled && !it.localPath.isNullOrBlank() }.forEach { att ->
             if (att.fileName.isNotBlank()) {
@@ -281,7 +377,7 @@ object MkvCommandBuilder {
             args += listOf("--chapters", chaptersXmlPath)
         }
 
-        // Output splitting
+        // Output splitting & lossless parts trimming
         if (splitConfig.mode != SplitMode.NONE) {
             val splitSpec = when (splitConfig.mode) {
                 SplitMode.CHAPTERS -> "chapters:all"
@@ -308,6 +404,10 @@ object MkvCommandBuilder {
         }
         if (trackOrder.size > 1) {
             args += listOf("--track-order", trackOrder.joinToString(","))
+        }
+
+        if (extraCliArgs.isNotBlank()) {
+            args += tokenizeCliArgs(extraCliArgs)
         }
 
         return args
@@ -379,11 +479,22 @@ object MkvCommandBuilder {
         inputPath: String,
         segmentTitle: String?,
         dateUtc: String? = null,
+        segmentUid: String? = null,
+        originalSegmentUid: String? = null,
+        prevSegmentUid: String? = null,
+        originalPrevSegmentUid: String? = null,
+        nextSegmentUid: String? = null,
+        originalNextSegmentUid: String? = null,
         tracks: List<EditableTrack>,
+        originalTrackHeaders: Map<Int, TrackHeaderSnapshot> = emptyMap(),
         chaptersXmlPath: String? = null,
+        globalTagsXmlPath: String? = null,
         removeChapters: Boolean = false,
         removeTags: Boolean = false,
-        deleteAttachmentIds: List<Int> = emptyList()
+        deleteAttachmentIds: List<Int> = emptyList(),
+        attachmentOps: List<PropEditAttachmentOp> = emptyList(),
+        trackStatsAction: TrackStatsAction = TrackStatsAction.NONE,
+        extraCliArgs: String = ""
     ): List<String> {
         val args = mutableListOf(inputPath)
         val infoArgs = mutableListOf<String>()
@@ -399,11 +510,25 @@ object MkvCommandBuilder {
         if (cleanDate != null) {
             infoArgs += listOf("--set", "date=$cleanDate")
         }
+        if (segmentUid != null && segmentUid.trim() != originalSegmentUid.orEmpty().trim()) {
+            sanitizeHexUid(segmentUid)?.let { infoArgs += listOf("--set", "segment-uid=$it") }
+        }
+        if (prevSegmentUid != null && prevSegmentUid.trim() != originalPrevSegmentUid.orEmpty().trim()) {
+            val clean = sanitizeHexUid(prevSegmentUid)
+            if (clean != null) infoArgs += listOf("--set", "prev-uid=$clean")
+            else if (prevSegmentUid.isBlank()) infoArgs += listOf("--delete", "prev-uid")
+        }
+        if (nextSegmentUid != null && nextSegmentUid.trim() != originalNextSegmentUid.orEmpty().trim()) {
+            val clean = sanitizeHexUid(nextSegmentUid)
+            if (clean != null) infoArgs += listOf("--set", "next-uid=$clean")
+            else if (nextSegmentUid.isBlank()) infoArgs += listOf("--delete", "next-uid")
+        }
         if (infoArgs.isNotEmpty()) {
             args += listOf("--edit", "info") + infoArgs
         }
 
         tracks.filterNot { it.isExternal }.forEachIndexed { idx, track ->
+            val orig = originalTrackHeaders[track.id]
             val trackSelector = if (track.trackNumber > 0) track.trackNumber else idx + 1
             val lang = track.language.trim().ifBlank { "und" }
             val trackArgs = mutableListOf(
@@ -413,22 +538,116 @@ object MkvCommandBuilder {
                 "--set", "flag-forced=${if (track.forcedTrack) 1 else 0}",
                 "--set", "flag-enabled=${if (track.trackEnabledFlag) 1 else 0}",
                 "--set", "flag-commentary=${if (track.commentaryFlag) 1 else 0}",
-                "--set", "flag-hearing-impaired=${if (track.hearingImpairedFlag) 1 else 0}"
+                "--set", "flag-hearing-impaired=${if (track.hearingImpairedFlag) 1 else 0}",
+                "--set", "flag-original=${if (track.originalFlag) 1 else 0}",
+                "--set", "flag-visual-impaired=${if (track.visualImpairedFlag) 1 else 0}",
+                "--set", "flag-text-descriptions=${if (track.textDescriptionsFlag) 1 else 0}"
             )
+            if (track.languageIetf.isNotBlank()) {
+                trackArgs += listOf("--set", "language-ietf=${track.languageIetf.trim()}")
+            } else if (!orig?.languageIetf.isNullOrBlank()) {
+                trackArgs += listOf("--delete", "language-ietf")
+            }
             if (track.name.isNotBlank()) {
                 trackArgs += listOf("--set", "name=${track.name.trim()}")
             } else {
                 trackArgs += listOf("--delete", "name")
             }
+
+            if (track.type == "video") {
+                val dispDims = track.displayDimensions?.trim().orEmpty()
+                if (DISPLAY_DIMS_REGEX.matches(dispDims) && dispDims != orig?.displayDimensions?.trim().orEmpty()) {
+                    val parts = dispDims.lowercase().split('x')
+                    if (parts.size == 2) {
+                        trackArgs += listOf("--set", "display-width=${parts[0]}")
+                        trackArgs += listOf("--set", "display-height=${parts[1]}")
+                    }
+                }
+                if (track.cropLeft != (orig?.cropLeft ?: 0) || track.cropLeft > 0) {
+                    trackArgs += listOf("--set", "pixel-crop-left=${track.cropLeft}")
+                }
+                if (track.cropTop != (orig?.cropTop ?: 0) || track.cropTop > 0) {
+                    trackArgs += listOf("--set", "pixel-crop-top=${track.cropTop}")
+                }
+                if (track.cropRight != (orig?.cropRight ?: 0) || track.cropRight > 0) {
+                    trackArgs += listOf("--set", "pixel-crop-right=${track.cropRight}")
+                }
+                if (track.cropBottom != (orig?.cropBottom ?: 0) || track.cropBottom > 0) {
+                    trackArgs += listOf("--set", "pixel-crop-bottom=${track.cropBottom}")
+                }
+                if (track.stereoMode != orig?.stereoMode && track.stereoMode != null) {
+                    trackArgs += listOf("--set", "stereo-mode=${track.stereoMode}")
+                }
+                if (track.colourMatrix != orig?.colourMatrix && track.colourMatrix != null) {
+                    trackArgs += listOf("--set", "colour-matrix-coefficients=${track.colourMatrix}")
+                }
+                if (track.colourRange != orig?.colourRange && track.colourRange != null) {
+                    trackArgs += listOf("--set", "colour-range=${track.colourRange}")
+                }
+                if (track.colourTransfer != orig?.colourTransfer && track.colourTransfer != null) {
+                    trackArgs += listOf("--set", "colour-transfer-characteristics=${track.colourTransfer}")
+                }
+                if (track.colourPrimaries != orig?.colourPrimaries && track.colourPrimaries != null) {
+                    trackArgs += listOf("--set", "colour-primaries=${track.colourPrimaries}")
+                }
+                if (track.maxCll != orig?.maxCll && track.maxCll != null) {
+                    trackArgs += listOf("--set", "max-content-light=${track.maxCll}")
+                }
+                if (track.maxFall != orig?.maxFall && track.maxFall != null) {
+                    trackArgs += listOf("--set", "max-frame-light=${track.maxFall}")
+                }
+                if (track.maxLuminance.isNotBlank() && track.maxLuminance != orig?.maxLuminance.orEmpty()) {
+                    trackArgs += listOf("--set", "max-luminance=${track.maxLuminance.trim()}")
+                }
+                if (track.minLuminance.isNotBlank() && track.minLuminance != orig?.minLuminance.orEmpty()) {
+                    trackArgs += listOf("--set", "min-luminance=${track.minLuminance.trim()}")
+                }
+            }
+
             args += trackArgs
+        }
+
+        // In-place attachment operations (add, replace, update name/description, delete)
+        attachmentOps.forEach { op ->
+            when (op.type) {
+                PropEditAttachmentOpType.ADD -> {
+                    val local = op.localPath ?: return@forEach
+                    if (op.fileName.isNotBlank()) args += listOf("--attachment-name", op.fileName)
+                    if (op.mimeType.isNotBlank()) args += listOf("--attachment-mime-type", op.mimeType)
+                    if (op.description.isNotBlank()) args += listOf("--attachment-description", op.description)
+                    args += listOf("--add-attachment", local)
+                }
+                PropEditAttachmentOpType.REPLACE -> {
+                    val local = op.localPath ?: return@forEach
+                    val tid = op.targetAttachmentId ?: return@forEach
+                    if (op.fileName.isNotBlank()) args += listOf("--attachment-name", op.fileName)
+                    if (op.mimeType.isNotBlank()) args += listOf("--attachment-mime-type", op.mimeType)
+                    if (op.description.isNotBlank()) args += listOf("--attachment-description", op.description)
+                    args += listOf("--replace-attachment", "$tid:$local")
+                }
+                PropEditAttachmentOpType.UPDATE -> {
+                    val tid = op.targetAttachmentId ?: return@forEach
+                    if (op.fileName.isNotBlank()) args += listOf("--attachment-name", op.fileName)
+                    if (op.description.isNotBlank()) args += listOf("--attachment-description", op.description)
+                    args += listOf("--update-attachment", tid.toString())
+                }
+            }
         }
 
         deleteAttachmentIds.distinct().forEach { id ->
             args += listOf("--delete-attachment", id.toString())
         }
 
+        when (trackStatsAction) {
+            TrackStatsAction.ADD -> args += "--add-track-statistics-tags"
+            TrackStatsAction.DELETE -> args += "--delete-track-statistics-tags"
+            TrackStatsAction.NONE -> Unit
+        }
+
         if (removeTags) {
             args += listOf("--tags", "all:")
+        } else if (!globalTagsXmlPath.isNullOrBlank()) {
+            args += listOf("--tags", "global:$globalTagsXmlPath")
         }
 
         if (removeChapters) {
@@ -437,7 +656,83 @@ object MkvCommandBuilder {
             args += listOf("--chapters", chaptersXmlPath)
         }
 
+        if (extraCliArgs.isNotBlank()) {
+            args += tokenizeCliArgs(extraCliArgs)
+        }
+
         return args
+    }
+
+    fun serializeGlobalTagsXml(fields: GlobalTagFields): String {
+        fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        val pairs = buildList {
+            if (fields.title.isNotBlank()) add("TITLE" to fields.title.trim())
+            if (fields.director.isNotBlank()) add("DIRECTOR" to fields.director.trim())
+            if (fields.dateReleased.isNotBlank()) add("DATE_RELEASED" to fields.dateReleased.trim())
+            if (fields.imdb.isNotBlank()) add("IMDB" to fields.imdb.trim())
+            if (fields.summary.isNotBlank()) add("SUMMARY" to fields.summary.trim())
+        }
+        val simpleTags = pairs.joinToString("\n") { (k, v) ->
+            """    <Simple>
+      <Name>$k</Name>
+      <String>${esc(v)}</String>
+    </Simple>"""
+        }
+        return """<?xml version="1.0" encoding="UTF-8"?>
+<Tags>
+  <Tag>
+    <Targets>
+      <TargetTypeValue>50</TargetTypeValue>
+    </Targets>
+$simpleTags
+  </Tag>
+</Tags>
+"""
+    }
+
+    fun serializeOgmChapters(chapters: List<EditableChapter>): String {
+        return chapters.mapIndexed { idx, ch ->
+            val num = String.format(java.util.Locale.US, "%02d", idx + 1)
+            "CHAPTER$num=${ch.startTime}\nCHAPTER${num}NAME=${ch.title}"
+        }.joinToString("\n")
+    }
+
+    fun parseYoutubeTimestamps(raw: String, totalDurationSec: Long = 0L): List<EditableChapter> {
+        val lineRegex = Regex("""^\s*(?:\[)?(\d{1,2}:\d{2}(?::\d{2})?)(?:\.(\d{1,3}))?(?:\])?\s*[-–—:|]?\s*(.+?)\s*$""")
+        val entries = mutableListOf<Pair<String, String>>()
+        raw.lineSequence().forEach { line ->
+            val m = lineRegex.matchEntire(line.trim()) ?: return@forEach
+            val rawTime = m.groupValues[1]
+            val ms = m.groupValues[2].padEnd(3, '0').ifEmpty { "000" }
+            val parts = rawTime.split(":")
+            val normalized = when (parts.size) {
+                2 -> String.format(java.util.Locale.US, "00:%02d:%02d.%s", parts[0].toIntOrNull() ?: 0, parts[1].toIntOrNull() ?: 0, ms)
+                3 -> String.format(java.util.Locale.US, "%02d:%02d:%02d.%s", parts[0].toIntOrNull() ?: 0, parts[1].toIntOrNull() ?: 0, parts[2].toIntOrNull() ?: 0, ms)
+                else -> "00:00:00.000"
+            }
+            val title = m.groupValues[3].trim().ifBlank { "Chapter ${entries.size + 1}" }
+            entries += normalized to title
+        }
+        if (entries.isEmpty()) return emptyList()
+        val baseUid = System.currentTimeMillis()
+        val endFallback = if (totalDurationSec > 0L) {
+            val h = totalDurationSec / 3600L
+            val m = (totalDurationSec % 3600L) / 60L
+            val s = totalDurationSec % 60L
+            String.format(java.util.Locale.US, "%02d:%02d:%02d.000", h, m, s)
+        } else entries.last().first
+        return entries.mapIndexed { idx, (start, title) ->
+            val end = entries.getOrNull(idx + 1)?.first ?: endFallback
+            EditableChapter(
+                uid = baseUid + idx,
+                startTime = start,
+                endTime = end,
+                title = title,
+                language = "eng",
+                hidden = false,
+                enabled = true
+            )
+        }
     }
 
     fun normalizeChapterTimestamp(raw: String): String {

@@ -32,7 +32,9 @@ data class MkvContainerProperties(
     @SerialName("date_utc") val dateUtc: String? = null,
     @SerialName("muxing_application") val muxingApplication: String? = null,
     @SerialName("writing_application") val writingApplication: String? = null,
-    @SerialName("segment_uid") val segmentUid: String? = null
+    @SerialName("segment_uid") val segmentUid: String? = null,
+    @SerialName("prev_segment_uid") val prevSegmentUid: String? = null,
+    @SerialName("next_segment_uid") val nextSegmentUid: String? = null
 )
 
 @Serializable
@@ -55,8 +57,13 @@ data class MkvTrackProperties(
     @SerialName("enabled_track") val enabledTrack: Boolean = true,
     @SerialName("flag_commentary") val flagCommentary: Boolean = false,
     @SerialName("flag_hearing_impaired") val flagHearingImpaired: Boolean = false,
+    @SerialName("flag_original") val flagOriginal: Boolean = false,
+    @SerialName("flag_visual_impaired") val flagVisualImpaired: Boolean = false,
+    @SerialName("flag_text_descriptions") val flagTextDescriptions: Boolean = false,
     @SerialName("pixel_dimensions") val pixelDimensions: String? = null,
     @SerialName("display_dimensions") val displayDimensions: String? = null,
+    @SerialName("default_duration") val defaultDuration: Long? = null,
+    @SerialName("stereo_mode") val stereoMode: Int? = null,
     @SerialName("audio_channels") val audioChannels: Int? = null,
     @SerialName("audio_sampling_frequency") val audioSamplingFrequency: Double? = null,
     @SerialName("tag_number_of_bytes") val tagNumberOfBytes: JsonPrimitive? = null,
@@ -103,19 +110,40 @@ data class EditableTrack(
     val codecId: String,
     val name: String,
     val language: String,
+    val languageIetf: String = "",
     val selectedForMux: Boolean = true,
     val defaultTrack: Boolean = false,
     val forcedTrack: Boolean = false,
     val trackEnabledFlag: Boolean = true,
     val commentaryFlag: Boolean = false,
     val hearingImpairedFlag: Boolean = false,
+    val originalFlag: Boolean = false,
+    val visualImpairedFlag: Boolean = false,
+    val textDescriptionsFlag: Boolean = false,
     val delayMs: Int = 0,
     val stretchFactor: String = "",
     val compression: String = "default",
     val pixelDimensions: String? = null,
     val displayDimensions: String? = null,
+    val defaultDuration: String = "",
+    val stereoMode: Int? = null,
+    val cropLeft: Int = 0,
+    val cropTop: Int = 0,
+    val cropRight: Int = 0,
+    val cropBottom: Int = 0,
+    val colourMatrix: Int? = null,
+    val colourRange: Int? = null,
+    val colourTransfer: Int? = null,
+    val colourPrimaries: Int? = null,
+    val maxCll: Int? = null,
+    val maxFall: Int? = null,
+    val maxLuminance: String = "",
+    val minLuminance: String = "",
     val audioChannels: Int? = null,
     val audioSamplingFrequency: Int? = null,
+    val reduceToCore: Boolean = false,
+    val aacIsSbr: Boolean = false,
+    val subCharset: String = "",
     val sizeBytes: Long? = null,
     val isSizeEstimated: Boolean = false,
     val isCalculatingSize: Boolean = false
@@ -132,6 +160,60 @@ data class EditableAttachment(
     val enabled: Boolean = true,
     val isExternal: Boolean = false
 )
+
+enum class PropEditAttachmentOpType { ADD, REPLACE, UPDATE }
+
+@Immutable
+data class PropEditAttachmentOp(
+    val opId: String,
+    val type: PropEditAttachmentOpType,
+    val targetAttachmentId: Int? = null,
+    val fileName: String,
+    val mimeType: String = "application/octet-stream",
+    val description: String = "",
+    val localPath: String? = null,
+    val sizeBytes: Long = 0L
+)
+
+enum class TrackStatsAction(val label: String) {
+    NONE("No Change"),
+    ADD("Update Stats"),
+    DELETE("Clear Stats")
+}
+
+@Immutable
+data class GlobalTagFields(
+    val title: String = "",
+    val director: String = "",
+    val dateReleased: String = "",
+    val imdb: String = "",
+    val summary: String = ""
+) {
+    fun hasAnyContent(): Boolean =
+        title.isNotBlank() || director.isNotBlank() || dateReleased.isNotBlank() ||
+            imdb.isNotBlank() || summary.isNotBlank()
+}
+
+@Immutable
+data class AdvancedMkvSettings(
+    val trimClipEnabled: Boolean = false,
+    val audioAdvancedEnabled: Boolean = false,
+    val videoGeometryHdrEnabled: Boolean = false,
+    val matroskaV4FlagsEnabled: Boolean = false,
+    val subWebmSanitizerEnabled: Boolean = false,
+    val proCliModeEnabled: Boolean = false,
+    val healthAuditAndChapterToolsEnabled: Boolean = false
+) {
+    fun enabledCount(): Int = listOf(
+        trimClipEnabled,
+        audioAdvancedEnabled,
+        videoGeometryHdrEnabled,
+        matroskaV4FlagsEnabled,
+        subWebmSanitizerEnabled,
+        proCliModeEnabled,
+        healthAuditAndChapterToolsEnabled
+    ).count { it }
+}
 
 @Immutable
 data class EditableChapter(
@@ -157,7 +239,8 @@ enum class SplitMode(val flag: String, val label: String) {
     SIZE("size", "Size"),
     DURATION("duration", "Duration"),
     TIMESTAMPS("timestamps", "Timestamps"),
-    CHAPTERS("chapters", "Chapters")
+    CHAPTERS("chapters", "Chapters"),
+    PARTS("parts", "Trim Parts")
 }
 
 @Immutable
@@ -207,10 +290,29 @@ data class RecentFileEntry(
 data class TrackHeaderSnapshot(
     val name: String,
     val language: String,
+    val languageIetf: String = "",
     val defaultTrack: Boolean,
     val forcedTrack: Boolean,
+    val trackEnabledFlag: Boolean = true,
     val commentaryFlag: Boolean,
-    val hearingImpairedFlag: Boolean
+    val hearingImpairedFlag: Boolean,
+    val originalFlag: Boolean = false,
+    val visualImpairedFlag: Boolean = false,
+    val textDescriptionsFlag: Boolean = false,
+    val displayDimensions: String? = null,
+    val stereoMode: Int? = null,
+    val cropLeft: Int = 0,
+    val cropTop: Int = 0,
+    val cropRight: Int = 0,
+    val cropBottom: Int = 0,
+    val colourMatrix: Int? = null,
+    val colourRange: Int? = null,
+    val colourTransfer: Int? = null,
+    val colourPrimaries: Int? = null,
+    val maxCll: Int? = null,
+    val maxFall: Int? = null,
+    val maxLuminance: String = "",
+    val minLuminance: String = ""
 )
 
 @Immutable

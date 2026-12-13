@@ -226,6 +226,91 @@ fun InspectorScreen(
             )
         }
 
+        // Optional Advanced Feature: Container Health Audit Card
+        if (state.advancedSettings.healthAuditAndChapterToolsEnabled) {
+            val sp = com.mkvstudio.android.ui.theme.LocalStreamPalette.current
+            val auditFindings = remember(state.tracks, state.segmentTitle, state.isMatroskaContainer) {
+                buildList<Pair<String, String>> {
+                    if (!state.isMatroskaContainer) {
+                        add("Non-Matroska Container" to "Remux to MKV to unlock in-place header/chapter patching and stream extraction.")
+                    }
+                    val defaultAudio = state.tracks.count { it.type == "audio" && it.defaultTrack }
+                    if (defaultAudio > 1) {
+                        add("Multiple Default Audio Tracks ($defaultAudio)" to "Some players pick unpredictably. Keep only one audio track marked Default.")
+                    }
+                    val defaultSubs = state.tracks.count { it.type == "subtitles" && it.defaultTrack }
+                    if (defaultSubs > 1) {
+                        add("Multiple Default Subtitles ($defaultSubs)" to "Keep a single Default subtitle track or mark forced tracks as Forced.")
+                    }
+                    if (state.isMatroskaContainer && state.tracks.any { it.sizeBytes == null || it.isSizeEstimated }) {
+                        add("Missing Track Statistics Tags" to "Run Update Stats in Edit → Headers so Plex/Jellyfin show exact stream bitrates.")
+                    }
+                    if (state.segmentTitle.isBlank()) {
+                        add("Missing Segment Title" to "Set a clean Segment Title in Edit → Headers for better library display.")
+                    }
+                    val undCount = state.tracks.count { it.language.equals("und", ignoreCase = true) }
+                    if (undCount > 0) {
+                        add("$undCount Undetermined Language Track${if (undCount == 1) "" else "s"}" to "Assign ISO 639-2 / BCP 47 language codes so players auto-select preferred streams.")
+                    }
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(CardShape20)
+                    .background(cs.surfaceContainer)
+                    .border(
+                        1.dp,
+                        if (auditFindings.isEmpty()) sp.successFg.copy(alpha = 0.35f) else sp.warningFg.copy(alpha = 0.4f),
+                        CardShape20
+                    )
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Container Health Audit",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = cs.onSurface
+                    )
+                    MicroChip(
+                        label = if (auditFindings.isEmpty()) "ALL OK" else "${auditFindings.size} NOTICE${if (auditFindings.size == 1) "" else "S"}",
+                        tintBg = if (auditFindings.isEmpty()) sp.successBg else sp.warningBg,
+                        tintFg = if (auditFindings.isEmpty()) sp.successFg else sp.warningFg
+                    )
+                }
+                if (auditFindings.isEmpty()) {
+                    Text(
+                        text = "Track flags, language tags, segment title, and stream statistics all look healthy.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = sp.successFg
+                    )
+                } else {
+                    auditFindings.forEach { (title, detail) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(sp.warningBg)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(StudioIcons.Warning, null, tint = sp.warningFg, modifier = Modifier.size(14.dp).padding(top = 2.dp))
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = sp.warningFg)
+                                Text(detail, style = MaterialTheme.typography.bodySmall, color = sp.warningFg.copy(alpha = 0.9f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Connected Morphing ButtonGroup (Structured | EBML Tree) + One-Tap Copy
         Row(
             modifier = Modifier.fillMaxWidth(),

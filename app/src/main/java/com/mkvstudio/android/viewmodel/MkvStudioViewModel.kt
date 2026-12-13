@@ -3,7 +3,9 @@ package com.mkvstudio.android.viewmodel
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.SystemClock
 import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
@@ -14,6 +16,7 @@ import com.mkvstudio.android.core.engine.MkvBinaryRunner
 import com.mkvstudio.android.core.engine.MkvCommandBuilder
 import com.mkvstudio.android.core.storage.SafStorageHelper
 import com.mkvstudio.android.data.model.*
+import com.mkvstudio.android.service.MkvJobControlBus
 import com.mkvstudio.android.service.MkvJobService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,7 +35,17 @@ data class MkvStudioUiState(
     val activeFilePath: String? = null,
     val activeFileUri: String? = null,
     val isDirectFilePath: Boolean = false,
+    val hasAllFilesAccess: Boolean = false,
     val overwriteOriginal: Boolean = true,
+    val lowBatteryGuardEnabled: Boolean = true,
+    val lowBatteryWarning: String? = null,
+    val advancedSettings: AdvancedMkvSettings = AdvancedMkvSettings(),
+    val muxWebmMode: Boolean = false,
+    val muxStripGlobalTags: Boolean = false,
+    val muxStripTrackTags: Boolean = false,
+    val muxGenerateChaptersOnAppend: Boolean = false,
+    val customMuxCliArgs: String = "",
+    val customPropEditCliArgs: String = "",
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val accentPalette: AppAccentPalette = AppAccentPalette.COBALT,
     val hapticsEnabled: Boolean = true,
@@ -44,10 +57,18 @@ data class MkvStudioUiState(
     val fileSizeBytes: Long = 0L,
     val segmentTitle: String = "",
     val dateUtc: String = "",
+    val segmentUid: String = "",
+    val prevSegmentUid: String = "",
+    val nextSegmentUid: String = "",
     val originalSegmentTitle: String = "",
     val originalDateUtc: String = "",
+    val originalSegmentUid: String = "",
+    val originalPrevSegmentUid: String = "",
+    val originalNextSegmentUid: String = "",
     val originalTrackHeaders: Map<Int, TrackHeaderSnapshot> = emptyMap(),
-    val segmentUid: String = "",
+    val propEditAttachmentOps: List<PropEditAttachmentOp> = emptyList(),
+    val trackStatsAction: TrackStatsAction = TrackStatsAction.NONE,
+    val globalTagFields: GlobalTagFields = GlobalTagFields(),
     val outputFileName: String = "output_muxed.mkv",
     val outputDirectoryPath: String = "",
     val availableStorageBytes: Long = 0L,
@@ -90,6 +111,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
     private val storage = SafStorageHelper(application)
     private val prefs = application.getSharedPreferences("mkv_studio_prefs", Context.MODE_PRIVATE)
     private val prefsJson = Json { ignoreUnknownKeys = true; isLenient = true }
+    private var pendingGuardedAction: (() -> Unit)? = null
 
     private fun loadSavedThemeMode(): AppThemeMode {
         val raw = prefs.getString("theme_mode", AppThemeMode.SYSTEM.name)
@@ -100,6 +122,28 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
         val defaultAccent = AppAccentPalette.COBALT
         val raw = prefs.getString("accent_palette", defaultAccent.name)
         return AppAccentPalette.entries.firstOrNull { it.name == raw } ?: defaultAccent
+    }
+
+    private fun loadSavedAdvancedSettings(): AdvancedMkvSettings = AdvancedMkvSettings(
+        trimClipEnabled = prefs.getBoolean("adv_trim_clip", false),
+        audioAdvancedEnabled = prefs.getBoolean("adv_audio", false),
+        videoGeometryHdrEnabled = prefs.getBoolean("adv_video_hdr", false),
+        matroskaV4FlagsEnabled = prefs.getBoolean("adv_v4_flags", false),
+        subWebmSanitizerEnabled = prefs.getBoolean("adv_sub_webm", false),
+        proCliModeEnabled = prefs.getBoolean("adv_pro_cli", false),
+        healthAuditAndChapterToolsEnabled = prefs.getBoolean("adv_health_chapters", false)
+    )
+
+    private fun saveAdvancedSettings(settings: AdvancedMkvSettings) {
+        prefs.edit()
+            .putBoolean("adv_trim_clip", settings.trimClipEnabled)
+            .putBoolean("adv_audio", settings.audioAdvancedEnabled)
+            .putBoolean("adv_video_hdr", settings.videoGeometryHdrEnabled)
+            .putBoolean("adv_v4_flags", settings.matroskaV4FlagsEnabled)
+            .putBoolean("adv_sub_webm", settings.subWebmSanitizerEnabled)
+            .putBoolean("adv_pro_cli", settings.proCliModeEnabled)
+            .putBoolean("adv_health_chapters", settings.healthAuditAndChapterToolsEnabled)
+            .apply()
     }
 
     private fun loadRecentFiles(): List<RecentFileEntry> {
@@ -115,7 +159,10 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _uiState = MutableStateFlow(
         MkvStudioUiState(
+            hasAllFilesAccess = storage.hasAllFilesAccess(),
             overwriteOriginal = prefs.getBoolean("overwrite_original", true),
+            lowBatteryGuardEnabled = prefs.getBoolean("low_battery_guard", true),
+            advancedSettings = loadSavedAdvancedSettings(),
             themeMode = loadSavedThemeMode(),
             accentPalette = loadSavedAccentPalette(),
             hapticsEnabled = prefs.getBoolean("haptics_enabled", true),
@@ -128,6 +175,9 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
     val uiState: StateFlow<MkvStudioUiState> = _uiState.asStateFlow()
 
     init {
+        MkvJobControlBus.onCancelRequested = { jobId ->
+            viewModelScope.launch { cancelJob(jobId) }
+        }
         viewModelScope.launch {
             // Automatically clear orphaned staging/temp caches on startup and probe live MKVToolNix versions
             withContext(Dispatchers.IO) {
@@ -143,14 +193,128 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 it.copy(
                     toolVersions = versions,
                     availableStorageBytes = avail,
-                    cacheUsageBytes = cacheBytes
+                    cacheUsageBytes = cacheBytes,
+                    hasAllFilesAccess = storage.hasAllFilesAccess()
                 )
             }
         }
     }
 
+    override fun onCleared() {
+        MkvJobControlBus.onCancelRequested = null
+        super.onCleared()
+    }
+
     fun dismissError() = _uiState.update { it.copy(errorMessage = null) }
     fun dismissStatus() = _uiState.update { it.copy(statusMessage = null) }
+
+    fun dismissLowBatteryWarning() {
+        pendingGuardedAction = null
+        _uiState.update { it.copy(lowBatteryWarning = null) }
+    }
+
+    fun bypassLowBatteryAndRun() {
+        val action = pendingGuardedAction
+        pendingGuardedAction = null
+        _uiState.update { it.copy(lowBatteryWarning = null) }
+        action?.invoke()
+    }
+
+    private fun readLowBatteryPercentIfUnplugged(): Int? {
+        val ctx = getApplication<Application>()
+        return runCatching {
+            val intent = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+            val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+            if (level in 0..scale && scale > 0) {
+                val pct = (level * 100) / scale
+                if (!isCharging && pct < 15) pct else null
+            } else null
+        }.getOrNull()
+    }
+
+    fun refreshAllFilesAccess() {
+        val granted = storage.hasAllFilesAccess()
+        _uiState.update { it.copy(hasAllFilesAccess = granted) }
+        // If user just granted Direct Storage Access while a SAF-staged file is loaded, upgrade it to direct zero-copy path!
+        val cur = _uiState.value
+        if (granted && !cur.isDirectFilePath && !cur.activeFileUri.isNullOrBlank()) {
+            viewModelScope.launch {
+                val resolved = withContext(Dispatchers.IO) {
+                    runCatching { storage.tryResolveDirectReadableFile(Uri.parse(cur.activeFileUri)) }.getOrNull()
+                }
+                if (resolved != null && resolved.exists() && resolved.canWrite()) {
+                    _uiState.update { s ->
+                        if (s.activeFileUri == cur.activeFileUri) {
+                            s.copy(
+                                activeFilePath = resolved.absolutePath,
+                                isDirectFilePath = true,
+                                tracks = s.tracks.map { tr ->
+                                    if (!tr.isExternal) tr.copy(sourcePath = resolved.absolutePath) else tr
+                                }
+                            )
+                        } else s
+                    }
+                    refreshAvailableStorage()
+                }
+            }
+        }
+    }
+
+    fun setLowBatteryGuardEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("low_battery_guard", enabled).apply()
+        _uiState.update { it.copy(lowBatteryGuardEnabled = enabled) }
+    }
+
+    fun updateAdvancedSettings(transform: (AdvancedMkvSettings) -> AdvancedMkvSettings) {
+        val next = transform(_uiState.value.advancedSettings)
+        saveAdvancedSettings(next)
+        _uiState.update { it.copy(advancedSettings = next) }
+    }
+
+    fun setMuxWebmMode(enabled: Boolean) = _uiState.update { it.copy(muxWebmMode = enabled) }
+    fun setMuxStripGlobalTags(enabled: Boolean) = _uiState.update { it.copy(muxStripGlobalTags = enabled) }
+    fun setMuxStripTrackTags(enabled: Boolean) = _uiState.update { it.copy(muxStripTrackTags = enabled) }
+    fun setMuxGenerateChaptersOnAppend(enabled: Boolean) = _uiState.update { it.copy(muxGenerateChaptersOnAppend = enabled) }
+    fun updateCustomMuxCliArgs(raw: String) = _uiState.update { it.copy(customMuxCliArgs = raw) }
+    fun updateCustomPropEditCliArgs(raw: String) = _uiState.update { it.copy(customPropEditCliArgs = raw) }
+    fun updateSegmentUid(uid: String) = _uiState.update { it.copy(segmentUid = uid) }
+    fun updatePrevSegmentUid(uid: String) = _uiState.update { it.copy(prevSegmentUid = uid) }
+    fun updateNextSegmentUid(uid: String) = _uiState.update { it.copy(nextSegmentUid = uid) }
+    fun setTrackStatsAction(action: TrackStatsAction) = _uiState.update { it.copy(trackStatsAction = action) }
+    fun updateGlobalTagFields(transform: (GlobalTagFields) -> GlobalTagFields) =
+        _uiState.update { it.copy(globalTagFields = transform(it.globalTagFields)) }
+
+    private fun snapshotTrack(tr: EditableTrack) = TrackHeaderSnapshot(
+        name = tr.name,
+        language = tr.language,
+        languageIetf = tr.languageIetf,
+        defaultTrack = tr.defaultTrack,
+        forcedTrack = tr.forcedTrack,
+        trackEnabledFlag = tr.trackEnabledFlag,
+        commentaryFlag = tr.commentaryFlag,
+        hearingImpairedFlag = tr.hearingImpairedFlag,
+        originalFlag = tr.originalFlag,
+        visualImpairedFlag = tr.visualImpairedFlag,
+        textDescriptionsFlag = tr.textDescriptionsFlag,
+        displayDimensions = tr.displayDimensions,
+        stereoMode = tr.stereoMode,
+        cropLeft = tr.cropLeft,
+        cropTop = tr.cropTop,
+        cropRight = tr.cropRight,
+        cropBottom = tr.cropBottom,
+        colourMatrix = tr.colourMatrix,
+        colourRange = tr.colourRange,
+        colourTransfer = tr.colourTransfer,
+        colourPrimaries = tr.colourPrimaries,
+        maxCll = tr.maxCll,
+        maxFall = tr.maxFall,
+        maxLuminance = tr.maxLuminance,
+        minLuminance = tr.minLuminance
+    )
 
     private fun activeProtectedPaths(state: MkvStudioUiState): Set<String> = buildSet {
         state.activeFilePath?.let { add(it) }
@@ -158,6 +322,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
         state.tracks.forEach { add(it.sourcePath) }
         state.appendedFiles.forEach { add(it.path) }
         state.attachments.mapNotNull { it.localPath }.forEach { add(it) }
+        state.propEditAttachmentOps.mapNotNull { it.localPath }.forEach { add(it) }
         state.jobs.forEach { job ->
             val path = job.outputPath ?: return@forEach
             val isUnsavedOrActive = job.status == JobStatus.RUNNING ||
@@ -295,10 +460,18 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 fileSizeBytes = 0L,
                 segmentTitle = "",
                 dateUtc = "",
+                segmentUid = "",
+                prevSegmentUid = "",
+                nextSegmentUid = "",
                 originalSegmentTitle = "",
                 originalDateUtc = "",
+                originalSegmentUid = "",
+                originalPrevSegmentUid = "",
+                originalNextSegmentUid = "",
                 originalTrackHeaders = emptyMap(),
-                segmentUid = "",
+                propEditAttachmentOps = emptyList(),
+                trackStatsAction = TrackStatsAction.NONE,
+                globalTagFields = GlobalTagFields(),
                 outputFileName = "output_muxed.mkv",
                 muxingApp = "",
                 writingApp = "",
@@ -317,7 +490,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 rawIdentifyJson = "",
                 ebmlTreeDump = "",
                 errorMessage = null,
-                statusMessage = "Input removed"
+                statusMessage = null
             )
         }
         viewModelScope.launch {
@@ -437,14 +610,19 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                         codecId = t.properties.codecId,
                         name = t.properties.trackName.orEmpty(),
                         language = t.properties.language.ifBlank { "und" },
+                        languageIetf = t.properties.languageIetf.orEmpty(),
                         selectedForMux = true,
                         defaultTrack = t.properties.defaultTrack,
                         forcedTrack = t.properties.forcedTrack,
                         trackEnabledFlag = t.properties.enabledTrack,
                         commentaryFlag = t.properties.flagCommentary,
                         hearingImpairedFlag = t.properties.flagHearingImpaired,
+                        originalFlag = t.properties.flagOriginal,
+                        visualImpairedFlag = t.properties.flagVisualImpaired,
+                        textDescriptionsFlag = t.properties.flagTextDescriptions,
                         pixelDimensions = t.properties.pixelDimensions,
                         displayDimensions = t.properties.displayDimensions ?: t.properties.pixelDimensions,
+                        stereoMode = t.properties.stereoMode,
                         audioChannels = t.properties.audioChannels,
                         audioSamplingFrequency = t.properties.audioSamplingFrequency?.toInt(),
                         sizeBytes = resolvedSize,
@@ -468,22 +646,17 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 val segTitleVal = info.container.properties.title.orEmpty()
                 val dateUtcVal = MkvCommandBuilder.sanitizeIsoDate(info.container.properties.dateUtc)
                     ?: info.container.properties.dateUtc.orEmpty()
-                val origHeadersMap = tracks.associate { tr ->
-                    tr.id to TrackHeaderSnapshot(
-                        name = tr.name,
-                        language = tr.language,
-                        defaultTrack = tr.defaultTrack,
-                        forcedTrack = tr.forcedTrack,
-                        commentaryFlag = tr.commentaryFlag,
-                        hearingImpairedFlag = tr.hearingImpairedFlag
-                    )
-                }
+                val segUidVal = info.container.properties.segmentUid.orEmpty()
+                val prevUidVal = info.container.properties.prevSegmentUid.orEmpty()
+                val nextUidVal = info.container.properties.nextSegmentUid.orEmpty()
+                val origHeadersMap = tracks.associate { tr -> tr.id to snapshotTrack(tr) }
 
                 _uiState.update {
                     it.copy(
                         activeFilePath = staged.file.absolutePath,
                         activeFileUri = uri.toString(),
                         isDirectFilePath = staged.isDirectPath,
+                        hasAllFilesAccess = storage.hasAllFilesAccess(),
                         coverPreviewPath = null,
                         activeFileName = staged.displayName,
                         containerType = cType,
@@ -492,10 +665,18 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                         availableStorageBytes = storage.getAvailableOutputSpaceBytes(),
                         segmentTitle = segTitleVal,
                         dateUtc = dateUtcVal,
+                        segmentUid = segUidVal,
+                        prevSegmentUid = prevUidVal,
+                        nextSegmentUid = nextUidVal,
                         originalSegmentTitle = segTitleVal,
                         originalDateUtc = dateUtcVal,
+                        originalSegmentUid = segUidVal,
+                        originalPrevSegmentUid = prevUidVal,
+                        originalNextSegmentUid = nextUidVal,
                         originalTrackHeaders = origHeadersMap,
-                        segmentUid = info.container.properties.segmentUid.orEmpty(),
+                        propEditAttachmentOps = emptyList(),
+                        trackStatsAction = TrackStatsAction.NONE,
+                        globalTagFields = GlobalTagFields(),
                         outputFileName = "${baseName}_muxed.mkv",
                         muxingApp = info.container.properties.muxingApplication.orEmpty(),
                         writingApp = info.container.properties.writingApplication.orEmpty(),
@@ -515,7 +696,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                         isLoadingFile = false,
                         loadProgress = null,
                         errorMessage = null,
-                        statusMessage = "Loaded ${staged.displayName}: ${tracks.size} tracks, ${attachments.size} attachments"
+                        statusMessage = null
                     )
                 }
 
@@ -1272,10 +1453,338 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun startMuxJob(): Boolean {
+    fun importChaptersFromText(rawText: String) {
+        val parsed = MkvCommandBuilder.parseYoutubeTimestamps(rawText, _uiState.value.durationSeconds)
+            .ifEmpty { MkvCommandBuilder.parseChaptersAuto(rawText) }
+        if (parsed.isEmpty()) {
+            _uiState.update {
+                it.copy(errorMessage = "No valid timestamps found. Use lines like 00:00 Intro or 01:24:10 Credits.")
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                chapters = parsed,
+                chaptersModified = true,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun addPropEditCoverArt(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                val staged = storage.stageInputUri(uri, isPrimaryContainer = false)
+                val rawExt = staged.displayName.substringAfterLast('.', "").lowercase()
+                val (canonicalExt, mime) = when (rawExt) {
+                    "png" -> "png" to "image/png"
+                    "webp" -> "webp" to "image/webp"
+                    else -> "jpg" to "image/jpeg"
+                }
+                val coverName = "cover.$canonicalExt"
+                val existingCover = _uiState.value.attachments.firstOrNull {
+                    !it.isExternal && (it.fileName.startsWith("cover.", ignoreCase = true) ||
+                        it.contentType.startsWith("image/", ignoreCase = true))
+                }
+                val op = if (existingCover != null) {
+                    PropEditAttachmentOp(
+                        opId = UUID.randomUUID().toString(),
+                        type = PropEditAttachmentOpType.REPLACE,
+                        targetAttachmentId = existingCover.id,
+                        fileName = coverName,
+                        mimeType = mime,
+                        description = "Cover Art",
+                        localPath = staged.file.absolutePath,
+                        sizeBytes = staged.sizeBytes
+                    )
+                } else {
+                    PropEditAttachmentOp(
+                        opId = UUID.randomUUID().toString(),
+                        type = PropEditAttachmentOpType.ADD,
+                        fileName = coverName,
+                        mimeType = mime,
+                        description = "Cover Art",
+                        localPath = staged.file.absolutePath,
+                        sizeBytes = staged.sizeBytes
+                    )
+                }
+                _uiState.update { s ->
+                    val filtered = s.propEditAttachmentOps.filterNot {
+                        it.fileName.startsWith("cover.", ignoreCase = true)
+                    }
+                    s.copy(
+                        propEditAttachmentOps = listOf(op) + filtered,
+                        coverPreviewPath = staged.file.absolutePath,
+                        errorMessage = null
+                    )
+                }
+                refreshAvailableStorage()
+            }.onFailure { err ->
+                _uiState.update { it.copy(errorMessage = "Could not queue in-place cover: ${err.message}") }
+            }
+        }
+    }
+
+    fun addPropEditAttachment(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                val staged = storage.stageInputUri(uri, isPrimaryContainer = false)
+                val mime = when (staged.displayName.substringAfterLast('.', "").lowercase()) {
+                    "ttf" -> "application/x-truetype-font"
+                    "otf" -> "application/vnd.ms-opentype"
+                    "woff" -> "font/woff"
+                    "woff2" -> "font/woff2"
+                    "jpg", "jpeg" -> "image/jpeg"
+                    "png" -> "image/png"
+                    "webp" -> "image/webp"
+                    else -> "application/octet-stream"
+                }
+                val op = PropEditAttachmentOp(
+                    opId = UUID.randomUUID().toString(),
+                    type = PropEditAttachmentOpType.ADD,
+                    fileName = staged.displayName,
+                    mimeType = mime,
+                    description = "Added in-place",
+                    localPath = staged.file.absolutePath,
+                    sizeBytes = staged.sizeBytes
+                )
+                _uiState.update { s ->
+                    s.copy(
+                        propEditAttachmentOps = s.propEditAttachmentOps + op,
+                        errorMessage = null
+                    )
+                }
+                refreshAvailableStorage()
+            }.onFailure { err ->
+                _uiState.update { it.copy(errorMessage = "Could not queue attachment: ${err.message}") }
+            }
+        }
+    }
+
+    fun replacePropEditAttachment(targetAttachmentId: Int, uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                val staged = storage.stageInputUri(uri, isPrimaryContainer = false)
+                val mime = when (staged.displayName.substringAfterLast('.', "").lowercase()) {
+                    "ttf" -> "application/x-truetype-font"
+                    "otf" -> "application/vnd.ms-opentype"
+                    "jpg", "jpeg" -> "image/jpeg"
+                    "png" -> "image/png"
+                    "webp" -> "image/webp"
+                    else -> "application/octet-stream"
+                }
+                val op = PropEditAttachmentOp(
+                    opId = UUID.randomUUID().toString(),
+                    type = PropEditAttachmentOpType.REPLACE,
+                    targetAttachmentId = targetAttachmentId,
+                    fileName = staged.displayName,
+                    mimeType = mime,
+                    description = "Replaced in-place",
+                    localPath = staged.file.absolutePath,
+                    sizeBytes = staged.sizeBytes
+                )
+                _uiState.update { s ->
+                    s.copy(
+                        propEditAttachmentOps = s.propEditAttachmentOps.filterNot {
+                            it.targetAttachmentId == targetAttachmentId
+                        } + op,
+                        deleteAttachmentIds = s.deleteAttachmentIds - targetAttachmentId,
+                        errorMessage = null
+                    )
+                }
+                refreshAvailableStorage()
+            }.onFailure { err ->
+                _uiState.update { it.copy(errorMessage = "Could not queue attachment replacement: ${err.message}") }
+            }
+        }
+    }
+
+    fun renamePropEditAttachment(targetAttachmentId: Int, newName: String, newDesc: String) {
+        val cleanName = newName.trim()
+        if (cleanName.isEmpty()) return
+        val op = PropEditAttachmentOp(
+            opId = UUID.randomUUID().toString(),
+            type = PropEditAttachmentOpType.UPDATE,
+            targetAttachmentId = targetAttachmentId,
+            fileName = cleanName,
+            description = newDesc.trim()
+        )
+        _uiState.update { s ->
+            s.copy(
+                propEditAttachmentOps = s.propEditAttachmentOps.filterNot {
+                    it.type == PropEditAttachmentOpType.UPDATE && it.targetAttachmentId == targetAttachmentId
+                } + op
+            )
+        }
+    }
+
+    fun removePendingPropEditAttachmentOp(opId: String) {
+        _uiState.update { s ->
+            s.copy(propEditAttachmentOps = s.propEditAttachmentOps.filterNot { it.opId == opId })
+        }
+    }
+
+    fun buildLiveMuxCommandPreview(state: MkvStudioUiState = _uiState.value): String {
+        val outName = state.outputFileName.trim().ifBlank { "output_muxed.mkv" }
+        val args = MkvCommandBuilder.buildMuxArgs(
+            outputPath = outName,
+            primaryFilePath = state.activeFilePath ?: "input.mkv",
+            segmentTitle = state.segmentTitle,
+            tracks = state.tracks,
+            attachments = state.attachments,
+            chaptersXmlPath = if (state.chaptersModified && state.chapters.isNotEmpty()) "chapters.xml" else null,
+            stripExistingChapters = state.chaptersModified && state.chapters.isEmpty(),
+            splitConfig = state.splitConfig,
+            appendedFiles = state.appendedFiles,
+            webmMode = state.muxWebmMode,
+            stripGlobalTags = state.muxStripGlobalTags,
+            stripTrackTags = state.muxStripTrackTags,
+            generateChaptersOnAppend = state.muxGenerateChaptersOnAppend,
+            extraCliArgs = state.customMuxCliArgs
+        )
+        return "mkvmerge " + args.joinToString(" ") { if (' ' in it) "\"$it\"" else it }
+    }
+
+    fun buildLivePropEditCommandPreview(state: MkvStudioUiState = _uiState.value): String {
+        val args = MkvCommandBuilder.buildPropEditArgs(
+            inputPath = state.activeFileName,
+            segmentTitle = state.segmentTitle,
+            dateUtc = state.dateUtc,
+            segmentUid = state.segmentUid,
+            originalSegmentUid = state.originalSegmentUid,
+            prevSegmentUid = state.prevSegmentUid,
+            originalPrevSegmentUid = state.originalPrevSegmentUid,
+            nextSegmentUid = state.nextSegmentUid,
+            originalNextSegmentUid = state.originalNextSegmentUid,
+            tracks = state.tracks,
+            originalTrackHeaders = state.originalTrackHeaders,
+            chaptersXmlPath = if (!state.removeChaptersOnPropEdit && state.chaptersModified && state.chapters.isNotEmpty()) "chapters.xml" else null,
+            globalTagsXmlPath = if (!state.removeTagsOnPropEdit && state.globalTagFields.hasAnyContent()) "global_tags.xml" else null,
+            removeChapters = state.removeChaptersOnPropEdit,
+            removeTags = state.removeTagsOnPropEdit,
+            deleteAttachmentIds = state.deleteAttachmentIds.toList(),
+            attachmentOps = state.propEditAttachmentOps,
+            trackStatsAction = state.trackStatsAction,
+            extraCliArgs = state.customPropEditCliArgs
+        )
+        return "mkvpropedit " + args.joinToString(" ") { if (' ' in it) "\"$it\"" else it }
+    }
+
+    private fun reloadActiveContainerSilently(filePath: String) {
+        viewModelScope.launch {
+            runCatching {
+                val identified = runner.identifyContainer(filePath).getOrThrow()
+                val info = identified.parsed
+                val durSec = ((info.container.properties.duration ?: 0.0) / 1_000_000_000.0).toLong()
+                val cur = _uiState.value
+                if (cur.activeFilePath != filePath) return@runCatching
+                val extTracks = cur.tracks.filter { it.isExternal }
+                val refreshedInternal = info.tracks.mapIndexed { idx, t ->
+                    val existing = cur.tracks.firstOrNull { !it.isExternal && it.id == t.id }
+                    val normalizedType = MkvCommandBuilder.normalizeTrackType(
+                        probedType = t.type,
+                        codec = t.codec,
+                        codecId = t.properties.codecId,
+                        extension = cur.activeFileName.substringAfterLast('.', ""),
+                        preferredType = null
+                    )
+                    val (resolvedSize, isEst) = resolveInitialTrackSize(t.properties, durSec)
+                    EditableTrack(
+                        id = t.id,
+                        sourceTrackId = t.id,
+                        trackNumber = t.properties.number ?: (idx + 1),
+                        sourcePath = filePath,
+                        sourceLabel = cur.activeFileName,
+                        isExternal = false,
+                        type = normalizedType,
+                        codec = t.codec.ifBlank { t.properties.codecId.ifBlank { normalizedType.uppercase() } },
+                        codecId = t.properties.codecId,
+                        name = t.properties.trackName.orEmpty(),
+                        language = t.properties.language.ifBlank { "und" },
+                        languageIetf = t.properties.languageIetf.orEmpty(),
+                        selectedForMux = existing?.selectedForMux ?: true,
+                        defaultTrack = t.properties.defaultTrack,
+                        forcedTrack = t.properties.forcedTrack,
+                        trackEnabledFlag = t.properties.enabledTrack,
+                        commentaryFlag = t.properties.flagCommentary,
+                        hearingImpairedFlag = t.properties.flagHearingImpaired,
+                        originalFlag = t.properties.flagOriginal,
+                        visualImpairedFlag = t.properties.flagVisualImpaired,
+                        textDescriptionsFlag = t.properties.flagTextDescriptions,
+                        pixelDimensions = t.properties.pixelDimensions,
+                        displayDimensions = t.properties.displayDimensions ?: t.properties.pixelDimensions,
+                        stereoMode = t.properties.stereoMode,
+                        audioChannels = t.properties.audioChannels,
+                        audioSamplingFrequency = t.properties.audioSamplingFrequency?.toInt(),
+                        sizeBytes = resolvedSize ?: existing?.sizeBytes,
+                        isSizeEstimated = if (resolvedSize != null) isEst else (existing?.isSizeEstimated ?: false)
+                    )
+                }
+                val refreshedAttachments = info.attachments.map { a ->
+                    EditableAttachment(
+                        id = a.id,
+                        fileName = a.fileName.ifBlank { "attachment_${a.id}" },
+                        contentType = a.contentType,
+                        description = a.description,
+                        sizeBytes = a.size
+                    )
+                } + cur.attachments.filter { it.isExternal }
+                val segTitleVal = info.container.properties.title.orEmpty()
+                val dateUtcVal = MkvCommandBuilder.sanitizeIsoDate(info.container.properties.dateUtc)
+                    ?: info.container.properties.dateUtc.orEmpty()
+                val segUidVal = info.container.properties.segmentUid.orEmpty()
+                val prevUidVal = info.container.properties.prevSegmentUid.orEmpty()
+                val nextUidVal = info.container.properties.nextSegmentUid.orEmpty()
+                val origHeadersMap = refreshedInternal.associate { tr -> tr.id to snapshotTrack(tr) }
+                val fLen = withContext(Dispatchers.IO) { File(filePath).length() }
+                _uiState.update { s ->
+                    if (s.activeFilePath != filePath) s else s.copy(
+                        fileSizeBytes = if (fLen > 0L) fLen else s.fileSizeBytes,
+                        segmentTitle = segTitleVal,
+                        dateUtc = dateUtcVal,
+                        segmentUid = segUidVal,
+                        prevSegmentUid = prevUidVal,
+                        nextSegmentUid = nextUidVal,
+                        originalSegmentTitle = segTitleVal,
+                        originalDateUtc = dateUtcVal,
+                        originalSegmentUid = segUidVal,
+                        originalPrevSegmentUid = prevUidVal,
+                        originalNextSegmentUid = nextUidVal,
+                        originalTrackHeaders = origHeadersMap,
+                        globalTagsCount = info.globalTags.sumOf { it.numEntries },
+                        sourceChapterCount = info.chapters.sumOf { it.numEntries },
+                        tracks = refreshedInternal + extTracks,
+                        attachments = refreshedAttachments,
+                        propEditAttachmentOps = emptyList(),
+                        deleteAttachmentIds = emptySet(),
+                        trackStatsAction = TrackStatsAction.NONE,
+                        removeChaptersOnPropEdit = false,
+                        removeTagsOnPropEdit = false,
+                        globalTagFields = GlobalTagFields(),
+                        rawIdentifyJson = identified.rawJson
+                    )
+                }
+            }
+        }
+    }
+
+    fun startMuxJob(bypassBatteryGuard: Boolean = false): Boolean {
         return runCatching {
             val state = _uiState.value
             if (state.tracks.none { it.selectedForMux }) return false
+
+            if (!bypassBatteryGuard && state.lowBatteryGuardEnabled) {
+                val lowPct = readLowBatteryPercentIfUnplugged()
+                if (lowPct != null) {
+                    pendingGuardedAction = { startMuxJob(bypassBatteryGuard = true) }
+                    _uiState.update {
+                        it.copy(
+                            lowBatteryWarning = "Battery is at $lowPct% and unplugged. Plug in before heavy muxing or tap Run Anyway."
+                        )
+                    }
+                    return false
+                }
+            }
 
             // Live pre-mux free space check via StatFs
             val availBytes = storage.getAvailableOutputSpaceBytes()
@@ -1296,10 +1805,11 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 .replace('\\', '_')
                 .trim()
                 .ifBlank { "output_muxed.mkv" }
+            val defaultExt = if (state.muxWebmMode) ".webm" else ".mkv"
             val finalOutName = if (rawOutName.lowercase().let {
                     it.endsWith(".mkv") || it.endsWith(".mka") || it.endsWith(".mks") || it.endsWith(".webm")
                 }
-            ) rawOutName else "$rawOutName.mkv"
+            ) rawOutName else "$rawOutName$defaultExt"
 
             // If splitting is enabled, overwrite is disabled (multi-part output) and parts go into a dedicated folder
             val isSplit = state.splitConfig.mode != SplitMode.NONE
@@ -1338,7 +1848,12 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 chaptersXmlPath = chaptersPath,
                 stripExistingChapters = stripChapters,
                 splitConfig = state.splitConfig,
-                appendedFiles = state.appendedFiles
+                appendedFiles = state.appendedFiles,
+                webmMode = state.muxWebmMode,
+                stripGlobalTags = state.muxStripGlobalTags,
+                stripTrackTags = state.muxStripTrackTags,
+                generateChaptersOnAppend = state.muxGenerateChaptersOnAppend,
+                extraCliArgs = state.customMuxCliArgs
             )
             val exportTarget = if (isSplit) targetDir.absolutePath else outFile.absolutePath
             val jobTitle = when {
@@ -1382,16 +1897,34 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
         chaptersSimpleOgm: Boolean,
         extractTags: Boolean,
         extractCuesheet: Boolean,
-        extractTimestampsV2: Boolean
-    ) {
-        runCatching {
+        extractTimestampsV2: Boolean,
+        bypassBatteryGuard: Boolean = false
+    ): Boolean {
+        return runCatching {
             val state = _uiState.value
-            val inputPath = state.activeFilePath ?: return
+            val inputPath = state.activeFilePath ?: return false
             if (!state.isMatroskaContainer) {
                 _uiState.update {
                     it.copy(errorMessage = "mkvextract requires a Matroska (.mkv/.mka/.webm) container. Remux this ${state.containerType} file to MKV first.")
                 }
-                return
+                return false
+            }
+            if (!bypassBatteryGuard && state.lowBatteryGuardEnabled) {
+                val lowPct = readLowBatteryPercentIfUnplugged()
+                if (lowPct != null) {
+                    pendingGuardedAction = {
+                        startExtractJob(
+                            trackIds, attachmentIds, extractChapters, chaptersSimpleOgm,
+                            extractTags, extractCuesheet, extractTimestampsV2, bypassBatteryGuard = true
+                        )
+                    }
+                    _uiState.update {
+                        it.copy(
+                            lowBatteryWarning = "Battery is at $lowPct% and unplugged. Plug in before extracting or tap Run Anyway."
+                        )
+                    }
+                    return false
+                }
             }
             val baseName = state.activeFileName.substringBeforeLast('.')
             val jobOutDir = File(storage.outputDir, "extract_${System.currentTimeMillis()}").apply { mkdirs() }
@@ -1410,11 +1943,12 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 extractTimestampsV2 = extractTimestampsV2
             )
             enqueueJob("Extract from ${state.activeFileName}", MkvTool.MKVEXTRACT, args, jobOutDir.absolutePath)
+            true
         }.onFailure { err ->
             _uiState.update {
                 it.copy(errorMessage = "Could not start extraction: ${err.message ?: err.javaClass.simpleName}")
             }
-        }
+        }.getOrDefault(false)
     }
 
     fun applyHeaderEditsInPlace() {
@@ -1433,21 +1967,35 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 val chaptersPath = if (!state.removeChaptersOnPropEdit && state.chaptersModified && state.chapters.isNotEmpty()) {
                     storage.writeChaptersXml(MkvCommandBuilder.serializeChaptersXml(state.chapters)).absolutePath
                 } else null
+                val globalTagsPath = if (!state.removeTagsOnPropEdit && state.globalTagFields.hasAnyContent()) {
+                    storage.writeTagsXml(MkvCommandBuilder.serializeGlobalTagsXml(state.globalTagFields)).absolutePath
+                } else null
 
                 val args = MkvCommandBuilder.buildPropEditArgs(
                     inputPath = targetPath,
                     segmentTitle = state.segmentTitle,
                     dateUtc = state.dateUtc,
+                    segmentUid = state.segmentUid,
+                    originalSegmentUid = state.originalSegmentUid,
+                    prevSegmentUid = state.prevSegmentUid,
+                    originalPrevSegmentUid = state.originalPrevSegmentUid,
+                    nextSegmentUid = state.nextSegmentUid,
+                    originalNextSegmentUid = state.originalNextSegmentUid,
                     tracks = state.tracks,
+                    originalTrackHeaders = state.originalTrackHeaders,
                     chaptersXmlPath = chaptersPath,
+                    globalTagsXmlPath = globalTagsPath,
                     removeChapters = state.removeChaptersOnPropEdit,
                     removeTags = state.removeTagsOnPropEdit,
-                    deleteAttachmentIds = state.deleteAttachmentIds.toList()
+                    deleteAttachmentIds = state.deleteAttachmentIds.toList(),
+                    attachmentOps = state.propEditAttachmentOps,
+                    trackStatsAction = state.trackStatsAction,
+                    extraCliArgs = state.customPropEditCliArgs
                 )
-                val title = if (shouldOverwrite) {
-                    "Overwrite headers: ${state.activeFileName}"
-                } else {
-                    "Edit headers (copy): ${state.activeFileName}"
+                val title = when {
+                    overwriteTarget?.isInPlaceAlready == true -> "Instant In-Place Patch: ${state.activeFileName}"
+                    shouldOverwrite -> "Patch headers (SAF sync): ${state.activeFileName}"
+                    else -> "Edit headers (copy): ${state.activeFileName}"
                 }
                 enqueueJob(title, MkvTool.MKVPROPEDIT, args, targetPath, overwriteTarget)
             }.onFailure { err ->
@@ -1478,10 +2026,18 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                     listOf(targetPath, "--chapters", xmlFile.absolutePath)
                 }
                 val title = when {
-                    state.chapters.isEmpty() && shouldOverwrite -> "Clear chapters (overwrite): ${state.activeFileName}"
-                    state.chapters.isEmpty() -> "Clear chapters (copy): ${state.activeFileName}"
-                    shouldOverwrite -> "Overwrite ${state.chapters.size} chapters"
-                    else -> "Write ${state.chapters.size} chapters (copy)"
+                    state.chapters.isEmpty() && overwriteTarget?.isInPlaceAlready == true ->
+                        "Instant Clear Chapters: ${state.activeFileName}"
+                    state.chapters.isEmpty() && shouldOverwrite ->
+                        "Clear chapters (SAF sync): ${state.activeFileName}"
+                    state.chapters.isEmpty() ->
+                        "Clear chapters (copy): ${state.activeFileName}"
+                    overwriteTarget?.isInPlaceAlready == true ->
+                        "Instant Patch ${state.chapters.size} chapters"
+                    shouldOverwrite ->
+                        "Write ${state.chapters.size} chapters (SAF sync)"
+                    else ->
+                        "Write ${state.chapters.size} chapters (copy)"
                 }
                 enqueueJob(title, MkvTool.MKVPROPEDIT, args, targetPath, overwriteTarget)
             }.onFailure { err ->
@@ -1502,7 +2058,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
             // Keep the original/staged file untouched and edit a dedicated copy in outputDir
             return storage.makeWritableCopy(inputPath, state.activeFileName).absolutePath to null
         }
-        // Direct writable file on external storage -> true zero-copy in-place edit!
+        // Direct writable file on external storage -> true zero-copy in-place edit (zero full-file rewrite!)
         if (state.isDirectFilePath && file.exists() && file.canWrite() && !storage.isInsideStagingDir(inputPath)) {
             return inputPath to OverwriteTarget(
                 directPath = inputPath,
@@ -1510,6 +2066,22 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 stagedPathToSync = null,
                 isInPlaceAlready = true
             )
+        }
+        // If Direct Storage Access was granted, try resolving URI straight to real POSIX file now
+        if (!state.activeFileUri.isNullOrBlank()) {
+            val directResolved = withContext(Dispatchers.IO) {
+                runCatching { storage.tryResolveDirectReadableFile(Uri.parse(state.activeFileUri)) }.getOrNull()
+            }
+            if (directResolved != null && directResolved.exists() && directResolved.canWrite() &&
+                !storage.isInsideStagingDir(directResolved.absolutePath)
+            ) {
+                return directResolved.absolutePath to OverwriteTarget(
+                    directPath = directResolved.absolutePath,
+                    uriString = state.activeFileUri,
+                    stagedPathToSync = null,
+                    isInPlaceAlready = true
+                )
+            }
         }
         // SAF-staged file in cacheDir (writable) or read-only direct file -> edit writable file, then stream back to original URI
         val writablePath = if (file.exists() && file.canWrite()) {
@@ -1543,6 +2115,20 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
         stopJobServiceIfIdle()
+    }
+
+    private fun postCompletionNotification(title: String, success: Boolean, summary: String) {
+        val ctx = getApplication<Application>()
+        runCatching {
+            ctx.startService(
+                Intent(ctx, MkvJobService::class.java).apply {
+                    action = MkvJobService.ACTION_COMPLETE
+                    putExtra(MkvJobService.EXTRA_TITLE, title)
+                    putExtra(MkvJobService.EXTRA_SUCCESS, success)
+                    putExtra(MkvJobService.EXTRA_SUMMARY, summary)
+                }
+            )
+        }
     }
 
     private fun stopJobServiceIfIdle() {
@@ -1587,6 +2173,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 Intent(ctx, MkvJobService::class.java).apply {
                     action = MkvJobService.ACTION_START
                     putExtra(MkvJobService.EXTRA_TITLE, title)
+                    putExtra(MkvJobService.EXTRA_JOB_ID, jobId)
                 }
             )
         }
@@ -1612,6 +2199,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                                         action = MkvJobService.ACTION_UPDATE
                                         putExtra(MkvJobService.EXTRA_TITLE, title)
                                         putExtra(MkvJobService.EXTRA_PROGRESS, event.percent)
+                                        putExtra(MkvJobService.EXTRA_JOB_ID, jobId)
                                     }
                                 )
                             }
@@ -1657,15 +2245,23 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                                             fileSizeBytes = measuredOutBytes,
                                             originalSegmentTitle = s.segmentTitle,
                                             originalDateUtc = s.dateUtc,
-                                            originalTrackHeaders = s.tracks.associate { tr ->
-                                                tr.id to TrackHeaderSnapshot(tr.name, tr.language, tr.defaultTrack, tr.forcedTrack, tr.commentaryFlag, tr.hearingImpairedFlag)
-                                            },
-                                            statusMessage = "Original file overwritten in-place"
+                                            originalSegmentUid = s.segmentUid,
+                                            originalPrevSegmentUid = s.prevSegmentUid,
+                                            originalNextSegmentUid = s.nextSegmentUid,
+                                            originalTrackHeaders = s.tracks.associate { tr -> tr.id to snapshotTrack(tr) },
+                                            propEditAttachmentOps = emptyList(),
+                                            deleteAttachmentIds = emptySet(),
+                                            trackStatsAction = TrackStatsAction.NONE,
+                                            globalTagFields = GlobalTagFields(),
+                                            removeChaptersOnPropEdit = false,
+                                            removeTagsOnPropEdit = false
                                         )
-                                    } else {
-                                        s.copy(statusMessage = "Original file overwritten in-place")
-                                    }
+                                    } else s
                                 }
+                                if (tool == MkvTool.MKVPROPEDIT && _uiState.value.activeFilePath == outputPath) {
+                                    reloadActiveContainerSilently(outputPath)
+                                }
+                                postCompletionNotification(title, true, "Patched in-place (${elapsedMs}ms)")
                                 refreshAvailableStorage()
                                 stopJobServiceIfIdle()
                             } else {
@@ -1730,15 +2326,24 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                                                 fileSizeBytes = writtenBytes,
                                                 originalSegmentTitle = s.segmentTitle,
                                                 originalDateUtc = s.dateUtc,
-                                                originalTrackHeaders = s.tracks.associate { tr ->
-                                                    tr.id to TrackHeaderSnapshot(tr.name, tr.language, tr.defaultTrack, tr.forcedTrack, tr.commentaryFlag, tr.hearingImpairedFlag)
-                                                },
-                                                statusMessage = "Original file overwritten (${formatCompactBytes(writtenBytes)})"
+                                                originalSegmentUid = s.segmentUid,
+                                                originalPrevSegmentUid = s.prevSegmentUid,
+                                                originalNextSegmentUid = s.nextSegmentUid,
+                                                originalTrackHeaders = s.tracks.associate { tr -> tr.id to snapshotTrack(tr) },
+                                                propEditAttachmentOps = emptyList(),
+                                                deleteAttachmentIds = emptySet(),
+                                                trackStatsAction = TrackStatsAction.NONE,
+                                                globalTagFields = GlobalTagFields(),
+                                                removeChaptersOnPropEdit = false,
+                                                removeTagsOnPropEdit = false
                                             )
-                                        } else {
-                                            s.copy(statusMessage = "Original file overwritten")
-                                        }
+                                        } else s
                                     }
+                                    val activePathNow = _uiState.value.activeFilePath
+                                    if (tool == MkvTool.MKVPROPEDIT && !activePathNow.isNullOrBlank()) {
+                                        reloadActiveContainerSilently(activePathNow)
+                                    }
+                                    postCompletionNotification(title, true, "Saved (${formatCompactBytes(writtenBytes)})")
                                 }.onFailure { err ->
                                     // Keep the completed temp output file intact so the user can tap to save a copy safely!
                                     updateJob(jobId) {
@@ -1755,6 +2360,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                                                 ?: "Android blocked direct overwrite. Tap the job card to save a copy to a folder instead."
                                         )
                                     }
+                                    postCompletionNotification(title, false, "Overwrite blocked — tap to save copy")
                                 }
                                 refreshAvailableStorage()
                                 stopJobServiceIfIdle()
@@ -1769,6 +2375,11 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                                     outputSizeBytes = measuredOutBytes
                                 )
                             }
+                            if (event.exitCode != 0) {
+                                _uiState.update {
+                                    it.copy(errorMessage = "${tool.displayName} exited with code ${event.exitCode}. Open Jobs to inspect logs.")
+                                }
+                            }
                             // Immediately clean up incomplete temp output if an overwrite job failed
                             if (event.exitCode != 0 && overwriteTarget != null && !outputPath.isNullOrBlank() &&
                                 File(outputPath).name.startsWith(".tmp_overwrite_")
@@ -1777,6 +2388,12 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                                     storage.deleteSavedOutputIfInternal(outputPath, activeProtectedPaths(_uiState.value))
                                 }
                             }
+                            postCompletionNotification(
+                                title,
+                                event.exitCode == 0,
+                                if (event.exitCode == 0) "Completed (${formatCompactBytes(measuredOutBytes)})"
+                                else "Failed with exit code ${event.exitCode}"
+                            )
                             refreshAvailableStorage()
                             stopJobServiceIfIdle()
                         }
@@ -1787,6 +2404,9 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                         updateJob(jobId) {
                             it.copy(status = JobStatus.FAILED, logs = finalLogs, durationMs = elapsedMs)
                         }
+                        _uiState.update {
+                            it.copy(errorMessage = "Job failed: ${event.error}")
+                        }
                         if (overwriteTarget != null && !outputPath.isNullOrBlank() &&
                             File(outputPath).name.startsWith(".tmp_overwrite_")
                         ) {
@@ -1794,6 +2414,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                                 storage.deleteSavedOutputIfInternal(outputPath, activeProtectedPaths(_uiState.value))
                             }
                         }
+                        postCompletionNotification(title, false, event.error)
                         refreshAvailableStorage()
                         stopJobServiceIfIdle()
                     }

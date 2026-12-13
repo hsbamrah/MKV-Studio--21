@@ -1,5 +1,10 @@
 package com.mkvstudio.android.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -7,21 +12,20 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.mkvstudio.android.core.engine.MkvCommandBuilder
 import com.mkvstudio.android.ui.components.*
 import com.mkvstudio.android.ui.theme.ExpressiveMotion
 import com.mkvstudio.android.ui.theme.LocalStreamPalette
@@ -62,14 +66,17 @@ fun ChapterEditorScreen(
     listState: LazyListState,
     bottomNavInset: Dp = 0.dp,
     onOpenFile: () -> Unit,
+    onEnableDirectStorage: () -> Unit,
     onAddChapter: (title: String, start: String, end: String, lang: String) -> Unit,
     onImportChapters: () -> Unit,
+    onImportTimestampsText: (String) -> Unit,
     onRemoveChapter: (Long) -> Unit,
     onToggleOverwriteOriginal: (Boolean) -> Unit,
     onWriteChapters: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val sp = LocalStreamPalette.current
+    val clipboard = LocalClipboardManager.current
 
     if (state.activeFilePath == null) {
         EmptyToolPlaceholder(
@@ -97,6 +104,16 @@ fun ChapterEditorScreen(
     var newEnd by remember(suggestedEnd) { mutableStateOf(suggestedEnd) }
     var newLang by remember { mutableStateOf("eng") }
     var selectedChapterUid by remember(state.activeFilePath) { mutableStateOf<Long?>(null) }
+    var pasteDrawerOpen by remember { mutableStateOf(false) }
+    var pasteTimestampsDraft by remember { mutableStateOf("") }
+    var copiedFormat by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(copiedFormat) {
+        if (copiedFormat != null) {
+            kotlinx.coroutines.delay(1500)
+            copiedFormat = null
+        }
+    }
 
     val canOverwrite = state.isMatroskaContainer &&
         (state.isDirectFilePath || !state.activeFileUri.isNullOrBlank())
@@ -121,6 +138,52 @@ fun ChapterEditorScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
+            // Zero-Copy Direct In-Place indicator
+            item(key = "ch_zero_copy") {
+                val isZeroCopy = state.isDirectFilePath
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp)
+                        .clip(CardShape18)
+                        .background(if (isZeroCopy) sp.successBg else cs.surfaceContainerHigh)
+                        .border(1.dp, if (isZeroCopy) sp.successFg.copy(alpha = 0.35f) else cardHairlineColor(), CardShape18)
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isZeroCopy) StudioIcons.Zap else StudioIcons.Info,
+                        contentDescription = null,
+                        tint = if (isZeroCopy) sp.successFg else cs.primary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = if (isZeroCopy) {
+                            "Zero-Copy In-Place Active · Chapter updates patch directly on disk."
+                        } else {
+                            "Enable Direct Storage to write chapters in-place without copying the MKV."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isZeroCopy) sp.successFg else cs.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (!isZeroCopy) {
+                        Text(
+                            text = "Enable",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = cs.onPrimary,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(cs.primary)
+                                .clickable(onClick = onEnableDirectStorage)
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+
             if (state.chapters.isNotEmpty()) {
                 item(key = "ch_timeline") {
                     Column(
@@ -233,6 +296,65 @@ fun ChapterEditorScreen(
                                 }
                             }
                         }
+
+                        if (state.advancedSettings.healthAuditAndChapterToolsEnabled) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(PillShape12)
+                                        .background(if (copiedFormat == "ogm") cs.primaryContainer else cs.surfaceContainerHigh)
+                                        .clickable {
+                                            clipboard.setText(AnnotatedString(MkvCommandBuilder.serializeOgmChapters(state.chapters)))
+                                            copiedFormat = "ogm"
+                                        }
+                                        .padding(vertical = 7.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = if (copiedFormat == "ogm") StudioIcons.Check else StudioIcons.Copy,
+                                        contentDescription = null,
+                                        tint = if (copiedFormat == "ogm") cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = if (copiedFormat == "ogm") "Copied OGM" else "Copy OGM",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (copiedFormat == "ogm") cs.onPrimaryContainer else cs.onSurfaceVariant
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(PillShape12)
+                                        .background(if (copiedFormat == "xml") cs.primaryContainer else cs.surfaceContainerHigh)
+                                        .clickable {
+                                            clipboard.setText(AnnotatedString(MkvCommandBuilder.serializeChaptersXml(state.chapters)))
+                                            copiedFormat = "xml"
+                                        }
+                                        .padding(vertical = 7.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = if (copiedFormat == "xml") StudioIcons.Check else StudioIcons.Copy,
+                                        contentDescription = null,
+                                        tint = if (copiedFormat == "xml") cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = if (copiedFormat == "xml") "Copied XML" else "Copy XML",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (copiedFormat == "xml") cs.onPrimaryContainer else cs.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -241,7 +363,9 @@ fun ChapterEditorScreen(
                 OverwriteOriginalRow(
                     checked = state.overwriteOriginal,
                     enabled = canOverwrite,
-                    subtitle = if (effectiveOverwrite) {
+                    subtitle = if (effectiveOverwrite && state.isDirectFilePath) {
+                        "Zero-copy direct chapter write — no full-file rewrite."
+                    } else if (effectiveOverwrite) {
                         "Updates chapters directly inside the source MKV."
                     } else {
                         "Writes chapters into a separate MKV copy."
@@ -272,21 +396,84 @@ fun ChapterEditorScreen(
                             style = MaterialTheme.typography.titleMedium,
                             color = cs.onSurface
                         )
-                        Row(
-                            modifier = Modifier
-                                .clip(PillShape12)
-                                .background(cs.secondaryContainer)
-                                .clickable(onClick = onImportChapters)
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(StudioIcons.Upload, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(13.dp))
-                            Text(
-                                text = "Import XML/OGM",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = cs.onSecondaryContainer
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (state.advancedSettings.healthAuditAndChapterToolsEnabled) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(PillShape12)
+                                        .background(if (pasteDrawerOpen) cs.primaryContainer else cs.surfaceContainerHigh)
+                                        .clickable { pasteDrawerOpen = !pasteDrawerOpen }
+                                        .padding(horizontal = 9.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "Paste List",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (pasteDrawerOpen) cs.onPrimaryContainer else cs.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(PillShape12)
+                                    .background(cs.secondaryContainer)
+                                    .clickable(onClick = onImportChapters)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(StudioIcons.Upload, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(13.dp))
+                                Text(
+                                    text = "XML/OGM",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = cs.onSecondaryContainer
+                                )
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(visible = pasteDrawerOpen && state.advancedSettings.healthAuditAndChapterToolsEnabled) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = pasteTimestampsDraft,
+                                onValueChange = { pasteTimestampsDraft = it },
+                                label = { Text("YouTube / Text Timestamps") },
+                                placeholder = { Text("00:00 Intro\n04:32 Main Scene\n12:15 Finale") },
+                                minLines = 3,
+                                maxLines = 6,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp)
                             )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "Parse & Import",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = cs.onPrimary,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(cs.primary)
+                                        .clickable {
+                                            if (pasteTimestampsDraft.isNotBlank()) {
+                                                onImportTimestampsText(pasteTimestampsDraft)
+                                                pasteTimestampsDraft = ""
+                                                pasteDrawerOpen = false
+                                            }
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                                )
+                                Text(
+                                    text = "Cancel",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = cs.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable { pasteDrawerOpen = false }
+                                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
+                            }
                         }
                     }
 
@@ -387,7 +574,7 @@ fun ChapterEditorScreen(
                     Box(
                         modifier = Modifier
                             .size(28.dp)
-                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .clip(CircleShape)
                             .expressivePressClickable(pressedScale = 0.90f) { onRemoveChapter(ch.uid) },
                         contentAlignment = Alignment.Center
                     ) {
@@ -399,7 +586,13 @@ fun ChapterEditorScreen(
 
         StickyActionBar(
             summaryTitle = "${state.chapters.size} chapter${if (state.chapters.size == 1) "" else "s"}",
-            summarySubtitle = if (effectiveOverwrite) "Writes directly to source MKV" else "Writes to a new MKV copy",
+            summarySubtitle = if (effectiveOverwrite && state.isDirectFilePath) {
+                "Zero-copy direct chapter patch"
+            } else if (effectiveOverwrite) {
+                "Writes directly to source MKV"
+            } else {
+                "Writes to a new MKV copy"
+            },
             buttonLabel = if (state.chapters.isEmpty()) "Clear Chapters" else "Write Chapters",
             buttonIcon = StudioIcons.Bookmark,
             enabled = state.isMatroskaContainer,

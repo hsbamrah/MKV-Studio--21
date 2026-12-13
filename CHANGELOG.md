@@ -2,6 +2,13 @@
 
 All notable changes to **MKV Studio** are documented in this file.
 
+## [v1.6.0] — Zero-Copy In-Place Editing, Direct Storage, Guard & Advanced MKVToolNix
+- **Full In-Place `mkvpropedit` Suite (Zero Remux / Zero Full-File Rewrite)**: Add/replace/rename/delete cover art and attachments, generate/clear track statistics tags, patch video display dimensions/cropping/3D stereo/HDR10 colorimetry, edit global XML tags, patch Segment/Prev/Next linking UIDs, and set Matroska v4 flags + BCP 47 IETF languages directly in milliseconds.
+- **Direct Storage Access (All Files)**: Optional `MANAGE_EXTERNAL_STORAGE` access in Settings resolves SAF files straight to writable POSIX paths so `mkvpropedit` patches headers, cover art, tags, and chapters directly on disk with zero staging copy or full-file rewrite.
+- **Interactive Notification Controls & Low-Battery Queue Guard**: Cancel active jobs directly from the Android notification shade, receive completion alerts, and guard heavy remux jobs when battery drops below 15% while unplugged.
+- **Advanced MKVToolNix Settings**: Toggleable Pro controls in Settings for Lossless Trim (`--split parts:`), Audio Core Stripping / AAC SBR, Video Geometry/Crop/FPS/HDR10, Matroska v4 Flags & BCP 47, Subtitle Charset / WebM / Tag Sanitizer, Live Command Preview & Custom CLI Flags, plus Container Health Audit & YouTube Chapter Paste-Import.
+- **Clean Inline Error UI (Zero Routine Toasts)**: Removed routine pop-up snackbar toasts and replaced necessary errors and low-battery warnings with an integrated Material 3 Expressive inline banner below the top bar.
+
 ## [v1.5.2] — Structured Inspector, Compact Controls & Full MD3E APK Parity
 
 ### Added

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -11,11 +12,14 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -37,12 +41,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mkvstudio.android.data.model.AdvancedMkvSettings
 import com.mkvstudio.android.data.model.AppAccentPalette
 import com.mkvstudio.android.data.model.AppThemeMode
 import com.mkvstudio.android.data.model.JobStatus
@@ -50,6 +56,7 @@ import com.mkvstudio.android.data.model.MkvTool
 import com.mkvstudio.android.ui.components.*
 import com.mkvstudio.android.ui.screens.*
 import com.mkvstudio.android.ui.theme.ExpressiveMotion
+import com.mkvstudio.android.ui.theme.LocalStreamPalette
 import com.mkvstudio.android.ui.theme.MkvStudioTheme
 import com.mkvstudio.android.ui.theme.StudioMonoFont
 import com.mkvstudio.android.viewmodel.MkvStudioUiState
@@ -75,6 +82,17 @@ private data class ChangelogRelease(
 )
 
 private val APP_CHANGELOG = listOf(
+    ChangelogRelease(
+        version = "v1.6.0",
+        title = "Zero-Copy In-Place Suite, Direct Storage & Pro Settings",
+        highlights = listOf(
+            "Full in-place mkvpropedit suite: add/replace/rename/delete Cover Art & Attachments, Track Statistics Tags, Video Crop/Geometry/HDR10, Global XML Tags, Segment Linking UIDs, and Matroska v4 Flags + BCP 47",
+            "Direct Storage Access (All Files) in Settings enables true zero-copy in-place patching with zero full-file rewrite",
+            "Interactive Cancel action & completion alerts in Android notifications + Low-Battery Queue Guard",
+            "Toggleable Advanced MKVToolNix Settings: Lossless Trim Parts, Audio Core Strip/AAC SBR, Video HDR10/FPS, v4 Flags, Sub Charset/WebM/Tag Sanitizer, CLI Preview & Health Audit",
+            "Removed routine pop-up toasts and integrated error & low-battery alerts cleanly inside the top UI banner"
+        )
+    ),
     ChangelogRelease(
         version = "v1.5.2",
         title = "Structured Inspector, Compact Controls & Full MD3E Parity",
@@ -187,6 +205,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        studioViewModel.refreshAllFilesAccess()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -204,15 +227,33 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
+    val context = LocalContext.current
     var currentTab by remember { mutableStateOf(StudioDestination.MUX) }
     var editSubTab by remember { mutableStateOf(EditSubTab.HEADERS) }
     var pendingTrackType by remember { mutableStateOf<String?>(null) }
     var pendingExportJobId by remember { mutableStateOf<String?>(null) }
     var pendingExportPath by remember { mutableStateOf<String?>(null) }
+    var pendingReplaceAttachmentId by remember { mutableStateOf<Int?>(null) }
     var showSettingsSheet by remember { mutableStateOf(false) }
 
-    val snackbarHostState = remember { SnackbarHostState() }
-    val haptic = LocalHapticFeedback.current
+    val openAllFilesAccessSettings = remember(context) {
+        {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching {
+                    context.startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                    )
+                }.onFailure {
+                    runCatching {
+                        context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                    }
+                }
+            }
+        }
+    }
 
     // Preserve scroll position across tab switches for jitter-free navigation
     val muxListState = rememberLazyListState()
@@ -238,32 +279,6 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
         }
     }
 
-    // Floating auto-dismissing Material 3 Snackbar for status & error updates
-    LaunchedEffect(state.statusMessage, state.isLoadingFile) {
-        val msg = state.statusMessage
-        if (!msg.isNullOrBlank() && !state.isLoadingFile) {
-            snackbarHostState.currentSnackbarData?.dismiss()
-            snackbarHostState.showSnackbar(
-                message = msg,
-                duration = SnackbarDuration.Short
-            )
-            vm.dismissStatus()
-        }
-    }
-
-    LaunchedEffect(state.errorMessage) {
-        val err = state.errorMessage
-        if (!err.isNullOrBlank()) {
-            snackbarHostState.currentSnackbarData?.dismiss()
-            snackbarHostState.showSnackbar(
-                message = err,
-                actionLabel = "Dismiss",
-                duration = SnackbarDuration.Long
-            )
-            vm.dismissError()
-        }
-    }
-
     val openContainerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri -> uri?.let { vm.loadPrimaryContainer(it) } }
@@ -286,6 +301,24 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
     val addCoverLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri -> uri?.let { vm.addCoverArt(it) } }
+
+    val addPropEditCoverLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let { vm.addPropEditCoverArt(it) } }
+
+    val addPropEditAttachmentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let { vm.addPropEditAttachment(it) } }
+
+    val replacePropEditAttachmentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val tid = pendingReplaceAttachmentId
+        if (uri != null && tid != null) {
+            vm.replacePropEditAttachment(tid, uri)
+        }
+        pendingReplaceAttachmentId = null
+    }
 
     val importChaptersLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -328,21 +361,6 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
 
     Scaffold(
         containerColor = cs.surface,
-        snackbarHost = {
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 78.dp)
-            ) { data ->
-                val isErr = data.visuals.actionLabel == "Dismiss"
-                Snackbar(
-                    snackbarData = data,
-                    shape = CircleShape,
-                    containerColor = if (isErr) cs.errorContainer else cs.inverseSurface,
-                    contentColor = if (isErr) cs.onErrorContainer else cs.inverseOnSurface,
-                    actionColor = if (isErr) cs.onErrorContainer else cs.inversePrimary
-                )
-            }
-        },
         topBar = {
             Column(
                 modifier = Modifier
@@ -454,6 +472,120 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
                             color = cs.primary,
                             trackColor = cs.surfaceContainerHigh
                         )
+                    }
+                }
+
+                // Integrated Inline Error & Low-Battery Alert Banners (zero pop-up toasts!)
+                AnimatedVisibility(
+                    visible = !state.errorMessage.isNullOrBlank(),
+                    enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
+                    exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
+                ) {
+                    state.errorMessage?.let { errText ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 14.dp, bottom = 8.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(cs.errorContainer)
+                                .border(1.dp, cs.error.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = StudioIcons.Warning,
+                                contentDescription = "Error",
+                                tint = cs.onErrorContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = errText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onErrorContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(cs.error.copy(alpha = 0.16f))
+                                    .expressivePressClickable(pressedScale = 0.88f) { vm.dismissError() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = StudioIcons.Close,
+                                    contentDescription = "Dismiss error",
+                                    tint = cs.onErrorContainer,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = !state.lowBatteryWarning.isNullOrBlank(),
+                    enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
+                    exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
+                ) {
+                    state.lowBatteryWarning?.let { warnText ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 14.dp, bottom = 8.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(cs.tertiaryContainer)
+                                .border(1.dp, cs.tertiary.copy(alpha = 0.3f), RoundedCornerShape(16.dp))
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = StudioIcons.Warning,
+                                contentDescription = "Low Battery",
+                                tint = cs.onTertiaryContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = warnText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onTertiaryContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(cs.tertiary)
+                                    .expressivePressClickable(pressedScale = 0.92f) {
+                                        vm.bypassLowBatteryAndRun()
+                                        currentTab = StudioDestination.JOBS
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = "Run Anyway",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = cs.onTertiary
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(cs.onTertiaryContainer.copy(alpha = 0.12f))
+                                    .expressivePressClickable(pressedScale = 0.88f) { vm.dismissLowBatteryWarning() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = StudioIcons.Close,
+                                    contentDescription = "Dismiss",
+                                    tint = cs.onTertiaryContainer,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -620,6 +752,12 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
                         onKeepDefaultTracks = vm::keepDefaultTracksOnly,
                         onMeasureTrackSize = vm::calculateTrackSize,
                         onUpdateSplit = vm::updateSplitConfig,
+                        onToggleWebmMode = vm::setMuxWebmMode,
+                        onToggleStripGlobalTags = vm::setMuxStripGlobalTags,
+                        onToggleStripTrackTags = vm::setMuxStripTrackTags,
+                        onToggleGenChaptersOnAppend = vm::setMuxGenerateChaptersOnAppend,
+                        onCustomCliArgsChange = vm::updateCustomMuxCliArgs,
+                        liveCommandPreview = if (state.advancedSettings.proCliModeEnabled) vm.buildLiveMuxCommandPreview(state) else "",
                         onRefreshStorage = vm::refreshAvailableStorage,
                         onClearCache = vm::clearTemporaryCache,
                         onStartMux = {
@@ -635,8 +773,9 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
                         onOpenFile = { openContainerLauncher.launch(arrayOf("*/*")) },
                         onMeasureTrackSize = vm::calculateTrackSize,
                         onExtract = { trackIds, attIds, ch, ogm, tags, cue, ts ->
-                            vm.startExtractJob(trackIds, attIds, ch, ogm, tags, cue, ts)
-                            currentTab = StudioDestination.JOBS
+                            if (vm.startExtractJob(trackIds, attIds, ch, ogm, tags, cue, ts)) {
+                                currentTab = StudioDestination.JOBS
+                            }
                         }
                     )
                     StudioDestination.EDIT -> Column(modifier = Modifier.fillMaxSize()) {
@@ -665,13 +804,29 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
                                     listState = headersListState,
                                     bottomNavInset = bottomNavInset,
                                     onOpenFile = { openContainerLauncher.launch(arrayOf("*/*")) },
+                                    onEnableDirectStorage = openAllFilesAccessSettings,
                                     onTitleChange = vm::updateSegmentTitle,
                                     onDateChange = vm::updateDateUtc,
+                                    onSegmentUidChange = vm::updateSegmentUid,
+                                    onPrevUidChange = vm::updatePrevSegmentUid,
+                                    onNextUidChange = vm::updateNextSegmentUid,
                                     onToggleOverwriteOriginal = vm::setOverwriteOriginal,
                                     onUpdateTrack = vm::updateTrackById,
+                                    onAddCoverInPlace = { addPropEditCoverLauncher.launch(arrayOf("image/*")) },
+                                    onAddAttachmentInPlace = { addPropEditAttachmentLauncher.launch(arrayOf("*/*")) },
+                                    onReplaceAttachmentInPlace = { attId ->
+                                        pendingReplaceAttachmentId = attId
+                                        replacePropEditAttachmentLauncher.launch(arrayOf("*/*"))
+                                    },
+                                    onRenameAttachmentInPlace = vm::renamePropEditAttachment,
+                                    onRemovePendingAttachmentOp = vm::removePendingPropEditAttachmentOp,
                                     onToggleDeleteAttachment = vm::toggleDeleteAttachmentOnPropEdit,
+                                    onSetTrackStatsAction = vm::setTrackStatsAction,
+                                    onUpdateGlobalTags = vm::updateGlobalTagFields,
                                     onToggleRemoveChapters = vm::toggleRemoveChaptersOnPropEdit,
                                     onToggleRemoveTags = vm::toggleRemoveTagsOnPropEdit,
+                                    onCustomCliArgsChange = vm::updateCustomPropEditCliArgs,
+                                    liveCommandPreview = if (state.advancedSettings.proCliModeEnabled) vm.buildLivePropEditCommandPreview(state) else "",
                                     onApplyInPlace = {
                                         vm.applyHeaderEditsInPlace()
                                         currentTab = StudioDestination.JOBS
@@ -683,8 +838,10 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
                                     listState = chaptersListState,
                                     bottomNavInset = bottomNavInset,
                                     onOpenFile = { openContainerLauncher.launch(arrayOf("*/*")) },
+                                    onEnableDirectStorage = openAllFilesAccessSettings,
                                     onAddChapter = vm::addChapter,
                                     onImportChapters = { importChaptersLauncher.launch(arrayOf("*/*")) },
+                                    onImportTimestampsText = vm::importChaptersFromText,
                                     onRemoveChapter = vm::removeChapter,
                                     onToggleOverwriteOriginal = vm::setOverwriteOriginal,
                                     onWriteChapters = {
@@ -718,7 +875,7 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
         }
     }
 
-    // Settings Bottom Sheet (Appearance + Storage + Changelog + About & Native Engines)
+    // Settings Bottom Sheet (Appearance + Storage & Guard + Advanced MKVToolNix Settings + Changelog + About)
     if (showSettingsSheet) {
         SettingsBottomSheet(
             state = state,
@@ -727,6 +884,9 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
             onSelectAccent = vm::setAccentPalette,
             onToggleOverwrite = vm::setOverwriteOriginal,
             onToggleHaptics = vm::setHapticsEnabled,
+            onOpenDirectStorageSettings = openAllFilesAccessSettings,
+            onToggleLowBatteryGuard = vm::setLowBatteryGuardEnabled,
+            onUpdateAdvancedSettings = vm::updateAdvancedSettings,
             onClearCache = vm::clearTemporaryCache
         )
     }
@@ -741,10 +901,15 @@ private fun SettingsBottomSheet(
     onSelectAccent: (AppAccentPalette) -> Unit,
     onToggleOverwrite: (Boolean) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
+    onOpenDirectStorageSettings: () -> Unit,
+    onToggleLowBatteryGuard: (Boolean) -> Unit,
+    onUpdateAdvancedSettings: ((AdvancedMkvSettings) -> AdvancedMkvSettings) -> Unit,
     onClearCache: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val sp = LocalStreamPalette.current
     val fireHaptic = rememberExpressiveHaptic()
+    var advancedExpanded by remember { mutableStateOf(false) }
     var changelogExpanded by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
@@ -926,6 +1091,98 @@ private fun SettingsBottomSheet(
                         )
                     )
                 }
+                // #33 Direct Storage Access (Zero-Copy All Files Access)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(cs.surfaceContainerLow)
+                        .border(1.dp, cardHairlineColor(), RoundedCornerShape(14.dp))
+                        .clickable {
+                            fireHaptic()
+                            onOpenDirectStorageSettings()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Direct Storage Access",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = cs.onSurface
+                            )
+                            MicroChip(
+                                label = if (state.hasAllFilesAccess) "ZERO-COPY" else "SAF MODE",
+                                emphasized = state.hasAllFilesAccess,
+                                tintBg = if (state.hasAllFilesAccess) sp.successBg else cs.surfaceContainerHigh,
+                                tintFg = if (state.hasAllFilesAccess) sp.successFg else cs.onSurfaceVariant,
+                                monospace = true
+                            )
+                        }
+                        Text(
+                            text = if (state.hasAllFilesAccess) {
+                                "All Files Access granted. In-place mkvpropedit patches MKVs directly on disk with zero copy."
+                            } else {
+                                "Grant All Files Access so in-place header/cover/chapter edits never copy or rewrite the entire MKV."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(PillShape12)
+                            .background(if (state.hasAllFilesAccess) cs.surfaceContainerHigh else cs.primaryContainer)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = if (state.hasAllFilesAccess) "Manage" else "Enable",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (state.hasAllFilesAccess) cs.onSurfaceVariant else cs.onPrimaryContainer
+                        )
+                    }
+                }
+                // #37 Low-Battery Queue Guard
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(cs.surfaceContainerLow)
+                        .border(1.dp, cardHairlineColor(), RoundedCornerShape(14.dp))
+                        .clickable {
+                            fireHaptic()
+                            onToggleLowBatteryGuard(!state.lowBatteryGuardEnabled)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Low-Battery Queue Guard",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = cs.onSurface
+                        )
+                        Text(
+                            text = "Warns before starting heavy mux/extract jobs when battery is below 15% and unplugged.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = state.lowBatteryGuardEnabled,
+                        onCheckedChange = onToggleLowBatteryGuard,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = cs.onPrimary,
+                            checkedTrackColor = cs.primary
+                        )
+                    )
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -967,6 +1224,97 @@ private fun SettingsBottomSheet(
                             style = MaterialTheme.typography.labelMedium,
                             color = if (state.cacheUsageBytes > 0L) cs.onSecondaryContainer else cs.onSurfaceVariant
                         )
+                    }
+                }
+            }
+
+            // 2b. Advanced MKVToolNix Settings (Optional Power Controls)
+            val adv = state.advancedSettings
+            val advCount = adv.enabledCount()
+            StudioAccordionCard(
+                title = "Advanced MKVToolNix Settings",
+                badge = if (advCount > 0) "$advCount active" else "Off",
+                icon = StudioIcons.Sliders,
+                expanded = advancedExpanded,
+                onToggle = { advancedExpanded = !advancedExpanded },
+                badgeHighlighted = advCount > 0
+            ) {
+                val advItems: List<Triple<String, String, Pair<Boolean, (Boolean) -> Unit>>> = listOf(
+                    Triple(
+                        "Lossless Trim & Clip Cutting",
+                        "Adds Trim Parts (--split parts:) timestamp range builder in Mux Splitting.",
+                        adv.trimClipEnabled to { v -> onUpdateAdvancedSettings { it.copy(trimClipEnabled = v) } }
+                    ),
+                    Triple(
+                        "Audio Core Strip & AAC SBR",
+                        "Adds --reduce-to-core (DTS-HD/TrueHD) and --aac-is-sbr in Track Properties.",
+                        adv.audioAdvancedEnabled to { v -> onUpdateAdvancedSettings { it.copy(audioAdvancedEnabled = v) } }
+                    ),
+                    Triple(
+                        "Video Geometry, Crop, FPS & HDR10",
+                        "Reveals Display Dims, Pixel Crop, 3D Stereo, FPS & HDR10 colorimetry in Mux Track Properties.",
+                        adv.videoGeometryHdrEnabled to { v -> onUpdateAdvancedSettings { it.copy(videoGeometryHdrEnabled = v) } }
+                    ),
+                    Triple(
+                        "Matroska v4 Flags & BCP 47",
+                        "Reveals Original, Visual Impaired, Text Descriptions & Language IETF in Mux Track Properties.",
+                        adv.matroskaV4FlagsEnabled to { v -> onUpdateAdvancedSettings { it.copy(matroskaV4FlagsEnabled = v) } }
+                    ),
+                    Triple(
+                        "Sub Charset, WebM & Tag Sanitizer",
+                        "Reveals --sub-charset, --webm mode, strip global/track tags & auto-chapters on append.",
+                        adv.subWebmSanitizerEnabled to { v -> onUpdateAdvancedSettings { it.copy(subWebmSanitizerEnabled = v) } }
+                    ),
+                    Triple(
+                        "Command Preview & Custom CLI Flags",
+                        "Shows live mkvmerge / mkvpropedit command preview & extra custom CLI arguments input.",
+                        adv.proCliModeEnabled to { v -> onUpdateAdvancedSettings { it.copy(proCliModeEnabled = v) } }
+                    ),
+                    Triple(
+                        "Container Health Audit & Chapter Tools",
+                        "Adds automatic Container Health Audit in Inspector + YouTube timestamp paste-import & OGM/XML copy in Chapters.",
+                        adv.healthAuditAndChapterToolsEnabled to { v -> onUpdateAdvancedSettings { it.copy(healthAuditAndChapterToolsEnabled = v) } }
+                    )
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                    advItems.forEachIndexed { idx, (label, desc, pair) ->
+                        val (checked, onChange) = pair
+                        val shape = segmentedItemShape(idx, advItems.size, outer = 16.dp, inner = 4.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(shape)
+                                .background(cs.surfaceContainerLow)
+                                .border(1.dp, cardHairlineColor(), shape)
+                                .clickable {
+                                    fireHaptic()
+                                    onChange(!checked)
+                                }
+                                .padding(horizontal = 11.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = cs.onSurface
+                                )
+                                Text(
+                                    text = desc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = checked,
+                                onCheckedChange = onChange,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = cs.onPrimary,
+                                    checkedTrackColor = cs.primary
+                                )
+                            )
+                        }
                     }
                 }
             }

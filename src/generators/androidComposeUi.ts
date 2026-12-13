@@ -2300,6 +2300,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -2307,11 +2308,14 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -2333,12 +2337,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ${pkg}.data.model.AdvancedMkvSettings
 import ${pkg}.data.model.AppAccentPalette
 import ${pkg}.data.model.AppThemeMode
 import ${pkg}.data.model.JobStatus
@@ -2346,6 +2352,7 @@ import ${pkg}.data.model.MkvTool
 import ${pkg}.ui.components.*
 import ${pkg}.ui.screens.*
 import ${pkg}.ui.theme.ExpressiveMotion
+import ${pkg}.ui.theme.LocalStreamPalette
 import ${pkg}.ui.theme.MkvStudioTheme
 import ${pkg}.ui.theme.StudioMonoFont
 import ${pkg}.viewmodel.MkvStudioUiState
@@ -2373,6 +2380,17 @@ private data class ChangelogRelease(
 private val APP_CHANGELOG = listOf(
     ChangelogRelease(
         version = "v${config.versionName}",
+        title = "Zero-Copy In-Place Suite, Direct Storage & Pro Settings",
+        highlights = listOf(
+            "Full in-place mkvpropedit suite: add/replace/rename/delete Cover Art & Attachments, Track Statistics Tags, Video Crop/Geometry/HDR10, Global XML Tags, Segment Linking UIDs, and Matroska v4 Flags + BCP 47",
+            "Direct Storage Access (All Files) in Settings enables true zero-copy in-place patching with zero full-file rewrite",
+            "Interactive Cancel action & completion alerts in Android notifications + Low-Battery Queue Guard",
+            "Toggleable Advanced MKVToolNix Settings: Lossless Trim Parts, Audio Core Strip/AAC SBR, Video HDR10/FPS, v4 Flags, Sub Charset/WebM/Tag Sanitizer, CLI Preview & Health Audit",
+            "Removed routine pop-up toasts and integrated error & low-battery alerts cleanly inside the top UI banner"
+        )
+    ),
+    ChangelogRelease(
+        version = "v1.5.2",
         title = "Structured Inspector, Compact Controls & Full MD3E Parity",
         highlights = listOf(
             "Replaced raw JSON dump with Structured Container Inspection (Container, Streams, Attachments & Chapters) + live search",
@@ -2483,6 +2501,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        studioViewModel.refreshAllFilesAccess()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -2500,15 +2523,33 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
+    val context = LocalContext.current
     var currentTab by remember { mutableStateOf(StudioDestination.MUX) }
     var editSubTab by remember { mutableStateOf(EditSubTab.HEADERS) }
     var pendingTrackType by remember { mutableStateOf<String?>(null) }
     var pendingExportJobId by remember { mutableStateOf<String?>(null) }
     var pendingExportPath by remember { mutableStateOf<String?>(null) }
+    var pendingReplaceAttachmentId by remember { mutableStateOf<Int?>(null) }
     var showSettingsSheet by remember { mutableStateOf(false) }
 
-    val snackbarHostState = remember { SnackbarHostState() }
-    val haptic = LocalHapticFeedback.current
+    val openAllFilesAccessSettings = remember(context) {
+        {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching {
+                    context.startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            Uri.parse("package:\${context.packageName}")
+                        )
+                    )
+                }.onFailure {
+                    runCatching {
+                        context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                    }
+                }
+            }
+        }
+    }
 
     // Preserve scroll position across tab switches for jitter-free navigation
     val muxListState = rememberLazyListState()
@@ -2534,32 +2575,6 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
         }
     }
 
-    // Floating auto-dismissing Material 3 Snackbar for status & error updates
-    LaunchedEffect(state.statusMessage, state.isLoadingFile) {
-        val msg = state.statusMessage
-        if (!msg.isNullOrBlank() && !state.isLoadingFile) {
-            snackbarHostState.currentSnackbarData?.dismiss()
-            snackbarHostState.showSnackbar(
-                message = msg,
-                duration = SnackbarDuration.Short
-            )
-            vm.dismissStatus()
-        }
-    }
-
-    LaunchedEffect(state.errorMessage) {
-        val err = state.errorMessage
-        if (!err.isNullOrBlank()) {
-            snackbarHostState.currentSnackbarData?.dismiss()
-            snackbarHostState.showSnackbar(
-                message = err,
-                actionLabel = "Dismiss",
-                duration = SnackbarDuration.Long
-            )
-            vm.dismissError()
-        }
-    }
-
     val openContainerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri -> uri?.let { vm.loadPrimaryContainer(it) } }
@@ -2582,6 +2597,24 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
     val addCoverLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri -> uri?.let { vm.addCoverArt(it) } }
+
+    val addPropEditCoverLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let { vm.addPropEditCoverArt(it) } }
+
+    val addPropEditAttachmentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let { vm.addPropEditAttachment(it) } }
+
+    val replacePropEditAttachmentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val tid = pendingReplaceAttachmentId
+        if (uri != null && tid != null) {
+            vm.replacePropEditAttachment(tid, uri)
+        }
+        pendingReplaceAttachmentId = null
+    }
 
     val importChaptersLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -2624,21 +2657,6 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
 
     Scaffold(
         containerColor = cs.surface,
-        snackbarHost = {
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 78.dp)
-            ) { data ->
-                val isErr = data.visuals.actionLabel == "Dismiss"
-                Snackbar(
-                    snackbarData = data,
-                    shape = CircleShape,
-                    containerColor = if (isErr) cs.errorContainer else cs.inverseSurface,
-                    contentColor = if (isErr) cs.onErrorContainer else cs.inverseOnSurface,
-                    actionColor = if (isErr) cs.onErrorContainer else cs.inversePrimary
-                )
-            }
-        },
         topBar = {
             Column(
                 modifier = Modifier
@@ -2750,6 +2768,120 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
                             color = cs.primary,
                             trackColor = cs.surfaceContainerHigh
                         )
+                    }
+                }
+
+                // Integrated Inline Error & Low-Battery Alert Banners (zero pop-up toasts!)
+                AnimatedVisibility(
+                    visible = !state.errorMessage.isNullOrBlank(),
+                    enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
+                    exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
+                ) {
+                    state.errorMessage?.let { errText ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 14.dp, bottom = 8.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(cs.errorContainer)
+                                .border(1.dp, cs.error.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = StudioIcons.Warning,
+                                contentDescription = "Error",
+                                tint = cs.onErrorContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = errText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onErrorContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(cs.error.copy(alpha = 0.16f))
+                                    .expressivePressClickable(pressedScale = 0.88f) { vm.dismissError() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = StudioIcons.Close,
+                                    contentDescription = "Dismiss error",
+                                    tint = cs.onErrorContainer,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = !state.lowBatteryWarning.isNullOrBlank(),
+                    enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
+                    exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
+                ) {
+                    state.lowBatteryWarning?.let { warnText ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 14.dp, bottom = 8.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(cs.tertiaryContainer)
+                                .border(1.dp, cs.tertiary.copy(alpha = 0.3f), RoundedCornerShape(16.dp))
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = StudioIcons.Warning,
+                                contentDescription = "Low Battery",
+                                tint = cs.onTertiaryContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = warnText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onTertiaryContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(cs.tertiary)
+                                    .expressivePressClickable(pressedScale = 0.92f) {
+                                        vm.bypassLowBatteryAndRun()
+                                        currentTab = StudioDestination.JOBS
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = "Run Anyway",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = cs.onTertiary
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(cs.onTertiaryContainer.copy(alpha = 0.12f))
+                                    .expressivePressClickable(pressedScale = 0.88f) { vm.dismissLowBatteryWarning() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = StudioIcons.Close,
+                                    contentDescription = "Dismiss",
+                                    tint = cs.onTertiaryContainer,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -2916,6 +3048,12 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
                         onKeepDefaultTracks = vm::keepDefaultTracksOnly,
                         onMeasureTrackSize = vm::calculateTrackSize,
                         onUpdateSplit = vm::updateSplitConfig,
+                        onToggleWebmMode = vm::setMuxWebmMode,
+                        onToggleStripGlobalTags = vm::setMuxStripGlobalTags,
+                        onToggleStripTrackTags = vm::setMuxStripTrackTags,
+                        onToggleGenChaptersOnAppend = vm::setMuxGenerateChaptersOnAppend,
+                        onCustomCliArgsChange = vm::updateCustomMuxCliArgs,
+                        liveCommandPreview = if (state.advancedSettings.proCliModeEnabled) vm.buildLiveMuxCommandPreview(state) else "",
                         onRefreshStorage = vm::refreshAvailableStorage,
                         onClearCache = vm::clearTemporaryCache,
                         onStartMux = {
@@ -2931,8 +3069,9 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
                         onOpenFile = { openContainerLauncher.launch(arrayOf("*/*")) },
                         onMeasureTrackSize = vm::calculateTrackSize,
                         onExtract = { trackIds, attIds, ch, ogm, tags, cue, ts ->
-                            vm.startExtractJob(trackIds, attIds, ch, ogm, tags, cue, ts)
-                            currentTab = StudioDestination.JOBS
+                            if (vm.startExtractJob(trackIds, attIds, ch, ogm, tags, cue, ts)) {
+                                currentTab = StudioDestination.JOBS
+                            }
                         }
                     )
                     StudioDestination.EDIT -> Column(modifier = Modifier.fillMaxSize()) {
@@ -2961,13 +3100,29 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
                                     listState = headersListState,
                                     bottomNavInset = bottomNavInset,
                                     onOpenFile = { openContainerLauncher.launch(arrayOf("*/*")) },
+                                    onEnableDirectStorage = openAllFilesAccessSettings,
                                     onTitleChange = vm::updateSegmentTitle,
                                     onDateChange = vm::updateDateUtc,
+                                    onSegmentUidChange = vm::updateSegmentUid,
+                                    onPrevUidChange = vm::updatePrevSegmentUid,
+                                    onNextUidChange = vm::updateNextSegmentUid,
                                     onToggleOverwriteOriginal = vm::setOverwriteOriginal,
                                     onUpdateTrack = vm::updateTrackById,
+                                    onAddCoverInPlace = { addPropEditCoverLauncher.launch(arrayOf("image/*")) },
+                                    onAddAttachmentInPlace = { addPropEditAttachmentLauncher.launch(arrayOf("*/*")) },
+                                    onReplaceAttachmentInPlace = { attId ->
+                                        pendingReplaceAttachmentId = attId
+                                        replacePropEditAttachmentLauncher.launch(arrayOf("*/*"))
+                                    },
+                                    onRenameAttachmentInPlace = vm::renamePropEditAttachment,
+                                    onRemovePendingAttachmentOp = vm::removePendingPropEditAttachmentOp,
                                     onToggleDeleteAttachment = vm::toggleDeleteAttachmentOnPropEdit,
+                                    onSetTrackStatsAction = vm::setTrackStatsAction,
+                                    onUpdateGlobalTags = vm::updateGlobalTagFields,
                                     onToggleRemoveChapters = vm::toggleRemoveChaptersOnPropEdit,
                                     onToggleRemoveTags = vm::toggleRemoveTagsOnPropEdit,
+                                    onCustomCliArgsChange = vm::updateCustomPropEditCliArgs,
+                                    liveCommandPreview = if (state.advancedSettings.proCliModeEnabled) vm.buildLivePropEditCommandPreview(state) else "",
                                     onApplyInPlace = {
                                         vm.applyHeaderEditsInPlace()
                                         currentTab = StudioDestination.JOBS
@@ -2979,8 +3134,10 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
                                     listState = chaptersListState,
                                     bottomNavInset = bottomNavInset,
                                     onOpenFile = { openContainerLauncher.launch(arrayOf("*/*")) },
+                                    onEnableDirectStorage = openAllFilesAccessSettings,
                                     onAddChapter = vm::addChapter,
                                     onImportChapters = { importChaptersLauncher.launch(arrayOf("*/*")) },
+                                    onImportTimestampsText = vm::importChaptersFromText,
                                     onRemoveChapter = vm::removeChapter,
                                     onToggleOverwriteOriginal = vm::setOverwriteOriginal,
                                     onWriteChapters = {
@@ -3014,7 +3171,7 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
         }
     }
 
-    // Settings Bottom Sheet (Appearance + Storage + Changelog + About & Native Engines)
+    // Settings Bottom Sheet (Appearance + Storage & Guard + Advanced MKVToolNix Settings + Changelog + About)
     if (showSettingsSheet) {
         SettingsBottomSheet(
             state = state,
@@ -3023,6 +3180,9 @@ fun MkvStudioRoot(vm: MkvStudioViewModel, state: MkvStudioUiState) {
             onSelectAccent = vm::setAccentPalette,
             onToggleOverwrite = vm::setOverwriteOriginal,
             onToggleHaptics = vm::setHapticsEnabled,
+            onOpenDirectStorageSettings = openAllFilesAccessSettings,
+            onToggleLowBatteryGuard = vm::setLowBatteryGuardEnabled,
+            onUpdateAdvancedSettings = vm::updateAdvancedSettings,
             onClearCache = vm::clearTemporaryCache
         )
     }
@@ -3037,10 +3197,15 @@ private fun SettingsBottomSheet(
     onSelectAccent: (AppAccentPalette) -> Unit,
     onToggleOverwrite: (Boolean) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
+    onOpenDirectStorageSettings: () -> Unit,
+    onToggleLowBatteryGuard: (Boolean) -> Unit,
+    onUpdateAdvancedSettings: ((AdvancedMkvSettings) -> AdvancedMkvSettings) -> Unit,
     onClearCache: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val sp = LocalStreamPalette.current
     val fireHaptic = rememberExpressiveHaptic()
+    var advancedExpanded by remember { mutableStateOf(false) }
     var changelogExpanded by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
@@ -3222,6 +3387,98 @@ private fun SettingsBottomSheet(
                         )
                     )
                 }
+                // #33 Direct Storage Access (Zero-Copy All Files Access)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(cs.surfaceContainerLow)
+                        .border(1.dp, cardHairlineColor(), RoundedCornerShape(14.dp))
+                        .clickable {
+                            fireHaptic()
+                            onOpenDirectStorageSettings()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Direct Storage Access",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = cs.onSurface
+                            )
+                            MicroChip(
+                                label = if (state.hasAllFilesAccess) "ZERO-COPY" else "SAF MODE",
+                                emphasized = state.hasAllFilesAccess,
+                                tintBg = if (state.hasAllFilesAccess) sp.successBg else cs.surfaceContainerHigh,
+                                tintFg = if (state.hasAllFilesAccess) sp.successFg else cs.onSurfaceVariant,
+                                monospace = true
+                            )
+                        }
+                        Text(
+                            text = if (state.hasAllFilesAccess) {
+                                "All Files Access granted. In-place mkvpropedit patches MKVs directly on disk with zero copy."
+                            } else {
+                                "Grant All Files Access so in-place header/cover/chapter edits never copy or rewrite the entire MKV."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(PillShape12)
+                            .background(if (state.hasAllFilesAccess) cs.surfaceContainerHigh else cs.primaryContainer)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = if (state.hasAllFilesAccess) "Manage" else "Enable",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (state.hasAllFilesAccess) cs.onSurfaceVariant else cs.onPrimaryContainer
+                        )
+                    }
+                }
+                // #37 Low-Battery Queue Guard
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(cs.surfaceContainerLow)
+                        .border(1.dp, cardHairlineColor(), RoundedCornerShape(14.dp))
+                        .clickable {
+                            fireHaptic()
+                            onToggleLowBatteryGuard(!state.lowBatteryGuardEnabled)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Low-Battery Queue Guard",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = cs.onSurface
+                        )
+                        Text(
+                            text = "Warns before starting heavy mux/extract jobs when battery is below 15% and unplugged.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = state.lowBatteryGuardEnabled,
+                        onCheckedChange = onToggleLowBatteryGuard,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = cs.onPrimary,
+                            checkedTrackColor = cs.primary
+                        )
+                    )
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -3263,6 +3520,97 @@ private fun SettingsBottomSheet(
                             style = MaterialTheme.typography.labelMedium,
                             color = if (state.cacheUsageBytes > 0L) cs.onSecondaryContainer else cs.onSurfaceVariant
                         )
+                    }
+                }
+            }
+
+            // 2b. Advanced MKVToolNix Settings (Optional Power Controls)
+            val adv = state.advancedSettings
+            val advCount = adv.enabledCount()
+            StudioAccordionCard(
+                title = "Advanced MKVToolNix Settings",
+                badge = if (advCount > 0) "$advCount active" else "Off",
+                icon = StudioIcons.Sliders,
+                expanded = advancedExpanded,
+                onToggle = { advancedExpanded = !advancedExpanded },
+                badgeHighlighted = advCount > 0
+            ) {
+                val advItems: List<Triple<String, String, Pair<Boolean, (Boolean) -> Unit>>> = listOf(
+                    Triple(
+                        "Lossless Trim & Clip Cutting",
+                        "Adds Trim Parts (--split parts:) timestamp range builder in Mux Splitting.",
+                        adv.trimClipEnabled to { v -> onUpdateAdvancedSettings { it.copy(trimClipEnabled = v) } }
+                    ),
+                    Triple(
+                        "Audio Core Strip & AAC SBR",
+                        "Adds --reduce-to-core (DTS-HD/TrueHD) and --aac-is-sbr in Track Properties.",
+                        adv.audioAdvancedEnabled to { v -> onUpdateAdvancedSettings { it.copy(audioAdvancedEnabled = v) } }
+                    ),
+                    Triple(
+                        "Video Geometry, Crop, FPS & HDR10",
+                        "Reveals Display Dims, Pixel Crop, 3D Stereo, FPS & HDR10 colorimetry in Mux Track Properties.",
+                        adv.videoGeometryHdrEnabled to { v -> onUpdateAdvancedSettings { it.copy(videoGeometryHdrEnabled = v) } }
+                    ),
+                    Triple(
+                        "Matroska v4 Flags & BCP 47",
+                        "Reveals Original, Visual Impaired, Text Descriptions & Language IETF in Mux Track Properties.",
+                        adv.matroskaV4FlagsEnabled to { v -> onUpdateAdvancedSettings { it.copy(matroskaV4FlagsEnabled = v) } }
+                    ),
+                    Triple(
+                        "Sub Charset, WebM & Tag Sanitizer",
+                        "Reveals --sub-charset, --webm mode, strip global/track tags & auto-chapters on append.",
+                        adv.subWebmSanitizerEnabled to { v -> onUpdateAdvancedSettings { it.copy(subWebmSanitizerEnabled = v) } }
+                    ),
+                    Triple(
+                        "Command Preview & Custom CLI Flags",
+                        "Shows live mkvmerge / mkvpropedit command preview & extra custom CLI arguments input.",
+                        adv.proCliModeEnabled to { v -> onUpdateAdvancedSettings { it.copy(proCliModeEnabled = v) } }
+                    ),
+                    Triple(
+                        "Container Health Audit & Chapter Tools",
+                        "Adds automatic Container Health Audit in Inspector + YouTube timestamp paste-import & OGM/XML copy in Chapters.",
+                        adv.healthAuditAndChapterToolsEnabled to { v -> onUpdateAdvancedSettings { it.copy(healthAuditAndChapterToolsEnabled = v) } }
+                    )
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                    advItems.forEachIndexed { idx, (label, desc, pair) ->
+                        val (checked, onChange) = pair
+                        val shape = segmentedItemShape(idx, advItems.size, outer = 16.dp, inner = 4.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(shape)
+                                .background(cs.surfaceContainerLow)
+                                .border(1.dp, cardHairlineColor(), shape)
+                                .clickable {
+                                    fireHaptic()
+                                    onChange(!checked)
+                                }
+                                .padding(horizontal = 11.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = cs.onSurface
+                                )
+                                Text(
+                                    text = desc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = checked,
+                                onCheckedChange = onChange,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = cs.onPrimary,
+                                    checkedTrackColor = cs.primary
+                                )
+                            )
+                        }
                     }
                 }
             }
@@ -3417,6 +3765,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -3437,7 +3786,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -3451,6 +3802,7 @@ import ${pkg}.data.model.SplitMode
 import ${pkg}.ui.components.*
 import ${pkg}.ui.theme.ExpressiveMotion
 import ${pkg}.ui.theme.LocalStreamPalette
+import ${pkg}.ui.theme.StudioMonoFont
 import ${pkg}.viewmodel.MkvStudioUiState
 import java.util.Locale
 
@@ -3489,6 +3841,12 @@ fun MultiplexerScreen(
     onKeepDefaultTracks: (String?) -> Unit,
     onMeasureTrackSize: (Int) -> Unit,
     onUpdateSplit: (SplitConfig) -> Unit,
+    onToggleWebmMode: (Boolean) -> Unit,
+    onToggleStripGlobalTags: (Boolean) -> Unit,
+    onToggleStripTrackTags: (Boolean) -> Unit,
+    onToggleGenChaptersOnAppend: (Boolean) -> Unit,
+    onCustomCliArgsChange: (String) -> Unit,
+    liveCommandPreview: String = "",
     onRefreshStorage: () -> Unit,
     onClearCache: () -> Unit,
     onStartMux: () -> Unit
@@ -3496,6 +3854,7 @@ fun MultiplexerScreen(
     val cs = MaterialTheme.colorScheme
     val sp = LocalStreamPalette.current
     val haptic = LocalHapticFeedback.current
+    val clipboard = LocalClipboardManager.current
 
     // Welcome Canvas empty state when no container is loaded
     if (state.activeFilePath == null && state.tracks.isEmpty()) {
@@ -3515,7 +3874,17 @@ fun MultiplexerScreen(
     var appendExpanded by remember { mutableStateOf(false) }
     var attachmentsExpanded by remember { mutableStateOf(false) }
     var splittingExpanded by remember { mutableStateOf(false) }
+    var outputOptionsExpanded by remember { mutableStateOf(false) }
+    var proCliExpanded by remember { mutableStateOf(false) }
+    var copiedMuxCli by remember { mutableStateOf(false) }
     var storageExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(copiedMuxCli) {
+        if (copiedMuxCli) {
+            kotlinx.coroutines.delay(1500)
+            copiedMuxCli = false
+        }
+    }
 
     val selectedCount = state.tracks.count { it.selectedForMux }
     val videoCount = state.tracks.count { it.type == "video" }
@@ -4429,11 +4798,14 @@ fun MultiplexerScreen(
                     badgeHighlighted = isSplitActive,
                     modifier = Modifier.padding(top = 10.dp)
                 ) {
+                    val availableSplitModes = remember(state.advancedSettings.trimClipEnabled) {
+                        SplitMode.entries.filter { it != SplitMode.PARTS || state.advancedSettings.trimClipEnabled }
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        SplitMode.entries.forEach { mode ->
+                        availableSplitModes.forEach { mode ->
                             TonalTogglePill(
                                 label = mode.label,
                                 selected = state.splitConfig.mode == mode,
@@ -4442,6 +4814,7 @@ fun MultiplexerScreen(
                                         SplitMode.SIZE -> "4000M"
                                         SplitMode.DURATION -> "00:30:00"
                                         SplitMode.TIMESTAMPS -> "00:15:00,00:45:00"
+                                        SplitMode.PARTS -> "00:01:00-00:05:00,+00:10:00-00:12:30"
                                         else -> ""
                                     }
                                     onUpdateSplit(state.splitConfig.copy(mode = mode, value = defaultVal))
@@ -4458,6 +4831,7 @@ fun MultiplexerScreen(
                             label = when (state.splitConfig.mode) {
                                 SplitMode.SIZE -> "Part Size (e.g. 4000M, 2G)"
                                 SplitMode.DURATION -> "Part Duration (e.g. 00:30:00)"
+                                SplitMode.PARTS -> "Trim Ranges (--split parts:, + merges)"
                                 else -> "Timestamps (comma-separated)"
                             },
                             monospace = true
@@ -4497,6 +4871,130 @@ fun MultiplexerScreen(
                                 )
                                 Text("Link parts", style = MaterialTheme.typography.labelMedium, color = cs.onSurface)
                             }
+                        }
+                    }
+                }
+            }
+
+            // 7b. Optional Advanced Accordion: WebM, Tag Sanitizer & Auto-Chapters
+            if (state.advancedSettings.subWebmSanitizerEnabled) {
+                item(key = "accordion_output_options") {
+                    val activeOpts = listOf(
+                        state.muxWebmMode,
+                        state.muxStripGlobalTags,
+                        state.muxStripTrackTags,
+                        state.muxGenerateChaptersOnAppend
+                    ).count { it }
+                    StudioAccordionCard(
+                        title = "Output Options & Sanitizer",
+                        badge = if (activeOpts == 0) "Default" else "$activeOpts active",
+                        icon = StudioIcons.Sliders,
+                        expanded = outputOptionsExpanded || activeOpts > 0,
+                        onToggle = { outputOptionsExpanded = !outputOptionsExpanded },
+                        badgeHighlighted = activeOpts > 0,
+                        modifier = Modifier.padding(top = 10.dp)
+                    ) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            TonalTogglePill(
+                                label = "WebM Mode (--webm)",
+                                selected = state.muxWebmMode,
+                                onClick = { onToggleWebmMode(!state.muxWebmMode) }
+                            )
+                            TonalTogglePill(
+                                label = "Strip Global Tags",
+                                selected = state.muxStripGlobalTags,
+                                onClick = { onToggleStripGlobalTags(!state.muxStripGlobalTags) }
+                            )
+                            TonalTogglePill(
+                                label = "Strip Track Tags",
+                                selected = state.muxStripTrackTags,
+                                onClick = { onToggleStripTrackTags(!state.muxStripTrackTags) }
+                            )
+                            TonalTogglePill(
+                                label = "Auto-Chapters on Append",
+                                selected = state.muxGenerateChaptersOnAppend,
+                                onClick = { onToggleGenChaptersOnAppend(!state.muxGenerateChaptersOnAppend) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 7c. Optional Advanced Accordion: Live CLI Preview & Custom Extra Flags
+            if (state.advancedSettings.proCliModeEnabled) {
+                item(key = "accordion_pro_cli") {
+                    StudioAccordionCard(
+                        title = "Pro CLI & Custom Flags",
+                        badge = if (state.customMuxCliArgs.isNotBlank()) "Custom flags" else "Preview",
+                        icon = StudioIcons.Terminal,
+                        expanded = proCliExpanded || state.customMuxCliArgs.isNotBlank(),
+                        onToggle = { proCliExpanded = !proCliExpanded },
+                        badgeHighlighted = state.customMuxCliArgs.isNotBlank(),
+                        modifier = Modifier.padding(top = 10.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Live mkvmerge Command",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = cs.onSurfaceVariant
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (copiedMuxCli) cs.primaryContainer else cs.surfaceContainerHigh)
+                                        .clickable {
+                                            clipboard.setText(AnnotatedString(liveCommandPreview))
+                                            copiedMuxCli = true
+                                        }
+                                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (copiedMuxCli) StudioIcons.Check else StudioIcons.Copy,
+                                        contentDescription = null,
+                                        tint = if (copiedMuxCli) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = if (copiedMuxCli) "Copied" else "Copy",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (copiedMuxCli) cs.onPrimaryContainer else cs.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(cs.surfaceContainerLow)
+                                    .border(1.dp, cardHairlineColor(), RoundedCornerShape(12.dp))
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(10.dp)
+                            ) {
+                                Text(
+                                    text = liveCommandPreview.ifBlank { "mkvmerge ..." },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = StudioMonoFont,
+                                    color = cs.onSurface,
+                                    maxLines = 4
+                                )
+                            }
+                            StudioTextField(
+                                value = state.customMuxCliArgs,
+                                onValueChange = onCustomCliArgsChange,
+                                label = "Custom Extra CLI Flags (optional)",
+                                placeholder = "e.g. --clusters-in-meta-seek --engage no_cue_duration",
+                                monospace = true
+                            )
                         }
                     }
                 }
@@ -4743,6 +5241,16 @@ fun MultiplexerScreen(
                     }
                 }
 
+                if (state.advancedSettings.matroskaV4FlagsEnabled) {
+                    StudioTextField(
+                        value = trackToEdit.languageIetf,
+                        onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(languageIetf = v) } },
+                        label = "BCP 47 Language IETF",
+                        placeholder = "e.g. en-US, ja-JP, pt-BR",
+                        monospace = true
+                    )
+                }
+
                 Text(
                     text = "Track Flags",
                     style = MaterialTheme.typography.bodySmall,
@@ -4777,6 +5285,154 @@ fun MultiplexerScreen(
                         selected = trackToEdit.commentaryFlag,
                         onClick = { onUpdateTrack(trackToEdit.id) { it.copy(commentaryFlag = !it.commentaryFlag) } }
                     )
+                    if (state.advancedSettings.matroskaV4FlagsEnabled) {
+                        TonalTogglePill(
+                            label = "Original",
+                            selected = trackToEdit.originalFlag,
+                            onClick = { onUpdateTrack(trackToEdit.id) { it.copy(originalFlag = !it.originalFlag) } }
+                        )
+                        TonalTogglePill(
+                            label = "Visual Imp.",
+                            selected = trackToEdit.visualImpairedFlag,
+                            onClick = { onUpdateTrack(trackToEdit.id) { it.copy(visualImpairedFlag = !it.visualImpairedFlag) } }
+                        )
+                        TonalTogglePill(
+                            label = "Text Desc.",
+                            selected = trackToEdit.textDescriptionsFlag,
+                            onClick = { onUpdateTrack(trackToEdit.id) { it.copy(textDescriptionsFlag = !it.textDescriptionsFlag) } }
+                        )
+                    }
+                }
+
+                if (state.advancedSettings.audioAdvancedEnabled && trackToEdit.type == "audio") {
+                    Text(
+                        text = "Advanced Audio Options",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        TonalTogglePill(
+                            label = "Strip Core (--reduce-to-core)",
+                            selected = trackToEdit.reduceToCore,
+                            onClick = { onUpdateTrack(trackToEdit.id) { it.copy(reduceToCore = !it.reduceToCore) } },
+                            useSecondary = true
+                        )
+                        TonalTogglePill(
+                            label = "HE-AAC SBR (--aac-is-sbr)",
+                            selected = trackToEdit.aacIsSbr,
+                            onClick = { onUpdateTrack(trackToEdit.id) { it.copy(aacIsSbr = !it.aacIsSbr) } },
+                            useSecondary = true
+                        )
+                    }
+                }
+
+                if (state.advancedSettings.subWebmSanitizerEnabled && trackToEdit.type == "subtitles") {
+                    StudioTextField(
+                        value = trackToEdit.subCharset,
+                        onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(subCharset = v) } },
+                        label = "Subtitle Charset (--sub-charset)",
+                        placeholder = "e.g. UTF-8, Windows-1252, Shift_JIS",
+                        monospace = true
+                    )
+                }
+
+                if (state.advancedSettings.videoGeometryHdrEnabled && trackToEdit.type == "video") {
+                    Text(
+                        text = "Video FPS, Cropping, 3D & HDR10",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant
+                    )
+                    StudioTextField(
+                        value = trackToEdit.defaultDuration,
+                        onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(defaultDuration = v) } },
+                        label = "Default Duration / FPS",
+                        placeholder = "e.g. 24000/1001p, 25p, 60p",
+                        monospace = true
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StudioTextField(
+                            value = trackToEdit.cropLeft.toString(),
+                            onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(cropLeft = v.toIntOrNull() ?: 0) } },
+                            label = "Crop L",
+                            numeric = true,
+                            monospace = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StudioTextField(
+                            value = trackToEdit.cropTop.toString(),
+                            onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(cropTop = v.toIntOrNull() ?: 0) } },
+                            label = "Crop T",
+                            numeric = true,
+                            monospace = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StudioTextField(
+                            value = trackToEdit.cropRight.toString(),
+                            onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(cropRight = v.toIntOrNull() ?: 0) } },
+                            label = "Crop R",
+                            numeric = true,
+                            monospace = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StudioTextField(
+                            value = trackToEdit.cropBottom.toString(),
+                            onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(cropBottom = v.toIntOrNull() ?: 0) } },
+                            label = "Crop B",
+                            numeric = true,
+                            monospace = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(null to "3D Off", 1 to "Side-by-Side", 3 to "Top-Bottom").forEach { (mode, lbl) ->
+                            TonalTogglePill(
+                                label = lbl,
+                                selected = trackToEdit.stereoMode == mode,
+                                onClick = { onUpdateTrack(trackToEdit.id) { it.copy(stereoMode = mode) } },
+                                useSecondary = true
+                            )
+                        }
+                        val isHdr10Preset = trackToEdit.colourPrimaries == 9 && trackToEdit.colourTransfer == 16
+                        TonalTogglePill(
+                            label = if (isHdr10Preset) "HDR10 PQ Active" else "Apply HDR10 PQ",
+                            selected = isHdr10Preset,
+                            onClick = {
+                                onUpdateTrack(trackToEdit.id) {
+                                    if (isHdr10Preset) {
+                                        it.copy(colourPrimaries = null, colourTransfer = null, colourMatrix = null, colourRange = null)
+                                    } else {
+                                        it.copy(colourPrimaries = 9, colourTransfer = 16, colourMatrix = 9, colourRange = 1)
+                                    }
+                                }
+                            }
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StudioTextField(
+                            value = trackToEdit.maxCll?.toString().orEmpty(),
+                            onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(maxCll = v.toIntOrNull()) } },
+                            label = "MaxCLL (nits)",
+                            placeholder = "1000",
+                            numeric = true,
+                            monospace = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StudioTextField(
+                            value = trackToEdit.maxFall?.toString().orEmpty(),
+                            onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(maxFall = v.toIntOrNull()) } },
+                            label = "MaxFALL (nits)",
+                            placeholder = "400",
+                            numeric = true,
+                            monospace = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
 
                 Text(
@@ -5462,26 +6118,41 @@ fun EmptyToolPlaceholder(
 
   const headerEditorScreenKt = `package ${pkg}.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ${pkg}.data.model.EditableTrack
+import ${pkg}.data.model.GlobalTagFields
+import ${pkg}.data.model.PropEditAttachmentOpType
+import ${pkg}.data.model.TrackStatsAction
 import ${pkg}.ui.components.*
+import ${pkg}.ui.theme.ExpressiveMotion
+import ${pkg}.ui.theme.LocalStreamPalette
+import ${pkg}.ui.theme.StudioMonoFont
 import ${pkg}.viewmodel.MkvStudioUiState
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -5491,44 +6162,105 @@ fun HeaderEditorScreen(
     listState: LazyListState,
     bottomNavInset: Dp = 0.dp,
     onOpenFile: () -> Unit,
+    onEnableDirectStorage: () -> Unit,
     onTitleChange: (String) -> Unit,
     onDateChange: (String) -> Unit,
+    onSegmentUidChange: (String) -> Unit,
+    onPrevUidChange: (String) -> Unit,
+    onNextUidChange: (String) -> Unit,
     onToggleOverwriteOriginal: (Boolean) -> Unit,
     onUpdateTrack: (Int, (EditableTrack) -> EditableTrack) -> Unit,
+    onAddCoverInPlace: () -> Unit,
+    onAddAttachmentInPlace: () -> Unit,
+    onReplaceAttachmentInPlace: (Int) -> Unit,
+    onRenameAttachmentInPlace: (Int, String, String) -> Unit,
+    onRemovePendingAttachmentOp: (String) -> Unit,
     onToggleDeleteAttachment: (Int) -> Unit,
+    onSetTrackStatsAction: (TrackStatsAction) -> Unit,
+    onUpdateGlobalTags: ((GlobalTagFields) -> GlobalTagFields) -> Unit,
     onToggleRemoveChapters: () -> Unit,
     onToggleRemoveTags: () -> Unit,
+    onCustomCliArgsChange: (String) -> Unit,
+    liveCommandPreview: String = "",
     onApplyInPlace: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val sp = LocalStreamPalette.current
+    val clipboard = LocalClipboardManager.current
+
     if (state.activeFilePath == null) {
         EmptyToolPlaceholder(
             icon = StudioIcons.Sliders,
             title = "In-Place Header Editor",
-            subtitle = "Instant mkvpropedit patching for segment title, date, track languages, and flags without remuxing.",
+            subtitle = "Zero-copy mkvpropedit patching for headers, attachments, track stats, XML tags, segment UIDs, HDR10, and Matroska v4 flags.",
             onOpenFile = onOpenFile
         )
         return
     }
 
+    var uidsExpanded by remember { mutableStateOf(false) }
+    var globalTagsExpanded by remember { mutableStateOf(false) }
+    var attachmentsExpanded by remember { mutableStateOf(true) }
+    var expandedVideoIds by remember(state.activeFilePath) { mutableStateOf(emptySet<Int>()) }
+    var renamingAttId by remember { mutableStateOf<Int?>(null) }
+    var renameNameDraft by remember { mutableStateOf("") }
+    var renameDescDraft by remember { mutableStateOf("") }
+    var copiedPropCli by remember { mutableStateOf(false) }
+
+    LaunchedEffect(copiedPropCli) {
+        if (copiedPropCli) {
+            kotlinx.coroutines.delay(1500)
+            copiedPropCli = false
+        }
+    }
+
     val internalTracks = remember(state.tracks) { state.tracks.filterNot { it.isExternal } }
     val internalAttachments = remember(state.attachments) { state.attachments.filterNot { it.isExternal } }
 
-    val segmentDirty = state.segmentTitle != state.originalSegmentTitle || state.dateUtc != state.originalDateUtc
+    val segmentDirty = state.segmentTitle != state.originalSegmentTitle ||
+        state.dateUtc != state.originalDateUtc ||
+        state.segmentUid != state.originalSegmentUid ||
+        state.prevSegmentUid != state.originalPrevSegmentUid ||
+        state.nextSegmentUid != state.originalNextSegmentUid
+
     val dirtyTrackIds = remember(internalTracks, state.originalTrackHeaders) {
         internalTracks.filter { tr ->
             val orig = state.originalTrackHeaders[tr.id] ?: return@filter false
             tr.name != orig.name ||
                 tr.language != orig.language ||
+                tr.languageIetf != orig.languageIetf ||
                 tr.defaultTrack != orig.defaultTrack ||
                 tr.forcedTrack != orig.forcedTrack ||
+                tr.trackEnabledFlag != orig.trackEnabledFlag ||
                 tr.commentaryFlag != orig.commentaryFlag ||
-                tr.hearingImpairedFlag != orig.hearingImpairedFlag
+                tr.hearingImpairedFlag != orig.hearingImpairedFlag ||
+                tr.originalFlag != orig.originalFlag ||
+                tr.visualImpairedFlag != orig.visualImpairedFlag ||
+                tr.textDescriptionsFlag != orig.textDescriptionsFlag ||
+                tr.displayDimensions != orig.displayDimensions ||
+                tr.stereoMode != orig.stereoMode ||
+                tr.cropLeft != orig.cropLeft ||
+                tr.cropTop != orig.cropTop ||
+                tr.cropRight != orig.cropRight ||
+                tr.cropBottom != orig.cropBottom ||
+                tr.colourMatrix != orig.colourMatrix ||
+                tr.colourRange != orig.colourRange ||
+                tr.colourTransfer != orig.colourTransfer ||
+                tr.colourPrimaries != orig.colourPrimaries ||
+                tr.maxCll != orig.maxCll ||
+                tr.maxFall != orig.maxFall ||
+                tr.maxLuminance != orig.maxLuminance ||
+                tr.minLuminance != orig.minLuminance
         }.map { it.id }.toSet()
     }
+
     val cleanupCount = state.deleteAttachmentIds.size +
+        state.propEditAttachmentOps.size +
+        (if (state.trackStatsAction != TrackStatsAction.NONE) 1 else 0) +
+        (if (state.globalTagFields.hasAnyContent()) 1 else 0) +
         (if (state.removeChaptersOnPropEdit) 1 else 0) +
-        (if (state.removeTagsOnPropEdit) 1 else 0)
+        (if (state.removeTagsOnPropEdit) 1 else 0) +
+        (if (state.customPropEditCliArgs.isNotBlank()) 1 else 0)
     val totalEdits = (if (segmentDirty) 1 else 0) + dirtyTrackIds.size + cleanupCount
 
     val canOverwrite = state.isMatroskaContainer &&
@@ -5566,22 +6298,85 @@ fun HeaderEditorScreen(
                 }
             }
 
+            // Zero-Copy Direct In-Place Status Banner (#33)
+            item(key = "hdr_zero_copy") {
+                val isZeroCopy = state.isDirectFilePath
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp)
+                        .clip(CardShape18)
+                        .background(if (isZeroCopy) sp.successBg else cs.surfaceContainerHigh)
+                        .border(
+                            1.dp,
+                            if (isZeroCopy) sp.successFg.copy(alpha = 0.35f) else cardHairlineColor(),
+                            CardShape18
+                        )
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isZeroCopy) StudioIcons.Zap else StudioIcons.Info,
+                        contentDescription = null,
+                        tint = if (isZeroCopy) sp.successFg else cs.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = if (isZeroCopy) "Zero-Copy In-Place Active" else "SAF Stream Mode",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isZeroCopy) sp.successFg else cs.onSurface
+                        )
+                        Text(
+                            text = if (isZeroCopy) {
+                                "Patches EBML header bytes directly on disk in milliseconds — zero full-file rewrite."
+                            } else {
+                                "Enable Direct Storage Access to patch large MKVs in-place without copying the entire file."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isZeroCopy) sp.successFg.copy(alpha = 0.9f) else cs.onSurfaceVariant
+                        )
+                    }
+                    if (!isZeroCopy) {
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(cs.primary)
+                                .clickable(onClick = onEnableDirectStorage)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Enable",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = cs.onPrimary
+                            )
+                        }
+                    }
+                }
+            }
+
             // Overwrite toggle card
             item(key = "hdr_overwrite") {
                 OverwriteOriginalRow(
                     checked = state.overwriteOriginal,
                     enabled = canOverwrite,
-                    subtitle = if (effectiveOverwrite) {
-                        "Patches original MKV directly without creating a second copy."
+                    subtitle = if (effectiveOverwrite && state.isDirectFilePath) {
+                        "Direct in-place EBML patch — no full-file copy."
+                    } else if (effectiveOverwrite) {
+                        "Updates source URI after staging edit."
                     } else {
-                        "Writes edited headers into a new copy in output storage."
+                        "Writes edited headers into a separate MKV copy."
                     },
                     onCheckedChange = onToggleOverwriteOriginal,
                     modifier = Modifier.padding(bottom = 10.dp)
                 )
             }
 
-            // Segment Information with Dirty Accent Bar
+            // 1. Segment Information + Linking UIDs (#19)
             item(key = "hdr_segment") {
                 Row(
                     modifier = Modifier
@@ -5615,12 +6410,36 @@ fun HeaderEditorScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Segment Information",
+                                text = "Segment Info & Linking UIDs",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = cs.onSurface
                             )
-                            if (segmentDirty) {
-                                MicroChip(label = "EDITED", emphasized = true)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (segmentDirty) MicroChip(label = "EDITED", emphasized = true)
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (uidsExpanded) cs.secondaryContainer else cs.surfaceContainerHigh)
+                                        .clickable { uidsExpanded = !uidsExpanded }
+                                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        StudioIcons.Link,
+                                        null,
+                                        tint = if (uidsExpanded) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = "UIDs",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (uidsExpanded) cs.onSecondaryContainer else cs.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                         StudioTextField(
@@ -5636,14 +6455,405 @@ fun HeaderEditorScreen(
                             placeholder = "YYYY-MM-DDTHH:MM:SSZ",
                             monospace = true
                         )
+                        AnimatedVisibility(
+                            visible = uidsExpanded,
+                            enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
+                            exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                StudioTextField(
+                                    value = state.segmentUid,
+                                    onValueChange = onSegmentUidChange,
+                                    label = "Segment UID (32 hex chars)",
+                                    placeholder = "e.g. 0x01 0x02 ... or 32 hex",
+                                    monospace = true
+                                )
+                                StudioTextField(
+                                    value = state.prevSegmentUid,
+                                    onValueChange = onPrevUidChange,
+                                    label = "Previous Segment UID (Linked Part)",
+                                    placeholder = "32-char hex UID of previous file",
+                                    monospace = true
+                                )
+                                StudioTextField(
+                                    value = state.nextSegmentUid,
+                                    onValueChange = onNextUidChange,
+                                    label = "Next Segment UID (Linked Part)",
+                                    placeholder = "32-char hex UID of next file",
+                                    monospace = true
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            // Android 16 Segmented Stack of Track Header Cards
+            // 2. Instant In-Place Cover Art & Attachments (#15)
+            item(key = "hdr_attachments") {
+                val pendingAttChanges = state.propEditAttachmentOps.size + state.deleteAttachmentIds.size
+                StudioAccordionCard(
+                    title = "In-Place Cover & Attachments",
+                    badge = if (pendingAttChanges > 0) "$pendingAttChanges queued" else "\${internalAttachments.size} embedded",
+                    icon = StudioIcons.Paperclip,
+                    expanded = attachmentsExpanded,
+                    onToggle = { attachmentsExpanded = !attachmentsExpanded },
+                    badgeHighlighted = pendingAttChanges > 0,
+                    modifier = Modifier.padding(bottom = 10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CoverThumbnail(
+                            path = state.coverPreviewPath,
+                            width = 44.dp,
+                            height = 60.dp
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Add, replace, rename, or delete cover art & fonts directly in-place without remuxing.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(PillShape12)
+                                        .background(cs.primaryContainer)
+                                        .clickable(onClick = onAddCoverInPlace)
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(StudioIcons.Image, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(13.dp))
+                                    Text("+ Cover", style = MaterialTheme.typography.labelMedium, color = cs.onPrimaryContainer)
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .clip(PillShape12)
+                                        .background(cs.secondaryContainer)
+                                        .clickable(onClick = onAddAttachmentInPlace)
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(StudioIcons.Plus, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(14.dp))
+                                    Text("+ File", style = MaterialTheme.typography.labelMedium, color = cs.onSecondaryContainer)
+                                }
+                            }
+                        }
+                    }
+
+                    if (state.propEditAttachmentOps.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Queued In-Place Operations",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.primary
+                            )
+                            state.propEditAttachmentOps.forEach { op ->
+                                val tag = when (op.type) {
+                                    PropEditAttachmentOpType.ADD -> "ADD"
+                                    PropEditAttachmentOpType.REPLACE -> "REPLACE #\${op.targetAttachmentId}"
+                                    PropEditAttachmentOpType.UPDATE -> "RENAME #\${op.targetAttachmentId}"
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(cs.primaryContainer.copy(alpha = 0.4f))
+                                        .border(1.dp, cs.primary.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    MicroChip(label = tag, emphasized = true, monospace = true)
+                                    Text(
+                                        text = op.fileName,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = cs.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(cs.surfaceContainerHigh)
+                                            .clickable { onRemovePendingAttachmentOp(op.opId) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(StudioIcons.Close, "Undo", tint = cs.onSurfaceVariant, modifier = Modifier.size(12.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (internalAttachments.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            internalAttachments.forEachIndexed { idx, att ->
+                                val marked = att.id in state.deleteAttachmentIds
+                                val isRenaming = renamingAttId == att.id
+                                val shape = segmentedItemShape(idx, internalAttachments.size, outer = 16.dp, inner = 4.dp)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(shape)
+                                        .background(if (marked) cs.errorContainer.copy(alpha = 0.5f) else cs.surfaceContainerLow)
+                                        .border(1.dp, cardHairlineColor(), shape)
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "#\${att.id} · \${att.fileName}",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = if (marked) cs.onErrorContainer else cs.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "\${att.contentType} · \${formatBytes(att.sizeBytes)}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = cs.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (!marked) {
+                                            Text(
+                                                text = "Replace",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = cs.primary,
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(cs.primaryContainer.copy(alpha = 0.6f))
+                                                    .clickable { onReplaceAttachmentInPlace(att.id) }
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                            Text(
+                                                text = "Rename",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = cs.onSurfaceVariant,
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(cs.surfaceContainerHigh)
+                                                    .clickable {
+                                                        if (isRenaming) {
+                                                            renamingAttId = null
+                                                        } else {
+                                                            renamingAttId = att.id
+                                                            renameNameDraft = att.fileName
+                                                            renameDescDraft = att.description
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(26.dp)
+                                                .clip(CircleShape)
+                                                .background(if (marked) cs.error else cs.surfaceContainerHigh)
+                                                .clickable { onToggleDeleteAttachment(att.id) },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = if (marked) StudioIcons.Close else StudioIcons.Trash,
+                                                contentDescription = if (marked) "Keep attachment" else "Delete attachment",
+                                                tint = if (marked) cs.onError else cs.error,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
+                                    }
+                                    AnimatedVisibility(visible = isRenaming && !marked) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            StudioTextField(
+                                                value = renameNameDraft,
+                                                onValueChange = { renameNameDraft = it },
+                                                label = "New Attachment Name",
+                                                placeholder = att.fileName
+                                            )
+                                            StudioTextField(
+                                                value = renameDescDraft,
+                                                onValueChange = { renameDescDraft = it },
+                                                label = "Description (optional)",
+                                                placeholder = "Cover Art / Font"
+                                            )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Text(
+                                                    text = "Queue Rename",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = cs.onPrimary,
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .background(cs.primary)
+                                                        .clickable {
+                                                            if (renameNameDraft.isNotBlank()) {
+                                                                onRenameAttachmentInPlace(att.id, renameNameDraft.trim(), renameDescDraft.trim())
+                                                            }
+                                                            renamingAttId = null
+                                                        }
+                                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                                )
+                                                Text(
+                                                    text = "Cancel",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = cs.onSurfaceVariant,
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .clickable { renamingAttId = null }
+                                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Track Statistics Tags (#16), Global XML Tags (#18) & Quick Strip
+            item(key = "hdr_stats_tags") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp)
+                        .clip(CardShape20)
+                        .background(cs.surfaceContainer)
+                        .border(1.dp, cardHairlineColor(), CardShape20)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Track Statistics & XML Tags",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = cs.onSurface
+                    )
+                    Text(
+                        text = "Recalculate accurate bitrate, frame count, and stream sizes in-place for Plex, Jellyfin, and Kodi.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant
+                    )
+                    ExpressiveConnectedButtonGroup(
+                        items = TrackStatsAction.entries.map { it.label },
+                        selectedIndex = TrackStatsAction.entries.indexOf(state.trackStatsAction).coerceAtLeast(0),
+                        onSelect = { idx -> onSetTrackStatsAction(TrackStatsAction.entries[idx]) }
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (globalTagsExpanded || state.globalTagFields.hasAnyContent()) cs.secondaryContainer.copy(alpha = 0.45f) else cs.surfaceContainerLow)
+                            .border(1.dp, cardHairlineColor(), RoundedCornerShape(12.dp))
+                            .clickable { globalTagsExpanded = !globalTagsExpanded }
+                            .padding(horizontal = 11.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Patch Global XML Tags (--tags global:)",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = cs.onSurface
+                            )
+                            Text(
+                                text = if (state.globalTagFields.hasAnyContent()) "XML tag fields queued for in-place write" else "TITLE, DIRECTOR, DATE_RELEASED, IMDB, SUMMARY",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = StudioIcons.ChevronDown,
+                            contentDescription = null,
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = globalTagsExpanded,
+                        enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
+                        exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            StudioTextField(
+                                value = state.globalTagFields.title,
+                                onValueChange = { v -> onUpdateGlobalTags { it.copy(title = v) } },
+                                label = "TAG: TITLE",
+                                placeholder = "Movie or Episode Title"
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                StudioTextField(
+                                    value = state.globalTagFields.director,
+                                    onValueChange = { v -> onUpdateGlobalTags { it.copy(director = v) } },
+                                    label = "DIRECTOR",
+                                    placeholder = "Director Name",
+                                    modifier = Modifier.weight(1.3f)
+                                )
+                                StudioTextField(
+                                    value = state.globalTagFields.dateReleased,
+                                    onValueChange = { v -> onUpdateGlobalTags { it.copy(dateReleased = v) } },
+                                    label = "DATE_RELEASED",
+                                    placeholder = "2024",
+                                    monospace = true,
+                                    modifier = Modifier.weight(0.9f)
+                                )
+                            }
+                            StudioTextField(
+                                value = state.globalTagFields.imdb,
+                                onValueChange = { v -> onUpdateGlobalTags { it.copy(imdb = v) } },
+                                label = "IMDB ID",
+                                placeholder = "tt15239678",
+                                monospace = true
+                            )
+                            StudioTextField(
+                                value = state.globalTagFields.summary,
+                                onValueChange = { v -> onUpdateGlobalTags { it.copy(summary = v) } },
+                                label = "SUMMARY",
+                                placeholder = "Synopsis or release notes"
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TonalTogglePill(
+                            label = "Strip All Tags",
+                            selected = state.removeTagsOnPropEdit,
+                            onClick = onToggleRemoveTags,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TonalTogglePill(
+                            label = "Strip Chapters",
+                            selected = state.removeChaptersOnPropEdit,
+                            onClick = onToggleRemoveChapters,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            // 4. Android 16 Segmented Stack of Track Header Cards (Matroska v4 Flags #20 + Video Geometry/HDR10 #17)
             itemsIndexed(items = internalTracks, key = { _, it -> "hdr_track_\${it.id}" }) { idx, track ->
                 val isDirty = track.id in dirtyTrackIds
                 val shape = segmentedItemShape(idx, internalTracks.size, outer = 22.dp, inner = 5.dp)
+                val videoExpanded = track.id in expandedVideoIds
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -5690,21 +6900,29 @@ fun HeaderEditorScreen(
                             }
                         }
 
+                        StudioTextField(
+                            value = track.name,
+                            onValueChange = { v -> onUpdateTrack(track.id) { it.copy(name = v) } },
+                            label = "Track Name",
+                            placeholder = "Track title"
+                        )
+
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            StudioTextField(
-                                value = track.name,
-                                onValueChange = { v -> onUpdateTrack(track.id) { it.copy(name = v) } },
-                                label = "Track Name",
-                                placeholder = "Track title",
-                                modifier = Modifier.weight(1.7f)
-                            )
                             StudioTextField(
                                 value = track.language,
                                 onValueChange = { v -> onUpdateTrack(track.id) { it.copy(language = v) } },
-                                label = "Lang",
+                                label = "ISO Lang",
                                 placeholder = "eng",
                                 monospace = true,
-                                modifier = Modifier.weight(0.8f)
+                                modifier = Modifier.weight(1f)
+                            )
+                            StudioTextField(
+                                value = track.languageIetf,
+                                onValueChange = { v -> onUpdateTrack(track.id) { it.copy(languageIetf = v) } },
+                                label = "BCP 47 (IETF)",
+                                placeholder = "en-US / ja-JP",
+                                monospace = true,
+                                modifier = Modifier.weight(1.2f)
                             )
                         }
 
@@ -5723,6 +6941,11 @@ fun HeaderEditorScreen(
                                 onClick = { onUpdateTrack(track.id) { it.copy(forcedTrack = !it.forcedTrack) } }
                             )
                             TonalTogglePill(
+                                label = "Enabled",
+                                selected = track.trackEnabledFlag,
+                                onClick = { onUpdateTrack(track.id) { it.copy(trackEnabledFlag = !it.trackEnabledFlag) } }
+                            )
+                            TonalTogglePill(
                                 label = "SDH / HI",
                                 selected = track.hearingImpairedFlag,
                                 onClick = { onUpdateTrack(track.id) { it.copy(hearingImpairedFlag = !it.hearingImpairedFlag) } }
@@ -5732,80 +6955,280 @@ fun HeaderEditorScreen(
                                 selected = track.commentaryFlag,
                                 onClick = { onUpdateTrack(track.id) { it.copy(commentaryFlag = !it.commentaryFlag) } }
                             )
+                            TonalTogglePill(
+                                label = "Original",
+                                selected = track.originalFlag,
+                                onClick = { onUpdateTrack(track.id) { it.copy(originalFlag = !it.originalFlag) } }
+                            )
+                            TonalTogglePill(
+                                label = "Visual Imp.",
+                                selected = track.visualImpairedFlag,
+                                onClick = { onUpdateTrack(track.id) { it.copy(visualImpairedFlag = !it.visualImpairedFlag) } }
+                            )
+                            TonalTogglePill(
+                                label = "Text Desc.",
+                                selected = track.textDescriptionsFlag,
+                                onClick = { onUpdateTrack(track.id) { it.copy(textDescriptionsFlag = !it.textDescriptionsFlag) } }
+                            )
+                        }
+
+                        // Video Geometry, Cropping, 3D Stereo & HDR10 Tag Patching (#17)
+                        if (track.type == "video") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (videoExpanded) cs.secondaryContainer.copy(alpha = 0.4f) else cs.surfaceContainerLow)
+                                    .border(1.dp, cardHairlineColor(), RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        expandedVideoIds = if (videoExpanded) expandedVideoIds - track.id else expandedVideoIds + track.id
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Geometry, Crop, 3D & HDR10 Tags",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = cs.onSurface
+                                )
+                                Icon(
+                                    imageVector = StudioIcons.ChevronDown,
+                                    contentDescription = null,
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+
+                            AnimatedVisibility(
+                                visible = videoExpanded,
+                                enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
+                                exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    StudioTextField(
+                                        value = track.displayDimensions.orEmpty(),
+                                        onValueChange = { v -> onUpdateTrack(track.id) { it.copy(displayDimensions = v) } },
+                                        label = "Display Dimensions (WxH)",
+                                        placeholder = "3840x2160",
+                                        monospace = true
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        StudioTextField(
+                                            value = track.cropLeft.toString(),
+                                            onValueChange = { v -> onUpdateTrack(track.id) { it.copy(cropLeft = v.toIntOrNull() ?: 0) } },
+                                            label = "Crop L",
+                                            numeric = true,
+                                            monospace = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        StudioTextField(
+                                            value = track.cropTop.toString(),
+                                            onValueChange = { v -> onUpdateTrack(track.id) { it.copy(cropTop = v.toIntOrNull() ?: 0) } },
+                                            label = "Crop T",
+                                            numeric = true,
+                                            monospace = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        StudioTextField(
+                                            value = track.cropRight.toString(),
+                                            onValueChange = { v -> onUpdateTrack(track.id) { it.copy(cropRight = v.toIntOrNull() ?: 0) } },
+                                            label = "Crop R",
+                                            numeric = true,
+                                            monospace = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        StudioTextField(
+                                            value = track.cropBottom.toString(),
+                                            onValueChange = { v -> onUpdateTrack(track.id) { it.copy(cropBottom = v.toIntOrNull() ?: 0) } },
+                                            label = "Crop B",
+                                            numeric = true,
+                                            monospace = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        listOf(null to "3D Off", 1 to "Side-by-Side", 3 to "Top-Bottom").forEach { (mode, lbl) ->
+                                            TonalTogglePill(
+                                                label = lbl,
+                                                selected = track.stereoMode == mode,
+                                                onClick = { onUpdateTrack(track.id) { it.copy(stereoMode = mode) } },
+                                                useSecondary = true
+                                            )
+                                        }
+                                        val isHdr10 = track.colourPrimaries == 9 && track.colourTransfer == 16
+                                        TonalTogglePill(
+                                            label = if (isHdr10) "HDR10 PQ Active" else "HDR10 PQ Preset",
+                                            selected = isHdr10,
+                                            onClick = {
+                                                onUpdateTrack(track.id) {
+                                                    if (isHdr10) {
+                                                        it.copy(colourPrimaries = null, colourTransfer = null, colourMatrix = null, colourRange = null)
+                                                    } else {
+                                                        it.copy(colourPrimaries = 9, colourTransfer = 16, colourMatrix = 9, colourRange = 1)
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        StudioTextField(
+                                            value = track.colourPrimaries?.toString().orEmpty(),
+                                            onValueChange = { v -> onUpdateTrack(track.id) { it.copy(colourPrimaries = v.toIntOrNull()) } },
+                                            label = "Primaries",
+                                            placeholder = "9",
+                                            numeric = true,
+                                            monospace = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        StudioTextField(
+                                            value = track.colourTransfer?.toString().orEmpty(),
+                                            onValueChange = { v -> onUpdateTrack(track.id) { it.copy(colourTransfer = v.toIntOrNull()) } },
+                                            label = "Transfer",
+                                            placeholder = "16",
+                                            numeric = true,
+                                            monospace = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        StudioTextField(
+                                            value = track.colourMatrix?.toString().orEmpty(),
+                                            onValueChange = { v -> onUpdateTrack(track.id) { it.copy(colourMatrix = v.toIntOrNull()) } },
+                                            label = "Matrix",
+                                            placeholder = "9",
+                                            numeric = true,
+                                            monospace = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        StudioTextField(
+                                            value = track.colourRange?.toString().orEmpty(),
+                                            onValueChange = { v -> onUpdateTrack(track.id) { it.copy(colourRange = v.toIntOrNull()) } },
+                                            label = "Range",
+                                            placeholder = "1",
+                                            numeric = true,
+                                            monospace = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        StudioTextField(
+                                            value = track.maxCll?.toString().orEmpty(),
+                                            onValueChange = { v -> onUpdateTrack(track.id) { it.copy(maxCll = v.toIntOrNull()) } },
+                                            label = "MaxCLL",
+                                            placeholder = "1000",
+                                            numeric = true,
+                                            monospace = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        StudioTextField(
+                                            value = track.maxFall?.toString().orEmpty(),
+                                            onValueChange = { v -> onUpdateTrack(track.id) { it.copy(maxFall = v.toIntOrNull()) } },
+                                            label = "MaxFALL",
+                                            placeholder = "400",
+                                            numeric = true,
+                                            monospace = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        StudioTextField(
+                                            value = track.maxLuminance,
+                                            onValueChange = { v -> onUpdateTrack(track.id) { it.copy(maxLuminance = v) } },
+                                            label = "Max Lum (cd/m2)",
+                                            placeholder = "1000",
+                                            monospace = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        StudioTextField(
+                                            value = track.minLuminance,
+                                            onValueChange = { v -> onUpdateTrack(track.id) { it.copy(minLuminance = v) } },
+                                            label = "Min Lum (cd/m2)",
+                                            placeholder = "0.005",
+                                            monospace = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // Cleanup options (attachments / tags / chapters)
-            item(key = "hdr_cleanup") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 10.dp)
-                        .clip(CardShape20)
-                        .background(cs.surfaceContainer)
-                        .border(1.dp, cardHairlineColor(), CardShape20)
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "Strip Metadata & Attachments",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = cs.onSurface
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TonalTogglePill(
-                            label = "Remove Tags",
-                            selected = state.removeTagsOnPropEdit,
-                            onClick = onToggleRemoveTags,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TonalTogglePill(
-                            label = "Remove Chapters",
-                            selected = state.removeChaptersOnPropEdit,
-                            onClick = onToggleRemoveChapters,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    if (internalAttachments.isNotEmpty()) {
-                        Text(
-                            text = "Mark attachments for deletion:",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
-                            internalAttachments.forEachIndexed { idx, att ->
-                                val marked = att.id in state.deleteAttachmentIds
-                                val shape = segmentedItemShape(idx, internalAttachments.size, outer = 16.dp, inner = 4.dp)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(shape)
-                                        .background(if (marked) cs.errorContainer.copy(alpha = 0.5f) else cs.surfaceContainerLow)
-                                        .border(1.dp, cardHairlineColor(), shape)
-                                        .clickable { onToggleDeleteAttachment(att.id) }
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    ExpressiveCheckBox(
-                                        checked = marked,
-                                        onCheckedChange = { onToggleDeleteAttachment(att.id) }
-                                    )
-                                    Text(
-                                        text = att.fileName,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = if (marked) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (marked) cs.onErrorContainer else cs.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (marked) MicroChip(label = "DELETE", tintBg = cs.error, tintFg = cs.onError)
-                                }
+            // 5. Optional Pro CLI Preview & Custom Flags
+            if (state.advancedSettings.proCliModeEnabled) {
+                item(key = "hdr_pro_cli") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp)
+                            .clip(CardShape20)
+                            .background(cs.surfaceContainer)
+                            .border(1.dp, cardHairlineColor(), CardShape20)
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Live mkvpropedit Command",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = cs.onSurface
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (copiedPropCli) cs.primaryContainer else cs.surfaceContainerHigh)
+                                    .clickable {
+                                        clipboard.setText(AnnotatedString(liveCommandPreview))
+                                        copiedPropCli = true
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (copiedPropCli) StudioIcons.Check else StudioIcons.Copy,
+                                    contentDescription = null,
+                                    tint = if (copiedPropCli) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = if (copiedPropCli) "Copied" else "Copy",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (copiedPropCli) cs.onPrimaryContainer else cs.onSurfaceVariant
+                                )
                             }
                         }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(cs.surfaceContainerLow)
+                                .border(1.dp, cardHairlineColor(), RoundedCornerShape(12.dp))
+                                .horizontalScroll(rememberScrollState())
+                                .padding(10.dp)
+                        ) {
+                            Text(
+                                text = liveCommandPreview.ifBlank { "mkvpropedit ..." },
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = StudioMonoFont,
+                                color = cs.onSurface,
+                                maxLines = 4
+                            )
+                        }
+                        StudioTextField(
+                            value = state.customPropEditCliArgs,
+                            onValueChange = onCustomCliArgsChange,
+                            label = "Custom Extra mkvpropedit Flags",
+                            placeholder = "e.g. --edit info --set muxing-application=MKVStudio",
+                            monospace = true
+                        )
                     }
                 }
             }
@@ -5813,8 +7236,18 @@ fun HeaderEditorScreen(
 
         StickyActionBar(
             summaryTitle = if (totalEdits > 0) "$totalEdits pending change\${if (totalEdits == 1) "" else "s"}" else "No unsaved changes",
-            summarySubtitle = if (effectiveOverwrite) "Instant in-place mkvpropedit" else "Writes to a new MKV copy",
-            buttonLabel = if (effectiveOverwrite) "Overwrite Headers" else "Save Copy",
+            summarySubtitle = if (effectiveOverwrite && state.isDirectFilePath) {
+                "Zero-copy EBML patch on disk"
+            } else if (effectiveOverwrite) {
+                "Instant in-place mkvpropedit"
+            } else {
+                "Writes to a new MKV copy"
+            },
+            buttonLabel = when {
+                effectiveOverwrite && state.isDirectFilePath -> "Patch In-Place"
+                effectiveOverwrite -> "Overwrite Headers"
+                else -> "Save Copy"
+            },
             buttonIcon = StudioIcons.Zap,
             enabled = state.isMatroskaContainer,
             bottomClearance = bottomNavInset,
@@ -5827,6 +7260,11 @@ fun HeaderEditorScreen(
 
   const chapterEditorScreenKt = `package ${pkg}.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -5834,21 +7272,20 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import ${pkg}.core.engine.MkvCommandBuilder
 import ${pkg}.ui.components.*
 import ${pkg}.ui.theme.ExpressiveMotion
 import ${pkg}.ui.theme.LocalStreamPalette
@@ -5889,14 +7326,17 @@ fun ChapterEditorScreen(
     listState: LazyListState,
     bottomNavInset: Dp = 0.dp,
     onOpenFile: () -> Unit,
+    onEnableDirectStorage: () -> Unit,
     onAddChapter: (title: String, start: String, end: String, lang: String) -> Unit,
     onImportChapters: () -> Unit,
+    onImportTimestampsText: (String) -> Unit,
     onRemoveChapter: (Long) -> Unit,
     onToggleOverwriteOriginal: (Boolean) -> Unit,
     onWriteChapters: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val sp = LocalStreamPalette.current
+    val clipboard = LocalClipboardManager.current
 
     if (state.activeFilePath == null) {
         EmptyToolPlaceholder(
@@ -5924,6 +7364,16 @@ fun ChapterEditorScreen(
     var newEnd by remember(suggestedEnd) { mutableStateOf(suggestedEnd) }
     var newLang by remember { mutableStateOf("eng") }
     var selectedChapterUid by remember(state.activeFilePath) { mutableStateOf<Long?>(null) }
+    var pasteDrawerOpen by remember { mutableStateOf(false) }
+    var pasteTimestampsDraft by remember { mutableStateOf("") }
+    var copiedFormat by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(copiedFormat) {
+        if (copiedFormat != null) {
+            kotlinx.coroutines.delay(1500)
+            copiedFormat = null
+        }
+    }
 
     val canOverwrite = state.isMatroskaContainer &&
         (state.isDirectFilePath || !state.activeFileUri.isNullOrBlank())
@@ -5948,6 +7398,52 @@ fun ChapterEditorScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
+            // Zero-Copy Direct In-Place indicator
+            item(key = "ch_zero_copy") {
+                val isZeroCopy = state.isDirectFilePath
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp)
+                        .clip(CardShape18)
+                        .background(if (isZeroCopy) sp.successBg else cs.surfaceContainerHigh)
+                        .border(1.dp, if (isZeroCopy) sp.successFg.copy(alpha = 0.35f) else cardHairlineColor(), CardShape18)
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isZeroCopy) StudioIcons.Zap else StudioIcons.Info,
+                        contentDescription = null,
+                        tint = if (isZeroCopy) sp.successFg else cs.primary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = if (isZeroCopy) {
+                            "Zero-Copy In-Place Active · Chapter updates patch directly on disk."
+                        } else {
+                            "Enable Direct Storage to write chapters in-place without copying the MKV."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isZeroCopy) sp.successFg else cs.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (!isZeroCopy) {
+                        Text(
+                            text = "Enable",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = cs.onPrimary,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(cs.primary)
+                                .clickable(onClick = onEnableDirectStorage)
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+
             if (state.chapters.isNotEmpty()) {
                 item(key = "ch_timeline") {
                     Column(
@@ -6060,6 +7556,65 @@ fun ChapterEditorScreen(
                                 }
                             }
                         }
+
+                        if (state.advancedSettings.healthAuditAndChapterToolsEnabled) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(PillShape12)
+                                        .background(if (copiedFormat == "ogm") cs.primaryContainer else cs.surfaceContainerHigh)
+                                        .clickable {
+                                            clipboard.setText(AnnotatedString(MkvCommandBuilder.serializeOgmChapters(state.chapters)))
+                                            copiedFormat = "ogm"
+                                        }
+                                        .padding(vertical = 7.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = if (copiedFormat == "ogm") StudioIcons.Check else StudioIcons.Copy,
+                                        contentDescription = null,
+                                        tint = if (copiedFormat == "ogm") cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = if (copiedFormat == "ogm") "Copied OGM" else "Copy OGM",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (copiedFormat == "ogm") cs.onPrimaryContainer else cs.onSurfaceVariant
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(PillShape12)
+                                        .background(if (copiedFormat == "xml") cs.primaryContainer else cs.surfaceContainerHigh)
+                                        .clickable {
+                                            clipboard.setText(AnnotatedString(MkvCommandBuilder.serializeChaptersXml(state.chapters)))
+                                            copiedFormat = "xml"
+                                        }
+                                        .padding(vertical = 7.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = if (copiedFormat == "xml") StudioIcons.Check else StudioIcons.Copy,
+                                        contentDescription = null,
+                                        tint = if (copiedFormat == "xml") cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = if (copiedFormat == "xml") "Copied XML" else "Copy XML",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (copiedFormat == "xml") cs.onPrimaryContainer else cs.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -6068,7 +7623,9 @@ fun ChapterEditorScreen(
                 OverwriteOriginalRow(
                     checked = state.overwriteOriginal,
                     enabled = canOverwrite,
-                    subtitle = if (effectiveOverwrite) {
+                    subtitle = if (effectiveOverwrite && state.isDirectFilePath) {
+                        "Zero-copy direct chapter write — no full-file rewrite."
+                    } else if (effectiveOverwrite) {
                         "Updates chapters directly inside the source MKV."
                     } else {
                         "Writes chapters into a separate MKV copy."
@@ -6099,21 +7656,84 @@ fun ChapterEditorScreen(
                             style = MaterialTheme.typography.titleMedium,
                             color = cs.onSurface
                         )
-                        Row(
-                            modifier = Modifier
-                                .clip(PillShape12)
-                                .background(cs.secondaryContainer)
-                                .clickable(onClick = onImportChapters)
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(StudioIcons.Upload, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(13.dp))
-                            Text(
-                                text = "Import XML/OGM",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = cs.onSecondaryContainer
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (state.advancedSettings.healthAuditAndChapterToolsEnabled) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(PillShape12)
+                                        .background(if (pasteDrawerOpen) cs.primaryContainer else cs.surfaceContainerHigh)
+                                        .clickable { pasteDrawerOpen = !pasteDrawerOpen }
+                                        .padding(horizontal = 9.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "Paste List",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (pasteDrawerOpen) cs.onPrimaryContainer else cs.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(PillShape12)
+                                    .background(cs.secondaryContainer)
+                                    .clickable(onClick = onImportChapters)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(StudioIcons.Upload, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(13.dp))
+                                Text(
+                                    text = "XML/OGM",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = cs.onSecondaryContainer
+                                )
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(visible = pasteDrawerOpen && state.advancedSettings.healthAuditAndChapterToolsEnabled) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = pasteTimestampsDraft,
+                                onValueChange = { pasteTimestampsDraft = it },
+                                label = { Text("YouTube / Text Timestamps") },
+                                placeholder = { Text("00:00 Intro\\n04:32 Main Scene\\n12:15 Finale") },
+                                minLines = 3,
+                                maxLines = 6,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp)
                             )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "Parse & Import",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = cs.onPrimary,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(cs.primary)
+                                        .clickable {
+                                            if (pasteTimestampsDraft.isNotBlank()) {
+                                                onImportTimestampsText(pasteTimestampsDraft)
+                                                pasteTimestampsDraft = ""
+                                                pasteDrawerOpen = false
+                                            }
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                                )
+                                Text(
+                                    text = "Cancel",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = cs.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable { pasteDrawerOpen = false }
+                                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
+                            }
                         }
                     }
 
@@ -6214,7 +7834,7 @@ fun ChapterEditorScreen(
                     Box(
                         modifier = Modifier
                             .size(28.dp)
-                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .clip(CircleShape)
                             .expressivePressClickable(pressedScale = 0.90f) { onRemoveChapter(ch.uid) },
                         contentAlignment = Alignment.Center
                     ) {
@@ -6226,7 +7846,13 @@ fun ChapterEditorScreen(
 
         StickyActionBar(
             summaryTitle = "\${state.chapters.size} chapter\${if (state.chapters.size == 1) "" else "s"}",
-            summarySubtitle = if (effectiveOverwrite) "Writes directly to source MKV" else "Writes to a new MKV copy",
+            summarySubtitle = if (effectiveOverwrite && state.isDirectFilePath) {
+                "Zero-copy direct chapter patch"
+            } else if (effectiveOverwrite) {
+                "Writes directly to source MKV"
+            } else {
+                "Writes to a new MKV copy"
+            },
             buttonLabel = if (state.chapters.isEmpty()) "Clear Chapters" else "Write Chapters",
             buttonIcon = StudioIcons.Bookmark,
             enabled = state.isMatroskaContainer,
@@ -6464,6 +8090,91 @@ fun InspectorScreen(
                 subtitleBytes = subBytes,
                 attachmentBytes = attBytes
             )
+        }
+
+        // Optional Advanced Feature: Container Health Audit Card
+        if (state.advancedSettings.healthAuditAndChapterToolsEnabled) {
+            val sp = ${pkg}.ui.theme.LocalStreamPalette.current
+            val auditFindings = remember(state.tracks, state.segmentTitle, state.isMatroskaContainer) {
+                buildList<Pair<String, String>> {
+                    if (!state.isMatroskaContainer) {
+                        add("Non-Matroska Container" to "Remux to MKV to unlock in-place header/chapter patching and stream extraction.")
+                    }
+                    val defaultAudio = state.tracks.count { it.type == "audio" && it.defaultTrack }
+                    if (defaultAudio > 1) {
+                        add("Multiple Default Audio Tracks ($defaultAudio)" to "Some players pick unpredictably. Keep only one audio track marked Default.")
+                    }
+                    val defaultSubs = state.tracks.count { it.type == "subtitles" && it.defaultTrack }
+                    if (defaultSubs > 1) {
+                        add("Multiple Default Subtitles ($defaultSubs)" to "Keep a single Default subtitle track or mark forced tracks as Forced.")
+                    }
+                    if (state.isMatroskaContainer && state.tracks.any { it.sizeBytes == null || it.isSizeEstimated }) {
+                        add("Missing Track Statistics Tags" to "Run Update Stats in Edit → Headers so Plex/Jellyfin show exact stream bitrates.")
+                    }
+                    if (state.segmentTitle.isBlank()) {
+                        add("Missing Segment Title" to "Set a clean Segment Title in Edit → Headers for better library display.")
+                    }
+                    val undCount = state.tracks.count { it.language.equals("und", ignoreCase = true) }
+                    if (undCount > 0) {
+                        add("$undCount Undetermined Language Track\${if (undCount == 1) "" else "s"}" to "Assign ISO 639-2 / BCP 47 language codes so players auto-select preferred streams.")
+                    }
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(CardShape20)
+                    .background(cs.surfaceContainer)
+                    .border(
+                        1.dp,
+                        if (auditFindings.isEmpty()) sp.successFg.copy(alpha = 0.35f) else sp.warningFg.copy(alpha = 0.4f),
+                        CardShape20
+                    )
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Container Health Audit",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = cs.onSurface
+                    )
+                    MicroChip(
+                        label = if (auditFindings.isEmpty()) "ALL OK" else "\${auditFindings.size} NOTICE\${if (auditFindings.size == 1) "" else "S"}",
+                        tintBg = if (auditFindings.isEmpty()) sp.successBg else sp.warningBg,
+                        tintFg = if (auditFindings.isEmpty()) sp.successFg else sp.warningFg
+                    )
+                }
+                if (auditFindings.isEmpty()) {
+                    Text(
+                        text = "Track flags, language tags, segment title, and stream statistics all look healthy.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = sp.successFg
+                    )
+                } else {
+                    auditFindings.forEach { (title, detail) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(sp.warningBg)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(StudioIcons.Warning, null, tint = sp.warningFg, modifier = Modifier.size(14.dp).padding(top = 2.dp))
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = sp.warningFg)
+                                Text(detail, style = MaterialTheme.typography.bodySmall, color = sp.warningFg.copy(alpha = 0.9f))
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Connected Morphing ButtonGroup (Structured | EBML Tree) + One-Tap Copy

@@ -91,27 +91,47 @@ export interface MkvTrack {
   codecId: string;
   name: string;
   language: string;
+  languageIetf?: string;
   enabled: boolean; // Selected for muxing
   defaultTrack: boolean;
   forcedTrack: boolean;
   trackEnabledFlag: boolean;
   commentaryFlag: boolean;
   hearingImpairedFlag: boolean;
+  originalFlag?: boolean;
+  visualImpairedFlag?: boolean;
+  textDescriptionsFlag?: boolean;
   delayMs: number;
   stretchFactor: string;
   compression: 'default' | 'none' | 'zlib';
   // Video specifics
   pixelDimensions?: string;
   displayDimensions?: string;
+  defaultDuration?: string;
   frameRate?: string;
   hdrFormat?: string;
   stereoMode?: number;
+  cropLeft?: number;
+  cropTop?: number;
+  cropRight?: number;
+  cropBottom?: number;
+  colourMatrix?: number;
+  colourRange?: number;
+  colourTransfer?: number;
+  colourPrimaries?: number;
+  maxCll?: number;
+  maxFall?: number;
+  maxLuminance?: string;
+  minLuminance?: string;
   // Audio specifics
   channels?: number;
   samplingFrequency?: number;
   bitDepth?: number;
+  reduceToCore?: boolean;
+  aacIsSbr?: boolean;
   // Subtitle specifics
   encoding?: string;
+  subCharset?: string;
   sizeBytes: number;
   isExternal?: boolean;
 }
@@ -137,11 +157,31 @@ export interface MkvChapter {
 }
 
 export interface MkvSplitConfig {
-  mode: 'none' | 'size' | 'duration' | 'timestamps' | 'chapters';
+  mode: 'none' | 'size' | 'duration' | 'timestamps' | 'chapters' | 'parts';
   value: string;
   maxFiles: number;
   linkFiles: boolean;
 }
+
+export interface AdvancedMkvSettings {
+  trimClipEnabled: boolean;
+  audioAdvancedEnabled: boolean;
+  videoGeometryHdrEnabled: boolean;
+  matroskaV4FlagsEnabled: boolean;
+  subWebmSanitizerEnabled: boolean;
+  proCliModeEnabled: boolean;
+  healthAuditAndChapterToolsEnabled: boolean;
+}
+
+export const DEFAULT_ADVANCED_MKV_SETTINGS: AdvancedMkvSettings = {
+  trimClipEnabled: false,
+  audioAdvancedEnabled: false,
+  videoGeometryHdrEnabled: false,
+  matroskaV4FlagsEnabled: false,
+  subWebmSanitizerEnabled: false,
+  proCliModeEnabled: false,
+  healthAuditAndChapterToolsEnabled: false,
+};
 
 export interface MkvContainerState {
   id: string;
@@ -154,6 +194,8 @@ export interface MkvContainerState {
   writingApp: string;
   dateUtc: string;
   segmentUid: string;
+  prevSegmentUid?: string;
+  nextSegmentUid?: string;
   outputFileName: string;
   tracks: MkvTrack[];
   attachments: MkvAttachment[];
@@ -369,8 +411,8 @@ export const EXPRESSIVE_PALETTES: Record<ExpressiveSeedId, ExpressivePalette> = 
 export const DEFAULT_PACKAGE_CONFIG: AndroidPackageConfig = {
   appName: 'MKV Studio',
   applicationId: 'com.mkvstudio.android',
-  versionName: '1.5.2',
-  versionCode: 8,
+  versionName: '1.6.0',
+  versionCode: 9,
   minSdk: 26,
   targetSdk: 35,
   compileSdk: 35,
