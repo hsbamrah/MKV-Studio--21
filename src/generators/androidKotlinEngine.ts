@@ -2670,13 +2670,11 @@ class MkvJobService : Service() {
                     NotificationCompat.ProgressStyle.Segment(15).setColor(0xFF34D399.toInt())
                 )
             )
-            .apply {
-                if (clamped == 0) {
-                    setProgressIndeterminate(true)
-                } else {
-                    setProgress(clamped)
-                }
-            }
+        if (clamped == 0) {
+            progressStyle.setProgressIndeterminate(true)
+        } else {
+            progressStyle.setProgress(clamped)
+        }
 
         val builder = NotificationCompat.Builder(this, MkvStudioApp.JOBS_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_jobs)

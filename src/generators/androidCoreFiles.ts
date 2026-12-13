@@ -590,7 +590,6 @@ include(":app")
 kotlin.daemon.jvm.options=-Xmx1536m
 org.gradle.parallel=true
 org.gradle.caching=true
-android.useAndroidX=true
 kotlin.code.style=official
 android.nonTransitiveRClass=true
 `;
