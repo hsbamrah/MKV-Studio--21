@@ -77,7 +77,7 @@ dependencies {
     implementation(libs.androidx.animation)
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material3.adaptive.navigation.suite)
-    implementation(libs.androidx.material3.window.size.class)
+    implementation(libs.androidx.material3.windowsize)
     implementation(libs.androidx.graphics.shapes)
     implementation(libs.androidx.material.icons.core)
     implementation(libs.androidx.documentfile)
