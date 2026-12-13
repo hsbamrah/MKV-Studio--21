@@ -193,13 +193,11 @@ fun InspectorScreen(
             .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = bottomNavInset + 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 2x3 Media Spec Grid + Visual Composition Breakdown
+        // 2x3 Media Spec Grid + Visual Composition Breakdown (Hero Accent Card)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(CardShape24)
-                .background(cs.surfaceContainer)
-                .border(1.dp, cardHairlineColor(), CardShape24)
+                .heroAccentCard(shape = CardShape24)
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {

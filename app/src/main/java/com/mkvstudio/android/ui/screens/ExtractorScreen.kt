@@ -395,9 +395,7 @@ fun EmptyToolPlaceholder(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(CardShape24)
-                .background(cs.surfaceContainer)
-                .border(1.dp, cardHairlineColor(), CardShape24)
+                .heroAccentCard(shape = CardShape24)
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)

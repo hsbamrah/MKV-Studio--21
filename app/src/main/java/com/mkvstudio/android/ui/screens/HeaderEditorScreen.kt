@@ -136,10 +136,11 @@ fun HeaderEditorScreen(
         }.map { it.id }.toSet()
     }
 
+    val globalTagsDirty = state.globalTagFields != state.originalGlobalTagFields
     val cleanupCount = state.deleteAttachmentIds.size +
         state.propEditAttachmentOps.size +
         (if (state.trackStatsAction != TrackStatsAction.NONE) 1 else 0) +
-        (if (state.globalTagFields.hasAnyContent()) 1 else 0) +
+        (if (globalTagsDirty) 1 else 0) +
         (if (state.removeChaptersOnPropEdit) 1 else 0) +
         (if (state.removeTagsOnPropEdit) 1 else 0) +
         (if (state.customPropEditCliArgs.isNotBlank()) 1 else 0)
@@ -330,40 +331,45 @@ fun HeaderEditorScreen(
                             label = "Segment Title",
                             placeholder = "Title stored in SegmentInfo"
                         )
-                        StudioTextField(
-                            value = state.dateUtc,
-                            onValueChange = onDateChange,
-                            label = "Date (ISO-8601 UTC)",
-                            placeholder = "YYYY-MM-DDTHH:MM:SSZ",
-                            monospace = true
-                        )
-                        AnimatedVisibility(
-                            visible = uidsExpanded,
-                            enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
-                            exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                StudioTextField(
-                                    value = state.segmentUid,
-                                    onValueChange = onSegmentUidChange,
-                                    label = "Segment UID (32 hex chars)",
-                                    placeholder = "e.g. 0x01 0x02 ... or 32 hex",
-                                    monospace = true
-                                )
-                                StudioTextField(
-                                    value = state.prevSegmentUid,
-                                    onValueChange = onPrevUidChange,
-                                    label = "Previous Segment UID (Linked Part)",
-                                    placeholder = "32-char hex UID of previous file",
-                                    monospace = true
-                                )
-                                StudioTextField(
-                                    value = state.nextSegmentUid,
-                                    onValueChange = onNextUidChange,
-                                    label = "Next Segment UID (Linked Part)",
-                                    placeholder = "32-char hex UID of next file",
-                                    monospace = true
-                                )
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            StudioTextField(
+                                value = state.dateUtc,
+                                onValueChange = onDateChange,
+                                label = "Date (ISO-8601 UTC)",
+                                placeholder = "YYYY-MM-DDTHH:MM:SSZ",
+                                monospace = true
+                            )
+                            AnimatedVisibility(
+                                visible = uidsExpanded,
+                                enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(ExpressiveMotion.defaultEffects()),
+                                exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(ExpressiveMotion.fastEffects())
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(top = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    StudioTextField(
+                                        value = state.segmentUid,
+                                        onValueChange = onSegmentUidChange,
+                                        label = "Segment UID (32 hex chars)",
+                                        placeholder = "e.g. 0x01 0x02 ... or 32 hex",
+                                        monospace = true
+                                    )
+                                    StudioTextField(
+                                        value = state.prevSegmentUid,
+                                        onValueChange = onPrevUidChange,
+                                        label = "Previous Segment UID (Linked Part)",
+                                        placeholder = "32-char hex UID of previous file",
+                                        monospace = true
+                                    )
+                                    StudioTextField(
+                                        value = state.nextSegmentUid,
+                                        onValueChange = onNextUidChange,
+                                        label = "Next Segment UID (Linked Part)",
+                                        placeholder = "32-char hex UID of next file",
+                                        monospace = true
+                                    )
+                                }
                             }
                         }
                     }
@@ -423,8 +429,8 @@ fun HeaderEditorScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Icon(StudioIcons.Plus, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(14.dp))
-                                    Text("+ File", style = MaterialTheme.typography.labelMedium, color = cs.onSecondaryContainer)
+                                    Icon(StudioIcons.Type, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(13.dp))
+                                    Text("Font / File", style = MaterialTheme.typography.labelMedium, color = cs.onSecondaryContainer)
                                 }
                             }
                         }
@@ -489,8 +495,7 @@ fun HeaderEditorScreen(
                                         .clip(shape)
                                         .background(if (marked) cs.errorContainer.copy(alpha = 0.5f) else cs.surfaceContainerLow)
                                         .border(1.dp, cardHairlineColor(), shape)
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        .padding(horizontal = 10.dp, vertical = 8.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -560,8 +565,15 @@ fun HeaderEditorScreen(
                                             )
                                         }
                                     }
-                                    AnimatedVisibility(visible = isRenaming && !marked) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    AnimatedVisibility(
+                                        visible = isRenaming && !marked,
+                                        enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(ExpressiveMotion.defaultEffects()),
+                                        exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(ExpressiveMotion.fastEffects())
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(top = 6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
                                             StudioTextField(
                                                 value = renameNameDraft,
                                                 onValueChange = { renameNameDraft = it },
@@ -638,79 +650,88 @@ fun HeaderEditorScreen(
                         onSelect = { idx -> onSetTrackStatsAction(TrackStatsAction.entries[idx]) }
                     )
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (globalTagsExpanded || state.globalTagFields.hasAnyContent()) cs.secondaryContainer.copy(alpha = 0.45f) else cs.surfaceContainerLow)
-                            .border(1.dp, cardHairlineColor(), RoundedCornerShape(12.dp))
-                            .clickable { globalTagsExpanded = !globalTagsExpanded }
-                            .padding(horizontal = 11.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Patch Global XML Tags (--tags global:)",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = cs.onSurface
-                            )
-                            Text(
-                                text = if (state.globalTagFields.hasAnyContent()) "XML tag fields queued for in-place write" else "TITLE, DIRECTOR, DATE_RELEASED, IMDB, SUMMARY",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant
-                            )
-                        }
-                        Icon(
-                            imageVector = StudioIcons.ChevronDown,
-                            contentDescription = null,
-                            tint = cs.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-
-                    AnimatedVisibility(
-                        visible = globalTagsExpanded,
-                        enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
-                        exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            StudioTextField(
-                                value = state.globalTagFields.title,
-                                onValueChange = { v -> onUpdateGlobalTags { it.copy(title = v) } },
-                                label = "TAG: TITLE",
-                                placeholder = "Movie or Episode Title"
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                StudioTextField(
-                                    value = state.globalTagFields.director,
-                                    onValueChange = { v -> onUpdateGlobalTags { it.copy(director = v) } },
-                                    label = "DIRECTOR",
-                                    placeholder = "Director Name",
-                                    modifier = Modifier.weight(1.3f)
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (globalTagsExpanded || globalTagsDirty || state.globalTagFields.hasAnyContent()) cs.secondaryContainer.copy(alpha = 0.45f) else cs.surfaceContainerLow)
+                                .border(1.dp, cardHairlineColor(), RoundedCornerShape(12.dp))
+                                .clickable { globalTagsExpanded = !globalTagsExpanded }
+                                .padding(horizontal = 11.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Patch Global XML Tags (--tags global:)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = cs.onSurface
                                 )
-                                StudioTextField(
-                                    value = state.globalTagFields.dateReleased,
-                                    onValueChange = { v -> onUpdateGlobalTags { it.copy(dateReleased = v) } },
-                                    label = "DATE_RELEASED",
-                                    placeholder = "2024",
-                                    monospace = true,
-                                    modifier = Modifier.weight(0.9f)
+                                Text(
+                                    text = when {
+                                        globalTagsDirty -> "Modified XML tag fields queued for in-place write"
+                                        state.globalTagFields.hasAnyContent() -> "Existing global XML tags loaded from container"
+                                        else -> "TITLE, DIRECTOR, DATE_RELEASED, IMDB, SUMMARY"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant
                                 )
                             }
-                            StudioTextField(
-                                value = state.globalTagFields.imdb,
-                                onValueChange = { v -> onUpdateGlobalTags { it.copy(imdb = v) } },
-                                label = "IMDB ID",
-                                placeholder = "tt15239678",
-                                monospace = true
+                            Icon(
+                                imageVector = StudioIcons.ChevronDown,
+                                contentDescription = null,
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
                             )
-                            StudioTextField(
-                                value = state.globalTagFields.summary,
-                                onValueChange = { v -> onUpdateGlobalTags { it.copy(summary = v) } },
-                                label = "SUMMARY",
-                                placeholder = "Synopsis or release notes"
-                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = globalTagsExpanded,
+                            enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(ExpressiveMotion.defaultEffects()),
+                            exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(ExpressiveMotion.fastEffects())
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(top = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                StudioTextField(
+                                    value = state.globalTagFields.title,
+                                    onValueChange = { v -> onUpdateGlobalTags { it.copy(title = v) } },
+                                    label = "TAG: TITLE",
+                                    placeholder = "Movie or Episode Title"
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    StudioTextField(
+                                        value = state.globalTagFields.director,
+                                        onValueChange = { v -> onUpdateGlobalTags { it.copy(director = v) } },
+                                        label = "DIRECTOR",
+                                        placeholder = "Director Name",
+                                        modifier = Modifier.weight(1.3f)
+                                    )
+                                    StudioTextField(
+                                        value = state.globalTagFields.dateReleased,
+                                        onValueChange = { v -> onUpdateGlobalTags { it.copy(dateReleased = v) } },
+                                        label = "DATE_RELEASED",
+                                        placeholder = "2024",
+                                        monospace = true,
+                                        modifier = Modifier.weight(0.9f)
+                                    )
+                                }
+                                StudioTextField(
+                                    value = state.globalTagFields.imdb,
+                                    onValueChange = { v -> onUpdateGlobalTags { it.copy(imdb = v) } },
+                                    label = "IMDB ID",
+                                    placeholder = "tt15239678",
+                                    monospace = true
+                                )
+                                StudioTextField(
+                                    value = state.globalTagFields.summary,
+                                    onValueChange = { v -> onUpdateGlobalTags { it.copy(summary = v) } },
+                                    label = "SUMMARY",
+                                    placeholder = "Synopsis or release notes"
+                                )
+                            }
                         }
                     }
 
@@ -790,20 +811,23 @@ fun HeaderEditorScreen(
                         )
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            StudioTextField(
+                            StudioOptionPickerField(
                                 value = track.language,
                                 onValueChange = { v -> onUpdateTrack(track.id) { it.copy(language = v) } },
                                 label = "ISO Lang",
                                 placeholder = "eng",
-                                monospace = true,
+                                options = ISO_LANGUAGE_OPTIONS,
+                                sheetTitle = "Language Code (ISO 639-2)",
                                 modifier = Modifier.weight(1f)
                             )
-                            StudioTextField(
+                            StudioOptionPickerField(
                                 value = track.languageIetf,
                                 onValueChange = { v -> onUpdateTrack(track.id) { it.copy(languageIetf = v) } },
                                 label = "BCP 47 (IETF)",
                                 placeholder = "en-US / ja-JP",
-                                monospace = true,
+                                options = BCP47_LANGUAGE_OPTIONS,
+                                sheetTitle = "BCP 47 Language (IETF)",
+                                allowClear = true,
                                 modifier = Modifier.weight(1.2f)
                             )
                         }
@@ -856,38 +880,42 @@ fun HeaderEditorScreen(
 
                         // Video Geometry, Cropping, 3D Stereo & HDR10 Tag Patching (#17)
                         if (track.type == "video") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (videoExpanded) cs.secondaryContainer.copy(alpha = 0.4f) else cs.surfaceContainerLow)
-                                    .border(1.dp, cardHairlineColor(), RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        expandedVideoIds = if (videoExpanded) expandedVideoIds - track.id else expandedVideoIds + track.id
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "Geometry, Crop, 3D & HDR10 Tags",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = cs.onSurface
-                                )
-                                Icon(
-                                    imageVector = StudioIcons.ChevronDown,
-                                    contentDescription = null,
-                                    tint = cs.onSurfaceVariant,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (videoExpanded) cs.secondaryContainer.copy(alpha = 0.4f) else cs.surfaceContainerLow)
+                                        .border(1.dp, cardHairlineColor(), RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            expandedVideoIds = if (videoExpanded) expandedVideoIds - track.id else expandedVideoIds + track.id
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Geometry, Crop, 3D & HDR10 Tags",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = cs.onSurface
+                                    )
+                                    Icon(
+                                        imageVector = StudioIcons.ChevronDown,
+                                        contentDescription = null,
+                                        tint = cs.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
 
-                            AnimatedVisibility(
-                                visible = videoExpanded,
-                                enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
-                                exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
-                            ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                AnimatedVisibility(
+                                    visible = videoExpanded,
+                                    enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(ExpressiveMotion.defaultEffects()),
+                                    exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(ExpressiveMotion.fastEffects())
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(top = 9.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
                                     StudioTextField(
                                         value = track.displayDimensions.orEmpty(),
                                         onValueChange = { v -> onUpdateTrack(track.id) { it.copy(displayDimensions = v) } },
@@ -1031,6 +1059,7 @@ fun HeaderEditorScreen(
                                             monospace = true,
                                             modifier = Modifier.weight(1f)
                                         )
+                                        }
                                     }
                                 }
                             }

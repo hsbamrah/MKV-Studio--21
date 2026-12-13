@@ -557,7 +557,38 @@ class MkvBinaryRunner(private val context: Context) {
                 proc.inputStream.bufferedReader().use { it.readText() }
                 proc.waitFor()
                 if (outFile.exists() && outFile.length() > 0L) {
-                    outFile.readText()
+                    outFile.readText(Charsets.UTF_8)
+                } else {
+                    ""
+                }
+            }
+        }
+
+    /**
+     * Extracts existing tags XML from a Matroska container so the Header Editor can
+     * pre-populate global XML tag fields (TITLE, DIRECTOR, DATE_RELEASED, IMDB, SUMMARY).
+     */
+    suspend fun extractGlobalTagsXml(filePath: String, outFile: File): Result<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val binary = resolveBinary(MkvTool.MKVEXTRACT)
+                require(binary.exists()) { "mkvextract binary missing" }
+                outFile.parentFile?.mkdirs()
+                if (outFile.exists()) outFile.delete()
+                val pb = ProcessBuilder(
+                    binary.absolutePath,
+                    filePath,
+                    "tags",
+                    outFile.absolutePath
+                ).apply {
+                    configureEnv(this)
+                    redirectErrorStream(true)
+                }
+                val proc = pb.start()
+                proc.inputStream.bufferedReader().use { it.readText() }
+                proc.waitFor()
+                if (outFile.exists() && outFile.length() > 0L) {
+                    outFile.readText(Charsets.UTF_8)
                 } else {
                     ""
                 }
@@ -1557,7 +1588,9 @@ object MkvCommandBuilder {
     fun buildPropEditArgs(
         inputPath: String,
         segmentTitle: String?,
+        originalSegmentTitle: String? = null,
         dateUtc: String? = null,
+        originalDateUtc: String? = null,
         segmentUid: String? = null,
         originalSegmentUid: String? = null,
         prevSegmentUid: String? = null,
@@ -1568,6 +1601,7 @@ object MkvCommandBuilder {
         originalTrackHeaders: Map<Int, TrackHeaderSnapshot> = emptyMap(),
         chaptersXmlPath: String? = null,
         globalTagsXmlPath: String? = null,
+        clearGlobalTags: Boolean = false,
         removeChapters: Boolean = false,
         removeTags: Boolean = false,
         deleteAttachmentIds: List<Int> = emptyList(),
@@ -1577,7 +1611,7 @@ object MkvCommandBuilder {
     ): List<String> {
         val args = mutableListOf(inputPath)
         val infoArgs = mutableListOf<String>()
-        if (segmentTitle != null) {
+        if (segmentTitle != null && (originalSegmentTitle == null || segmentTitle.trim() != originalSegmentTitle.trim())) {
             val trimmed = segmentTitle.trim()
             if (trimmed.isNotEmpty()) {
                 infoArgs += listOf("--set", "title=$trimmed")
@@ -1586,7 +1620,8 @@ object MkvCommandBuilder {
             }
         }
         val cleanDate = sanitizeIsoDate(dateUtc)
-        if (cleanDate != null) {
+        val cleanOrigDate = sanitizeIsoDate(originalDateUtc)
+        if (cleanDate != null && (originalDateUtc == null || cleanDate != cleanOrigDate)) {
             infoArgs += listOf("--set", "date=$cleanDate")
         }
         if (segmentUid != null && segmentUid.trim() != originalSegmentUid.orEmpty().trim()) {
@@ -1610,27 +1645,50 @@ object MkvCommandBuilder {
             val orig = originalTrackHeaders[track.id]
             val trackSelector = if (track.trackNumber > 0) track.trackNumber else idx + 1
             val lang = track.language.trim().ifBlank { "und" }
-            val trackArgs = mutableListOf(
-                "--edit", "track:@$trackSelector",
-                "--set", "language=$lang",
-                "--set", "flag-default=\${if (track.defaultTrack) 1 else 0}",
-                "--set", "flag-forced=\${if (track.forcedTrack) 1 else 0}",
-                "--set", "flag-enabled=\${if (track.trackEnabledFlag) 1 else 0}",
-                "--set", "flag-commentary=\${if (track.commentaryFlag) 1 else 0}",
-                "--set", "flag-hearing-impaired=\${if (track.hearingImpairedFlag) 1 else 0}",
-                "--set", "flag-original=\${if (track.originalFlag) 1 else 0}",
-                "--set", "flag-visual-impaired=\${if (track.visualImpairedFlag) 1 else 0}",
-                "--set", "flag-text-descriptions=\${if (track.textDescriptionsFlag) 1 else 0}"
-            )
-            if (track.languageIetf.isNotBlank()) {
-                trackArgs += listOf("--set", "language-ietf=\${track.languageIetf.trim()}")
-            } else if (!orig?.languageIetf.isNullOrBlank()) {
-                trackArgs += listOf("--delete", "language-ietf")
+            val origLang = orig?.language?.trim()?.ifBlank { "und" }
+            val trackOps = mutableListOf<String>()
+
+            if (orig == null || lang != origLang) {
+                trackOps += listOf("--set", "language=$lang")
             }
-            if (track.name.isNotBlank()) {
-                trackArgs += listOf("--set", "name=\${track.name.trim()}")
-            } else {
-                trackArgs += listOf("--delete", "name")
+            if (orig == null || track.defaultTrack != orig.defaultTrack) {
+                trackOps += listOf("--set", "flag-default=\${if (track.defaultTrack) 1 else 0}")
+            }
+            if (orig == null || track.forcedTrack != orig.forcedTrack) {
+                trackOps += listOf("--set", "flag-forced=\${if (track.forcedTrack) 1 else 0}")
+            }
+            if (orig == null || track.trackEnabledFlag != orig.trackEnabledFlag) {
+                trackOps += listOf("--set", "flag-enabled=\${if (track.trackEnabledFlag) 1 else 0}")
+            }
+            if (orig == null || track.commentaryFlag != orig.commentaryFlag) {
+                trackOps += listOf("--set", "flag-commentary=\${if (track.commentaryFlag) 1 else 0}")
+            }
+            if (orig == null || track.hearingImpairedFlag != orig.hearingImpairedFlag) {
+                trackOps += listOf("--set", "flag-hearing-impaired=\${if (track.hearingImpairedFlag) 1 else 0}")
+            }
+            if (orig == null || track.originalFlag != orig.originalFlag) {
+                trackOps += listOf("--set", "flag-original=\${if (track.originalFlag) 1 else 0}")
+            }
+            if (orig == null || track.visualImpairedFlag != orig.visualImpairedFlag) {
+                trackOps += listOf("--set", "flag-visual-impaired=\${if (track.visualImpairedFlag) 1 else 0}")
+            }
+            if (orig == null || track.textDescriptionsFlag != orig.textDescriptionsFlag) {
+                trackOps += listOf("--set", "flag-text-descriptions=\${if (track.textDescriptionsFlag) 1 else 0}")
+            }
+
+            if (track.languageIetf.trim() != orig?.languageIetf?.trim().orEmpty()) {
+                if (track.languageIetf.isNotBlank()) {
+                    trackOps += listOf("--set", "language-ietf=\${track.languageIetf.trim()}")
+                } else if (!orig?.languageIetf.isNullOrBlank()) {
+                    trackOps += listOf("--delete", "language-ietf")
+                }
+            }
+            if (orig == null || track.name.trim() != orig.name.trim()) {
+                if (track.name.isNotBlank()) {
+                    trackOps += listOf("--set", "name=\${track.name.trim()}")
+                } else if (orig == null || orig.name.isNotBlank()) {
+                    trackOps += listOf("--delete", "name")
+                }
             }
 
             if (track.type == "video") {
@@ -1638,52 +1696,54 @@ object MkvCommandBuilder {
                 if (DISPLAY_DIMS_REGEX.matches(dispDims) && dispDims != orig?.displayDimensions?.trim().orEmpty()) {
                     val parts = dispDims.lowercase().split('x')
                     if (parts.size == 2) {
-                        trackArgs += listOf("--set", "display-width=\${parts[0]}")
-                        trackArgs += listOf("--set", "display-height=\${parts[1]}")
+                        trackOps += listOf("--set", "display-width=\${parts[0]}")
+                        trackOps += listOf("--set", "display-height=\${parts[1]}")
                     }
                 }
-                if (track.cropLeft != (orig?.cropLeft ?: 0) || track.cropLeft > 0) {
-                    trackArgs += listOf("--set", "pixel-crop-left=\${track.cropLeft}")
+                if (track.cropLeft != (orig?.cropLeft ?: 0)) {
+                    trackOps += listOf("--set", "pixel-crop-left=\${track.cropLeft}")
                 }
-                if (track.cropTop != (orig?.cropTop ?: 0) || track.cropTop > 0) {
-                    trackArgs += listOf("--set", "pixel-crop-top=\${track.cropTop}")
+                if (track.cropTop != (orig?.cropTop ?: 0)) {
+                    trackOps += listOf("--set", "pixel-crop-top=\${track.cropTop}")
                 }
-                if (track.cropRight != (orig?.cropRight ?: 0) || track.cropRight > 0) {
-                    trackArgs += listOf("--set", "pixel-crop-right=\${track.cropRight}")
+                if (track.cropRight != (orig?.cropRight ?: 0)) {
+                    trackOps += listOf("--set", "pixel-crop-right=\${track.cropRight}")
                 }
-                if (track.cropBottom != (orig?.cropBottom ?: 0) || track.cropBottom > 0) {
-                    trackArgs += listOf("--set", "pixel-crop-bottom=\${track.cropBottom}")
+                if (track.cropBottom != (orig?.cropBottom ?: 0)) {
+                    trackOps += listOf("--set", "pixel-crop-bottom=\${track.cropBottom}")
                 }
                 if (track.stereoMode != orig?.stereoMode && track.stereoMode != null) {
-                    trackArgs += listOf("--set", "stereo-mode=\${track.stereoMode}")
+                    trackOps += listOf("--set", "stereo-mode=\${track.stereoMode}")
                 }
                 if (track.colourMatrix != orig?.colourMatrix && track.colourMatrix != null) {
-                    trackArgs += listOf("--set", "colour-matrix-coefficients=\${track.colourMatrix}")
+                    trackOps += listOf("--set", "colour-matrix-coefficients=\${track.colourMatrix}")
                 }
                 if (track.colourRange != orig?.colourRange && track.colourRange != null) {
-                    trackArgs += listOf("--set", "colour-range=\${track.colourRange}")
+                    trackOps += listOf("--set", "colour-range=\${track.colourRange}")
                 }
                 if (track.colourTransfer != orig?.colourTransfer && track.colourTransfer != null) {
-                    trackArgs += listOf("--set", "colour-transfer-characteristics=\${track.colourTransfer}")
+                    trackOps += listOf("--set", "colour-transfer-characteristics=\${track.colourTransfer}")
                 }
                 if (track.colourPrimaries != orig?.colourPrimaries && track.colourPrimaries != null) {
-                    trackArgs += listOf("--set", "colour-primaries=\${track.colourPrimaries}")
+                    trackOps += listOf("--set", "colour-primaries=\${track.colourPrimaries}")
                 }
                 if (track.maxCll != orig?.maxCll && track.maxCll != null) {
-                    trackArgs += listOf("--set", "max-content-light=\${track.maxCll}")
+                    trackOps += listOf("--set", "max-content-light=\${track.maxCll}")
                 }
                 if (track.maxFall != orig?.maxFall && track.maxFall != null) {
-                    trackArgs += listOf("--set", "max-frame-light=\${track.maxFall}")
+                    trackOps += listOf("--set", "max-frame-light=\${track.maxFall}")
                 }
                 if (track.maxLuminance.isNotBlank() && track.maxLuminance != orig?.maxLuminance.orEmpty()) {
-                    trackArgs += listOf("--set", "max-luminance=\${track.maxLuminance.trim()}")
+                    trackOps += listOf("--set", "max-luminance=\${track.maxLuminance.trim()}")
                 }
                 if (track.minLuminance.isNotBlank() && track.minLuminance != orig?.minLuminance.orEmpty()) {
-                    trackArgs += listOf("--set", "min-luminance=\${track.minLuminance.trim()}")
+                    trackOps += listOf("--set", "min-luminance=\${track.minLuminance.trim()}")
                 }
             }
 
-            args += trackArgs
+            if (trackOps.isNotEmpty()) {
+                args += listOf("--edit", "track:@$trackSelector") + trackOps
+            }
         }
 
         // In-place attachment operations (add, replace, update name/description, delete)
@@ -1725,6 +1785,8 @@ object MkvCommandBuilder {
 
         if (removeTags) {
             args += listOf("--tags", "all:")
+        } else if (clearGlobalTags) {
+            args += listOf("--tags", "global:")
         } else if (!globalTagsXmlPath.isNullOrBlank()) {
             args += listOf("--tags", "global:$globalTagsXmlPath")
         }
@@ -1743,7 +1805,13 @@ object MkvCommandBuilder {
     }
 
     fun serializeGlobalTagsXml(fields: GlobalTagFields): String {
-        fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        fun esc(s: String): String = s
+            .filter { ch -> ch == '\\n' || ch == '\\r' || ch == '\\t' || ch.code >= 0x20 }
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\\"", "&quot;")
+            .replace("'", "&apos;")
         val pairs = buildList {
             if (fields.title.isNotBlank()) add("TITLE" to fields.title.trim())
             if (fields.director.isNotBlank()) add("DIRECTOR" to fields.director.trim())
@@ -1760,13 +1828,57 @@ object MkvCommandBuilder {
         return """<?xml version="1.0" encoding="UTF-8"?>
 <Tags>
   <Tag>
-    <Targets>
-      <TargetTypeValue>50</TargetTypeValue>
-    </Targets>
+    <Targets />
 $simpleTags
   </Tag>
 </Tags>
 """
+    }
+
+    fun parseGlobalTagsXml(xml: String): GlobalTagFields {
+        if (xml.isBlank()) return GlobalTagFields()
+        fun unesc(s: String): String = s
+            .replace("&apos;", "'")
+            .replace("&quot;", "\\"")
+            .replace("&gt;", ">")
+            .replace("&lt;", "<")
+            .replace("&amp;", "&")
+            .trim()
+        val tagBlockRegex = Regex("<Tag>(.*?)</Tag>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        val nonGlobalTargetRegex = Regex("<(?:TrackUID|ChapterUID|EditionUID|AttachmentUID)>", RegexOption.IGNORE_CASE)
+        val simpleRegex = Regex(
+            "<Simple>.*?<Name>(.*?)</Name>.*?<String>(.*?)</String>.*?</Simple>",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+        )
+        var title = ""
+        var director = ""
+        var dateReleased = ""
+        var imdb = ""
+        var summary = ""
+        for (tagMatch in tagBlockRegex.findAll(xml)) {
+            val block = tagMatch.groupValues[1]
+            // Skip track-scoped / chapter-scoped / attachment-scoped tags (e.g. track statistics)
+            if (nonGlobalTargetRegex.containsMatchIn(block)) continue
+            for (m in simpleRegex.findAll(block)) {
+                val name = unesc(m.groupValues[1]).uppercase()
+                val value = unesc(m.groupValues[2])
+                if (value.isBlank()) continue
+                when (name) {
+                    "TITLE" -> if (title.isBlank()) title = value
+                    "DIRECTOR" -> if (director.isBlank()) director = value
+                    "DATE_RELEASED" -> if (dateReleased.isBlank()) dateReleased = value
+                    "IMDB" -> if (imdb.isBlank()) imdb = value
+                    "SUMMARY" -> if (summary.isBlank()) summary = value
+                }
+            }
+        }
+        return GlobalTagFields(
+            title = title,
+            director = director,
+            dateReleased = dateReleased,
+            imdb = imdb,
+            summary = summary
+        )
     }
 
     fun serializeOgmChapters(chapters: List<EditableChapter>): String {
@@ -2519,13 +2631,16 @@ class SafStorageHelper(private val context: Context) {
             exported
         }
 
-    fun writeChaptersXml(xmlContent: String, fileName: String = "chapters_edited.xml"): File {
-        return File(stagingDir, fileName).apply { writeText(xmlContent) }
+    fun writeChaptersXml(xmlContent: String, fileName: String = "chapters_\${System.currentTimeMillis()}.xml"): File {
+        stagingDir.mkdirs()
+        return File(stagingDir, fileName).apply { writeText(xmlContent, Charsets.UTF_8) }
     }
 
-    fun writeTagsXml(xmlContent: String, fileName: String = "global_tags.xml"): File {
-        return File(stagingDir, fileName).apply { writeText(xmlContent) }
-    }
+    suspend fun writeTagsXml(xmlContent: String, fileName: String = "global_tags_\${System.currentTimeMillis()}.xml"): File =
+        withContext(Dispatchers.IO) {
+            stagingDir.mkdirs()
+            File(stagingDir, fileName).apply { writeText(xmlContent, Charsets.UTF_8) }
+        }
 }
 `;
 
@@ -2739,6 +2854,7 @@ import ${pkg}.data.model.*
 import ${pkg}.service.MkvJobControlBus
 import ${pkg}.service.MkvJobService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -2787,9 +2903,11 @@ data class MkvStudioUiState(
     val originalPrevSegmentUid: String = "",
     val originalNextSegmentUid: String = "",
     val originalTrackHeaders: Map<Int, TrackHeaderSnapshot> = emptyMap(),
+    val initialPermissionsPrompted: Boolean = true,
     val propEditAttachmentOps: List<PropEditAttachmentOp> = emptyList(),
     val trackStatsAction: TrackStatsAction = TrackStatsAction.NONE,
     val globalTagFields: GlobalTagFields = GlobalTagFields(),
+    val originalGlobalTagFields: GlobalTagFields = GlobalTagFields(),
     val outputFileName: String = "output_muxed.mkv",
     val outputDirectoryPath: String = "",
     val availableStorageBytes: Long = 0L,
@@ -2886,6 +3004,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
     private val _uiState = MutableStateFlow(
         MkvStudioUiState(
             hasAllFilesAccess = storage.hasAllFilesAccess(),
+            initialPermissionsPrompted = prefs.getBoolean("initial_permissions_prompted", false),
             overwriteOriginal = prefs.getBoolean("overwrite_original", true),
             lowBatteryGuardEnabled = prefs.getBoolean("low_battery_guard", true),
             advancedSettings = loadSavedAdvancedSettings(),
@@ -2893,10 +3012,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
             accentPalette = loadSavedAccentPalette(),
             contrastLevel = loadSavedContrastLevel(),
             hapticsEnabled = prefs.getBoolean("haptics_enabled", true),
-            recentFiles = loadRecentFiles(),
-            outputDirectoryPath = storage.outputDir.absolutePath,
-            availableStorageBytes = storage.getAvailableOutputSpaceBytes(),
-            binaryStatus = runner.areBinariesAvailable()
+            binaryStatus = MkvTool.entries.associateWith { true }
         )
     )
     val uiState: StateFlow<MkvStudioUiState> = _uiState.asStateFlow()
@@ -2906,25 +3022,57 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
             viewModelScope.launch { cancelJob(jobId) }
         }
         viewModelScope.launch {
-            // Automatically clear orphaned staging/temp caches on startup and probe live MKVToolNix versions
+            // Hydrate lightweight local metadata off the Main thread immediately so frame 1 is silky-smooth
+            val (recents, outDirPath, binaries, availNow) = withContext(Dispatchers.IO) {
+                QuadStartupInfo(
+                    recentFiles = loadRecentFiles(),
+                    outputDirectoryPath = storage.outputDir.absolutePath,
+                    binaryStatus = runner.areBinariesAvailable(),
+                    availableStorageBytes = storage.getAvailableOutputSpaceBytes()
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    recentFiles = recents,
+                    outputDirectoryPath = outDirPath,
+                    binaryStatus = binaries,
+                    availableStorageBytes = availNow,
+                    hasAllFilesAccess = storage.hasAllFilesAccess()
+                )
+            }
+            // Defer heavy cache directory walk and 4x native C++ --version subprocess forks until after UI settles
+            delay(1500L)
             withContext(Dispatchers.IO) {
-                storage.clearUnnecessaryCaches(keepPaths = emptySet())
+                val s = _uiState.value
+                storage.clearUnnecessaryCaches(keepPaths = activeProtectedPaths(s))
             }
             val versions = runner.queryToolVersions()
-            val avail = withContext(Dispatchers.IO) { storage.getAvailableOutputSpaceBytes() }
-            val cacheBytes = withContext(Dispatchers.IO) {
+            val (availAfter, cacheBytes) = withContext(Dispatchers.IO) {
                 val s = _uiState.value
-                storage.getCacheUsageBytes(activeProtectedPaths(s), deletableJobOutputPaths(s))
+                storage.getAvailableOutputSpaceBytes() to
+                    storage.getCacheUsageBytes(activeProtectedPaths(s), deletableJobOutputPaths(s))
             }
             _uiState.update {
                 it.copy(
                     toolVersions = versions,
-                    availableStorageBytes = avail,
+                    availableStorageBytes = availAfter,
                     cacheUsageBytes = cacheBytes,
                     hasAllFilesAccess = storage.hasAllFilesAccess()
                 )
             }
         }
+    }
+
+    private data class QuadStartupInfo(
+        val recentFiles: List<RecentFileEntry>,
+        val outputDirectoryPath: String,
+        val binaryStatus: Map<MkvTool, Boolean>,
+        val availableStorageBytes: Long
+    )
+
+    fun markInitialPermissionsPrompted() {
+        prefs.edit().putBoolean("initial_permissions_prompted", true).apply()
+        _uiState.update { it.copy(initialPermissionsPrompted = true) }
     }
 
     override fun onCleared() {
@@ -3013,7 +3161,12 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
     fun updateNextSegmentUid(uid: String) = _uiState.update { it.copy(nextSegmentUid = uid) }
     fun setTrackStatsAction(action: TrackStatsAction) = _uiState.update { it.copy(trackStatsAction = action) }
     fun updateGlobalTagFields(transform: (GlobalTagFields) -> GlobalTagFields) =
-        _uiState.update { it.copy(globalTagFields = transform(it.globalTagFields)) }
+        _uiState.update {
+            it.copy(
+                globalTagFields = transform(it.globalTagFields),
+                removeTagsOnPropEdit = false
+            )
+        }
 
     private fun snapshotTrack(tr: EditableTrack) = TrackHeaderSnapshot(
         name = tr.name,
@@ -3204,6 +3357,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 propEditAttachmentOps = emptyList(),
                 trackStatsAction = TrackStatsAction.NONE,
                 globalTagFields = GlobalTagFields(),
+                originalGlobalTagFields = GlobalTagFields(),
                 outputFileName = "output_muxed.mkv",
                 muxingApp = "",
                 writingApp = "",
@@ -3409,6 +3563,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                         propEditAttachmentOps = emptyList(),
                         trackStatsAction = TrackStatsAction.NONE,
                         globalTagFields = GlobalTagFields(),
+                        originalGlobalTagFields = GlobalTagFields(),
                         outputFileName = "\${baseName}_muxed.mkv",
                         muxingApp = info.container.properties.muxingApplication.orEmpty(),
                         writingApp = info.container.properties.writingApplication.orEmpty(),
@@ -3481,7 +3636,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                     if (chCount > 0) {
                         launch {
-                            val chFile = File(storage.stagingDir, "loaded_chapters.xml")
+                            val chFile = File(storage.stagingDir, "loaded_chapters_\${System.currentTimeMillis()}.xml")
                             val xml = runner.extractChaptersXml(staged.file.absolutePath, chFile)
                                 .getOrDefault("")
                             val parsedChapters = MkvCommandBuilder.parseChaptersXml(xml)
@@ -3489,6 +3644,24 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                                 _uiState.update { s ->
                                     if (!s.chaptersModified && s.activeFilePath == staged.file.absolutePath) {
                                         s.copy(chapters = parsedChapters)
+                                    } else s
+                                }
+                            }
+                        }
+                    }
+                    if (tagsCount > 0) {
+                        launch {
+                            val tagFile = File(storage.stagingDir, "loaded_tags_\${System.currentTimeMillis()}.xml")
+                            val xml = runner.extractGlobalTagsXml(staged.file.absolutePath, tagFile)
+                                .getOrDefault("")
+                            val parsedTags = MkvCommandBuilder.parseGlobalTagsXml(xml)
+                            if (parsedTags.hasAnyContent()) {
+                                _uiState.update { s ->
+                                    if (s.activeFilePath == staged.file.absolutePath && s.globalTagFields == s.originalGlobalTagFields) {
+                                        s.copy(
+                                            globalTagFields = parsedTags,
+                                            originalGlobalTagFields = parsedTags
+                                        )
                                     } else s
                                 }
                             }
@@ -4378,10 +4551,13 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun buildLivePropEditCommandPreview(state: MkvStudioUiState = _uiState.value): String {
+        val globalTagsChanged = state.globalTagFields != state.originalGlobalTagFields
         val args = MkvCommandBuilder.buildPropEditArgs(
             inputPath = state.activeFileName,
             segmentTitle = state.segmentTitle,
+            originalSegmentTitle = state.originalSegmentTitle,
             dateUtc = state.dateUtc,
+            originalDateUtc = state.originalDateUtc,
             segmentUid = state.segmentUid,
             originalSegmentUid = state.originalSegmentUid,
             prevSegmentUid = state.prevSegmentUid,
@@ -4391,7 +4567,8 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
             tracks = state.tracks,
             originalTrackHeaders = state.originalTrackHeaders,
             chaptersXmlPath = if (!state.removeChaptersOnPropEdit && state.chaptersModified && state.chapters.isNotEmpty()) "chapters.xml" else null,
-            globalTagsXmlPath = if (!state.removeTagsOnPropEdit && state.globalTagFields.hasAnyContent()) "global_tags.xml" else null,
+            globalTagsXmlPath = if (!state.removeTagsOnPropEdit && globalTagsChanged && state.globalTagFields.hasAnyContent()) "global_tags.xml" else null,
+            clearGlobalTags = !state.removeTagsOnPropEdit && globalTagsChanged && !state.globalTagFields.hasAnyContent(),
             removeChapters = state.removeChaptersOnPropEdit,
             removeTags = state.removeTagsOnPropEdit,
             deleteAttachmentIds = state.deleteAttachmentIds.toList(),
@@ -4469,6 +4646,12 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 val nextUidVal = info.container.properties.nextSegmentUid.orEmpty()
                 val origHeadersMap = refreshedInternal.associate { tr -> tr.id to snapshotTrack(tr) }
                 val fLen = withContext(Dispatchers.IO) { File(filePath).length() }
+                val refreshedTagsCount = info.globalTags.sumOf { it.numEntries }
+                val extractedGlobalTags = if (refreshedTagsCount > 0) {
+                    val tagFile = File(storage.stagingDir, "reloaded_tags_\${System.currentTimeMillis()}.xml")
+                    val xml = runner.extractGlobalTagsXml(filePath, tagFile).getOrDefault("")
+                    MkvCommandBuilder.parseGlobalTagsXml(xml)
+                } else GlobalTagFields()
                 _uiState.update { s ->
                     if (s.activeFilePath != filePath) s else s.copy(
                         fileSizeBytes = if (fLen > 0L) fLen else s.fileSizeBytes,
@@ -4483,7 +4666,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                         originalPrevSegmentUid = prevUidVal,
                         originalNextSegmentUid = nextUidVal,
                         originalTrackHeaders = origHeadersMap,
-                        globalTagsCount = info.globalTags.sumOf { it.numEntries },
+                        globalTagsCount = refreshedTagsCount,
                         sourceChapterCount = info.chapters.sumOf { it.numEntries },
                         tracks = refreshedInternal + extTracks,
                         attachments = refreshedAttachments,
@@ -4492,7 +4675,8 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                         trackStatsAction = TrackStatsAction.NONE,
                         removeChaptersOnPropEdit = false,
                         removeTagsOnPropEdit = false,
-                        globalTagFields = GlobalTagFields(),
+                        globalTagFields = if (extractedGlobalTags.hasAnyContent() || refreshedTagsCount == 0) extractedGlobalTags else s.globalTagFields,
+                        originalGlobalTagFields = if (extractedGlobalTags.hasAnyContent() || refreshedTagsCount == 0) extractedGlobalTags else s.globalTagFields,
                         rawIdentifyJson = identified.rawJson
                     )
                 }
@@ -4697,16 +4881,27 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 val shouldOverwrite = state.overwriteOriginal && canOverwriteActiveContainer(state)
                 val (targetPath, overwriteTarget) = resolvePropEditTarget(state, inputPath, shouldOverwrite)
                 val chaptersPath = if (!state.removeChaptersOnPropEdit && state.chaptersModified && state.chapters.isNotEmpty()) {
-                    storage.writeChaptersXml(MkvCommandBuilder.serializeChaptersXml(state.chapters)).absolutePath
+                    withContext(Dispatchers.IO) {
+                        storage.writeChaptersXml(MkvCommandBuilder.serializeChaptersXml(state.chapters)).absolutePath
+                    }
                 } else null
-                val globalTagsPath = if (!state.removeTagsOnPropEdit && state.globalTagFields.hasAnyContent()) {
+                val globalTagsChanged = state.globalTagFields != state.originalGlobalTagFields
+                val shouldWriteGlobalTags = !state.removeTagsOnPropEdit &&
+                    state.globalTagFields.hasAnyContent() &&
+                    (globalTagsChanged || state.globalTagsCount == 0)
+                val clearGlobalTags = !state.removeTagsOnPropEdit &&
+                    globalTagsChanged &&
+                    !state.globalTagFields.hasAnyContent()
+                val globalTagsPath = if (shouldWriteGlobalTags) {
                     storage.writeTagsXml(MkvCommandBuilder.serializeGlobalTagsXml(state.globalTagFields)).absolutePath
                 } else null
 
                 val args = MkvCommandBuilder.buildPropEditArgs(
                     inputPath = targetPath,
                     segmentTitle = state.segmentTitle,
+                    originalSegmentTitle = state.originalSegmentTitle,
                     dateUtc = state.dateUtc,
+                    originalDateUtc = state.originalDateUtc,
                     segmentUid = state.segmentUid,
                     originalSegmentUid = state.originalSegmentUid,
                     prevSegmentUid = state.prevSegmentUid,
@@ -4717,6 +4912,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                     originalTrackHeaders = state.originalTrackHeaders,
                     chaptersXmlPath = chaptersPath,
                     globalTagsXmlPath = globalTagsPath,
+                    clearGlobalTags = clearGlobalTags,
                     removeChapters = state.removeChaptersOnPropEdit,
                     removeTags = state.removeTagsOnPropEdit,
                     deleteAttachmentIds = state.deleteAttachmentIds.toList(),
@@ -4724,6 +4920,10 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                     trackStatsAction = state.trackStatsAction,
                     extraCliArgs = state.customPropEditCliArgs
                 )
+                if (args.size <= 1) {
+                    _uiState.update { it.copy(errorMessage = "No header changes detected to write.") }
+                    return@runCatching
+                }
                 val title = when {
                     overwriteTarget?.isInPlaceAlready == true -> "Instant In-Place Patch: \${state.activeFileName}"
                     shouldOverwrite -> "Patch headers (SAF sync): \${state.activeFileName}"
@@ -4984,7 +5184,8 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                                             propEditAttachmentOps = emptyList(),
                                             deleteAttachmentIds = emptySet(),
                                             trackStatsAction = TrackStatsAction.NONE,
-                                            globalTagFields = GlobalTagFields(),
+                                            globalTagFields = if (s.removeTagsOnPropEdit) GlobalTagFields() else s.globalTagFields,
+                                            originalGlobalTagFields = if (s.removeTagsOnPropEdit) GlobalTagFields() else s.globalTagFields,
                                             removeChaptersOnPropEdit = false,
                                             removeTagsOnPropEdit = false
                                         )
@@ -5065,7 +5266,8 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                                                 propEditAttachmentOps = emptyList(),
                                                 deleteAttachmentIds = emptySet(),
                                                 trackStatsAction = TrackStatsAction.NONE,
-                                                globalTagFields = GlobalTagFields(),
+                                                globalTagFields = if (s.removeTagsOnPropEdit) GlobalTagFields() else s.globalTagFields,
+                                                originalGlobalTagFields = if (s.removeTagsOnPropEdit) GlobalTagFields() else s.globalTagFields,
                                                 removeChaptersOnPropEdit = false,
                                                 removeTagsOnPropEdit = false
                                             )

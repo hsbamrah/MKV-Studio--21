@@ -28,6 +28,7 @@ import {
   Subtitles,
   Terminal,
   Trash2,
+  Type,
   Upload,
   X,
   Zap,
@@ -77,6 +78,58 @@ interface AndroidDevicePreviewProps {
 }
 
 const QUICK_LANGS = ['eng', 'jpn', 'hin', 'tam', 'tel', 'spa', 'fre', 'ger', 'kor', 'und'];
+
+const BCP47_OPTIONS = [
+  { code: 'en', label: 'English (en)' },
+  { code: 'en-US', label: 'English (United States)' },
+  { code: 'en-GB', label: 'English (United Kingdom)' },
+  { code: 'ja-JP', label: 'Japanese (Japan)' },
+  { code: 'hi-IN', label: 'Hindi (India)' },
+  { code: 'ta-IN', label: 'Tamil (India)' },
+  { code: 'te-IN', label: 'Telugu (India)' },
+  { code: 'ml-IN', label: 'Malayalam (India)' },
+  { code: 'kn-IN', label: 'Kannada (India)' },
+  { code: 'bn-IN', label: 'Bengali (India)' },
+  { code: 'mr-IN', label: 'Marathi (India)' },
+  { code: 'es-ES', label: 'Spanish (Spain)' },
+  { code: 'es-419', label: 'Spanish (Latin America)' },
+  { code: 'fr-FR', label: 'French (France)' },
+  { code: 'de-DE', label: 'German (Germany)' },
+  { code: 'it-IT', label: 'Italian (Italy)' },
+  { code: 'pt-BR', label: 'Portuguese (Brazil)' },
+  { code: 'ru-RU', label: 'Russian (Russia)' },
+  { code: 'ko-KR', label: 'Korean (South Korea)' },
+  { code: 'zh-Hans', label: 'Chinese (Simplified)' },
+  { code: 'zh-Hant', label: 'Chinese (Traditional)' },
+  { code: 'ar-SA', label: 'Arabic' },
+  { code: 'tr-TR', label: 'Turkish (Turkey)' },
+  { code: 'vi-VN', label: 'Vietnamese' },
+  { code: 'th-TH', label: 'Thai' },
+  { code: 'id-ID', label: 'Indonesian' },
+  { code: 'pl-PL', label: 'Polish' },
+  { code: 'nl-NL', label: 'Dutch' },
+  { code: 'uk-UA', label: 'Ukrainian' },
+  { code: 'und', label: 'Undetermined (und)' },
+];
+
+const SUBTITLE_CHARSET_OPTIONS = [
+  { code: 'UTF-8', label: 'UTF-8 (Unicode — Recommended)' },
+  { code: 'UTF-16LE', label: 'UTF-16 Little Endian' },
+  { code: 'UTF-16BE', label: 'UTF-16 Big Endian' },
+  { code: 'WINDOWS-1252', label: 'Windows-1252 (Western European)' },
+  { code: 'ISO-8859-1', label: 'ISO-8859-1 (Latin-1)' },
+  { code: 'WINDOWS-1250', label: 'Windows-1250 (Central European)' },
+  { code: 'WINDOWS-1251', label: 'Windows-1251 (Cyrillic)' },
+  { code: 'WINDOWS-1253', label: 'Windows-1253 (Greek)' },
+  { code: 'WINDOWS-1254', label: 'Windows-1254 (Turkish)' },
+  { code: 'WINDOWS-1255', label: 'Windows-1255 (Hebrew)' },
+  { code: 'WINDOWS-1256', label: 'Windows-1256 (Arabic)' },
+  { code: 'SHIFT_JIS', label: 'Shift_JIS (Japanese)' },
+  { code: 'EUC-KR', label: 'EUC-KR (Korean)' },
+  { code: 'GB18030', label: 'GB18030 (Simplified Chinese)' },
+  { code: 'BIG5', label: 'Big5 (Traditional Chinese)' },
+  { code: 'TIS-620', label: 'TIS-620 (Thai)' },
+];
 
 const CHANGELOG_ITEMS = [
   {
@@ -669,7 +722,6 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
   const [selectedChapterUid, setSelectedChapterUid] = useState<string | null>(null);
   const [hapticsEnabled, setHapticsEnabled] = useState(true);
   const [copiedInspector, setCopiedInspector] = useState(false);
-  const [expandedLogs, setExpandedLogs] = useState<Record<string, boolean>>({});
   const [clearedJobIds, setClearedJobIds] = useState<Set<string>>(new Set());
   const [saveStates, setSaveStates] = useState<
     Record<string, { status: 'saving' | 'saved'; progress: number; etaSec: number; isOverwrite?: boolean }>
@@ -1473,60 +1525,94 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
             );
           })()}
 
-          {/* MediumFlexibleTopAppBar — Collapses smoothly on scroll with solid tonal container */}
+          {/* Pinned Top App Bar — "MKV Studio" stays fixed; only full MKV title expands when scrolled to top */}
           <div
-            className={`flex items-center justify-between gap-2 px-3.5 transition-all duration-200 ${
-              scrolled ? 'py-1.5' : 'pt-2.5 pb-3'
-            }`}
+            className="transition-colors duration-200"
             style={{
               backgroundColor: scrolled ? t.surfaceContainerLow : t.surface,
               borderBottom: scrolled ? `1px solid ${hairline}` : '1px solid transparent',
             }}
           >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <StudioLogoSvg size={scrolled ? 26 : 30} accent={t.primary} />
-              <div className="min-w-0">
-                <div
-                  className={`font-extrabold tracking-tight truncate leading-tight transition-all duration-200 ${
-                    scrolled ? 'text-[15px]' : 'text-[18px]'
-                  }`}
-                >
-                  {appName}
-                </div>
-                <div className="text-[10.5px] truncate" style={{ color: t.onSurfaceVariant }}>
-                  {hasLoadedInput ? container.fileName : 'Matroska Toolkit · ARM64 · API 37'}
+            <div className="flex items-center justify-between gap-2 px-3.5 py-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <StudioLogoSvg size={28} accent={t.primary} />
+                <div className="min-w-0">
+                  <div className="text-[16px] font-extrabold tracking-tight truncate leading-tight">
+                    {appName}
+                  </div>
+                  <div className="text-[10.5px] truncate" style={{ color: t.onSurfaceVariant }}>
+                    {!hasLoadedInput
+                      ? 'Matroska Toolkit · ARM64 · API 37'
+                      : scrolled
+                        ? container.fileName
+                        : 'Matroska Container'}
+                  </div>
                 </div>
               </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowSettingsSheet(true)}
+                  aria-label="Settings"
+                  title="Settings, Theme, Changelog & About"
+                  className="w-8 h-8 rounded-full flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
+                  style={{
+                    backgroundColor: t.surfaceContainerHigh,
+                    color: t.onSurfaceVariant,
+                    border: `1px solid ${hairline}`,
+                  }}
+                >
+                  <Settings className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowContainerPicker((v) => !v)}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[13px] text-[11.5px] font-semibold transition-transform active:scale-95 whitespace-nowrap cursor-pointer"
+                  style={{
+                    backgroundColor: t.secondaryContainer,
+                    color: t.onSecondaryContainer,
+                  }}
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  <span>Open</span>
+                </button>
+              </div>
             </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setShowSettingsSheet(true)}
-                aria-label="Settings"
-                title="Settings, Theme, Changelog & About"
-                className="w-8 h-8 rounded-full flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
+            {hasLoadedInput && (
+              <div
+                className="overflow-hidden transition-all duration-200"
                 style={{
-                  backgroundColor: t.surfaceContainerHigh,
-                  color: t.onSurfaceVariant,
-                  border: `1px solid ${hairline}`,
+                  maxHeight: scrolled ? 0 : 72,
+                  opacity: scrolled ? 0 : 1,
                 }}
               >
-                <Settings className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowContainerPicker((v) => !v)}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[13px] text-[11.5px] font-semibold transition-transform active:scale-95 whitespace-nowrap cursor-pointer"
-                style={{
-                  backgroundColor: t.secondaryContainer,
-                  color: t.onSecondaryContainer,
-                }}
-              >
-                <FolderOpen className="w-3.5 h-3.5" />
-                <span>Open</span>
-              </button>
-            </div>
+                <div className="px-3.5 pb-2 pt-0.5 text-[11.5px] font-semibold leading-snug break-all" style={{ color: t.onSurface }}>
+                  {container.fileName}
+                </div>
+              </div>
+            )}
           </div>
+          <datalist id="studio-iso-langs">
+            {ISO_LANGUAGES.map((l) => (
+              <option key={l.code} value={l.code}>
+                {l.label}
+              </option>
+            ))}
+          </datalist>
+          <datalist id="studio-bcp47-langs">
+            {BCP47_OPTIONS.map((l) => (
+              <option key={l.code} value={l.code}>
+                {l.label}
+              </option>
+            ))}
+          </datalist>
+          <datalist id="studio-sub-charsets">
+            {SUBTITLE_CHARSET_OPTIONS.map((c) => (
+              <option key={c.code} value={c.code}>
+                {c.label}
+              </option>
+            ))}
+          </datalist>
 
           {/* Integrated Inline Error Banner (replaces floating routine toasts) */}
           {inlineError && (
@@ -1630,7 +1716,11 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
                   <div className="space-y-3 py-3">
                     <div
                       className="rounded-[22px] p-5 text-center space-y-3"
-                      style={{ backgroundColor: t.surfaceContainer, border: `1px solid ${hairline}` }}
+                      style={{
+                        backgroundColor: t.surfaceContainer,
+                        backgroundImage: `linear-gradient(145deg, ${t.primary}${effectiveDark ? '24' : '16'} 0%, ${t.surfaceContainer} 65%)`,
+                        border: `1px solid ${t.primary}${effectiveDark ? '38' : '2E'}`,
+                      }}
                     >
                       <div className="flex justify-center">
                         <SoftBurstBadge bg={t.primaryContainer} size={76} spin>
@@ -1705,12 +1795,10 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
                       className="rounded-[22px] p-3.5 space-y-2.5 relative overflow-hidden"
                       style={{
                         backgroundColor: t.surfaceContainer,
-                        border: `1px solid ${coverAmbientRgb ? `rgba(${coverAmbientRgb}, 0.45)` : hairline}`,
+                        border: `1px solid ${coverAmbientRgb ? `rgba(${coverAmbientRgb}, 0.45)` : `${t.primary}${effectiveDark ? '3D' : '30'}`}`,
                         backgroundImage: coverAmbientRgb
                           ? `radial-gradient(circle at 12% 8%, rgba(${coverAmbientRgb}, ${effectiveDark ? 0.34 : 0.22}), transparent 66%)`
-                          : container.attachments.some((a) => a.contentType.startsWith('image/'))
-                            ? `radial-gradient(circle at 12% 8%, ${t.primary}${effectiveDark ? '24' : '16'}, transparent 64%)`
-                            : undefined,
+                          : `linear-gradient(145deg, ${t.primary}${effectiveDark ? '24' : '16'} 0%, ${t.surfaceContainer} 68%)`,
                       }}
                     >
                       <div className="flex items-center gap-2.5">
@@ -2178,8 +2266,8 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
                                   className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-semibold cursor-pointer"
                                   style={{ backgroundColor: t.secondaryContainer, color: t.onSecondaryContainer }}
                                 >
-                                  <Plus className="w-3 h-3" />
-                                  <span>+ Font</span>
+                                  <Type className="w-3 h-3" />
+                                  <span>Font / File</span>
                                 </button>
                               </div>
                             </div>
@@ -2692,8 +2780,8 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
                         className="flex items-center gap-1 px-2.5 py-1 rounded-[10px] text-[10px] font-bold cursor-pointer"
                         style={{ backgroundColor: t.secondaryContainer, color: t.onSecondaryContainer }}
                       >
-                        <Plus className="w-3 h-3" />
-                        <span>+ File</span>
+                        <Type className="w-3 h-3" />
+                        <span>Font / File</span>
                       </button>
                     </div>
                     {propEditAttOps.map((op) => (
@@ -2969,6 +3057,7 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
                               <div className="grid grid-cols-2 gap-1.5">
                                 <input
                                   type="text"
+                                  list="studio-iso-langs"
                                   value={edit.language}
                                   onChange={(e) => patchTrack({ language: e.target.value })}
                                   placeholder="ISO (eng)"
@@ -2981,6 +3070,7 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
                                 />
                                 <input
                                   type="text"
+                                  list="studio-bcp47-langs"
                                   value={track.languageIetf ?? ''}
                                   onChange={(e) => updateTrackById(track.id, { languageIetf: e.target.value })}
                                   placeholder="BCP 47 (en-US)"
@@ -3193,7 +3283,11 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
                     return (
                       <div
                         className="rounded-[20px] p-3 space-y-2"
-                        style={{ backgroundColor: t.surfaceContainer, border: `1px solid ${hairline}` }}
+                        style={{
+                          backgroundColor: t.surfaceContainer,
+                          backgroundImage: `linear-gradient(145deg, ${t.primary}${effectiveDark ? '22' : '14'} 0%, ${t.surfaceContainer} 68%)`,
+                          border: `1px solid ${t.primary}${effectiveDark ? '38' : '2B'}`,
+                        }}
                       >
                         <div className="flex items-center justify-between text-[11px]">
                           <span className="font-bold">Chapter Timeline</span>
@@ -3456,7 +3550,11 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
                   {/* 2x3 Media Spec Grid + Composition Bar */}
                   <div
                     className="rounded-[22px] p-3.5 space-y-2.5"
-                    style={{ backgroundColor: t.surfaceContainer, border: `1px solid ${hairline}` }}
+                    style={{
+                      backgroundColor: t.surfaceContainer,
+                      backgroundImage: `linear-gradient(145deg, ${t.primary}${effectiveDark ? '22' : '15'} 0%, ${t.surfaceContainer} 68%)`,
+                      border: `1px solid ${t.primary}${effectiveDark ? '38' : '2D'}`,
+                    }}
                   >
                     <div className="text-xs font-extrabold tracking-[-0.01em]">Container Specification</div>
                     <div className="grid grid-cols-3 gap-1.5 tabular-nums">
@@ -4021,7 +4119,11 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
                   {visibleJobs.length === 0 ? (
                     <div
                       className="rounded-[20px] p-6 text-center space-y-1.5"
-                      style={{ backgroundColor: t.surfaceContainer, border: `1px solid ${hairline}` }}
+                      style={{
+                        backgroundColor: t.surfaceContainer,
+                        backgroundImage: `linear-gradient(145deg, ${t.primary}${effectiveDark ? '20' : '14'} 0%, ${t.surfaceContainer} 68%)`,
+                        border: `1px solid ${t.primary}${effectiveDark ? '36' : '2A'}`,
+                      }}
                     >
                       <Clock className="w-5 h-5 mx-auto opacity-50" />
                       <div className="text-xs font-semibold">No Jobs Yet</div>
@@ -4037,7 +4139,6 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
                         const isSaving = saveInfo?.status === 'saving';
                         const isSaved = saveInfo?.status === 'saved';
                         const isActive = isRunning || isSaving;
-                        const logsOpen = Boolean(expandedLogs[job.id]);
 
                         const statusBadge = isRunning
                           ? { label: 'Running', bg: t.primaryContainer, fg: t.onPrimaryContainer }
@@ -4095,21 +4196,7 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
                               />
                             )}
 
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setExpandedLogs((p) => ({ ...p, [job.id]: !p[job.id] }))}
-                                className="flex items-center gap-1 px-2 py-1 rounded-full text-[9.5px] font-semibold cursor-pointer"
-                                style={{
-                                  backgroundColor: t.surfaceContainerLow,
-                                  color: t.onSurfaceVariant,
-                                  border: `1px solid ${hairline}`,
-                                }}
-                              >
-                                <Terminal className="w-3 h-3" />
-                                <span>{logsOpen ? 'Hide Logs' : 'Command & Logs'}</span>
-                              </button>
-                              <div className="flex-1" />
+                            <div className="flex items-center justify-end gap-2">
                               {isRunning ? (
                                 <button
                                   type="button"
@@ -4138,19 +4225,6 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
                                 <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: t.primary }} />
                               )}
                             </div>
-
-                            {logsOpen && (
-                              <pre
-                                className="p-2 rounded-[12px] text-[9px] font-mono overflow-x-auto"
-                                style={{
-                                  backgroundColor: t.surfaceContainerLow,
-                                  border: `1px solid ${hairline}`,
-                                  color: t.onSurfaceVariant,
-                                }}
-                              >
-                                {job.command}
-                              </pre>
-                            )}
                           </div>
                         );
                       })}
@@ -4341,6 +4415,7 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
                 {advancedSettings.matroskaV4FlagsEnabled && (
                   <input
                     type="text"
+                    list="studio-bcp47-langs"
                     value={editingTrack.languageIetf ?? ''}
                     onChange={(e) => updateTrackById(editingTrack.id, { languageIetf: e.target.value })}
                     placeholder="BCP 47 Language IETF (e.g. en-US, ja-JP)"
@@ -4412,6 +4487,7 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
                 {advancedSettings.subWebmSanitizerEnabled && editingTrack.type === 'subtitles' && (
                   <input
                     type="text"
+                    list="studio-sub-charsets"
                     value={editingTrack.subCharset ?? ''}
                     onChange={(e) => updateTrackById(editingTrack.id, { subCharset: e.target.value })}
                     placeholder="Subtitle Charset (UTF-8 / Windows-1252)"

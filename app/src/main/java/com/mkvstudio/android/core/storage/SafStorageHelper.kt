@@ -562,11 +562,14 @@ class SafStorageHelper(private val context: Context) {
             exported
         }
 
-    fun writeChaptersXml(xmlContent: String, fileName: String = "chapters_edited.xml"): File {
-        return File(stagingDir, fileName).apply { writeText(xmlContent) }
+    fun writeChaptersXml(xmlContent: String, fileName: String = "chapters_${System.currentTimeMillis()}.xml"): File {
+        stagingDir.mkdirs()
+        return File(stagingDir, fileName).apply { writeText(xmlContent, Charsets.UTF_8) }
     }
 
-    fun writeTagsXml(xmlContent: String, fileName: String = "global_tags.xml"): File {
-        return File(stagingDir, fileName).apply { writeText(xmlContent) }
-    }
+    suspend fun writeTagsXml(xmlContent: String, fileName: String = "global_tags_${System.currentTimeMillis()}.xml"): File =
+        withContext(Dispatchers.IO) {
+            stagingDir.mkdirs()
+            File(stagingDir, fileName).apply { writeText(xmlContent, Charsets.UTF_8) }
+        }
 }

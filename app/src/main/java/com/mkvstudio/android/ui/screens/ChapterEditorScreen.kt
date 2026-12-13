@@ -190,9 +190,7 @@ fun ChapterEditorScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 10.dp)
-                            .clip(CardShape20)
-                            .background(cs.surfaceContainer)
-                            .border(1.dp, cardHairlineColor(), CardShape20)
+                            .heroAccentCard(shape = CardShape20)
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -257,8 +255,8 @@ fun ChapterEditorScreen(
                         val activeChapter = state.chapters.firstOrNull { it.uid == selectedChapterUid }
                         AnimatedVisibility(
                             visible = activeChapter != null,
-                            enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
-                            exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
+                            enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(ExpressiveMotion.defaultEffects()),
+                            exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(ExpressiveMotion.fastEffects())
                         ) {
                             activeChapter?.let { ch ->
                                 val s = parseTimestampSeconds(ch.startTime)
@@ -386,93 +384,102 @@ fun ChapterEditorScreen(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Add Chapter Marker",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = cs.onSurface
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (state.advancedSettings.healthAuditAndChapterToolsEnabled) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Add Chapter Marker",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = cs.onSurface
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (state.advancedSettings.healthAuditAndChapterToolsEnabled) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(PillShape12)
+                                            .background(if (pasteDrawerOpen) cs.primaryContainer else cs.surfaceContainerHigh)
+                                            .clickable { pasteDrawerOpen = !pasteDrawerOpen }
+                                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = "Paste List",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (pasteDrawerOpen) cs.onPrimaryContainer else cs.onSurfaceVariant
+                                        )
+                                    }
+                                }
                                 Row(
                                     modifier = Modifier
                                         .clip(PillShape12)
-                                        .background(if (pasteDrawerOpen) cs.primaryContainer else cs.surfaceContainerHigh)
-                                        .clickable { pasteDrawerOpen = !pasteDrawerOpen }
-                                        .padding(horizontal = 9.dp, vertical = 6.dp),
+                                        .background(cs.secondaryContainer)
+                                        .clickable(onClick = onImportChapters)
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
+                                    Icon(StudioIcons.Upload, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(13.dp))
                                     Text(
-                                        text = "Paste List",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (pasteDrawerOpen) cs.onPrimaryContainer else cs.onSurfaceVariant
+                                        text = "XML/OGM",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = cs.onSecondaryContainer
                                     )
                                 }
                             }
-                            Row(
-                                modifier = Modifier
-                                    .clip(PillShape12)
-                                    .background(cs.secondaryContainer)
-                                    .clickable(onClick = onImportChapters)
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(StudioIcons.Upload, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(13.dp))
-                                Text(
-                                    text = "XML/OGM",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = cs.onSecondaryContainer
-                                )
-                            }
                         }
-                    }
 
-                    AnimatedVisibility(visible = pasteDrawerOpen && state.advancedSettings.healthAuditAndChapterToolsEnabled) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = pasteTimestampsDraft,
-                                onValueChange = { pasteTimestampsDraft = it },
-                                label = { Text("YouTube / Text Timestamps") },
-                                placeholder = { Text("00:00 Intro\n04:32 Main Scene\n12:15 Finale") },
-                                minLines = 3,
-                                maxLines = 6,
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(14.dp)
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    text = "Parse & Import",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = cs.onPrimary,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(cs.primary)
-                                        .clickable {
-                                            if (pasteTimestampsDraft.isNotBlank()) {
-                                                onImportTimestampsText(pasteTimestampsDraft)
-                                                pasteTimestampsDraft = ""
-                                                pasteDrawerOpen = false
+                        AnimatedVisibility(
+                            visible = pasteDrawerOpen && state.advancedSettings.healthAuditAndChapterToolsEnabled,
+                            enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(ExpressiveMotion.defaultEffects()),
+                            exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(ExpressiveMotion.fastEffects())
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(top = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = pasteTimestampsDraft,
+                                    onValueChange = { pasteTimestampsDraft = it },
+                                    label = { Text("YouTube / Text Timestamps") },
+                                    placeholder = { Text("00:00 Intro\n04:32 Main Scene\n12:15 Finale") },
+                                    minLines = 3,
+                                    maxLines = 6,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = "Parse & Import",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = cs.onPrimary,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(cs.primary)
+                                            .clickable {
+                                                if (pasteTimestampsDraft.isNotBlank()) {
+                                                    onImportTimestampsText(pasteTimestampsDraft)
+                                                    pasteTimestampsDraft = ""
+                                                    pasteDrawerOpen = false
+                                                }
                                             }
-                                        }
-                                        .padding(horizontal = 14.dp, vertical = 7.dp)
-                                )
-                                Text(
-                                    text = "Cancel",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = cs.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable { pasteDrawerOpen = false }
-                                        .padding(horizontal = 10.dp, vertical = 7.dp)
-                                )
+                                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                                    )
+                                    Text(
+                                        text = "Cancel",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = cs.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable { pasteDrawerOpen = false }
+                                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -485,13 +492,14 @@ fun ChapterEditorScreen(
                             placeholder = "Opening Scene",
                             modifier = Modifier.weight(1.7f)
                         )
-                        StudioTextField(
+                        StudioOptionPickerField(
                             value = newLang,
                             onValueChange = { newLang = it },
                             label = "Lang",
                             placeholder = "eng",
-                            monospace = true,
-                            modifier = Modifier.weight(0.7f)
+                            options = ISO_LANGUAGE_OPTIONS,
+                            sheetTitle = "Chapter Language (ISO 639-2)",
+                            modifier = Modifier.weight(0.9f)
                         )
                     }
 

@@ -1,7 +1,9 @@
 package com.mkvstudio.android.ui.theme
 
+import android.app.Activity
 import android.app.UiModeManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
@@ -21,16 +23,21 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import com.mkvstudio.android.R
 import com.mkvstudio.android.data.model.AppAccentPalette
 import com.mkvstudio.android.data.model.AppContrastLevel
@@ -83,6 +90,12 @@ object ExpressiveMotion {
     fun <T> fastEffects(): FiniteAnimationSpec<T> = spring(
         dampingRatio = Spring.DampingRatioNoBouncy,
         stiffness = 1450f
+    )
+
+    /** Critically-damped height spec for expand/collapse drawers — zero lower-border bounce or jitter. */
+    fun expandCollapse(): FiniteAnimationSpec<IntSize> = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = 520f
     )
 }
 
@@ -405,6 +418,12 @@ val ExpressiveTypography = Typography(
 val LocalHapticsEnabled = staticCompositionLocalOf { true }
 val LocalContrastLevel = staticCompositionLocalOf { AppContrastLevel.SYSTEM }
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MkvStudioTheme(
@@ -415,6 +434,7 @@ fun MkvStudioTheme(
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val systemDark = isSystemInDarkTheme()
     val useDark = when (themeMode) {
         AppThemeMode.SYSTEM -> systemDark
@@ -423,26 +443,41 @@ fun MkvStudioTheme(
     }
     val useOled = themeMode == AppThemeMode.OLED
 
-    val systemContrast = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-        runCatching {
-            val uiMode = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
-            uiMode?.contrast ?: 0f
-        }.getOrDefault(0f)
-    } else 0f
-
-    val baseScheme = when {
-        accentPalette == AppAccentPalette.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-        accentPalette == AppAccentPalette.EMERALD -> if (useDark) EmeraldDarkColors else EmeraldLightColors
-        accentPalette == AppAccentPalette.CRIMSON -> if (useDark) CrimsonDarkColors else CrimsonLightColors
-        accentPalette == AppAccentPalette.AMETHYST -> if (useDark) AmethystDarkColors else AmethystLightColors
-        else -> if (useDark) CobaltDarkColors else CobaltLightColors
+    val systemContrast = remember(context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            runCatching {
+                val uiMode = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+                uiMode?.contrast ?: 0f
+            }.getOrDefault(0f)
+        } else 0f
     }
 
-    val oledScheme = if (useOled) baseScheme.asOled() else baseScheme
-    val colorScheme = oledScheme.withContrast(contrastLevel, useDark, systemContrast)
+    val colorScheme = remember(themeMode, accentPalette, contrastLevel, useDark, useOled, systemContrast) {
+        val baseScheme = when {
+            accentPalette == AppAccentPalette.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            }
+            accentPalette == AppAccentPalette.EMERALD -> if (useDark) EmeraldDarkColors else EmeraldLightColors
+            accentPalette == AppAccentPalette.CRIMSON -> if (useDark) CrimsonDarkColors else CrimsonLightColors
+            accentPalette == AppAccentPalette.AMETHYST -> if (useDark) AmethystDarkColors else AmethystLightColors
+            else -> if (useDark) CobaltDarkColors else CobaltLightColors
+        }
+        val oledScheme = if (useOled) baseScheme.asOled() else baseScheme
+        oledScheme.withContrast(contrastLevel, useDark, systemContrast)
+    }
     val streamPalette = if (useDark) DarkStreamPalette else LightStreamPalette
+
+    // Keep system status bar & navigation bar icons dark in Light Mode and light in Dark/OLED Mode
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = view.context.findActivity()?.window
+            if (window != null) {
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.isAppearanceLightStatusBars = !useDark
+                controller.isAppearanceLightNavigationBars = !useDark
+            }
+        }
+    }
 
     CompositionLocalProvider(
         LocalStreamPalette provides streamPalette,

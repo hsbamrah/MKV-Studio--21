@@ -46,8 +46,10 @@ class MkvStudioApp : Application() {
 
   const themeKt = `package ${pkg}.ui.theme
 
+import android.app.Activity
 import android.app.UiModeManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
@@ -67,16 +69,21 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import ${pkg}.R
 import ${pkg}.data.model.AppAccentPalette
 import ${pkg}.data.model.AppContrastLevel
@@ -129,6 +136,12 @@ object ExpressiveMotion {
     fun <T> fastEffects(): FiniteAnimationSpec<T> = spring(
         dampingRatio = Spring.DampingRatioNoBouncy,
         stiffness = 1450f
+    )
+
+    /** Critically-damped height spec for expand/collapse drawers — zero lower-border bounce or jitter. */
+    fun expandCollapse(): FiniteAnimationSpec<IntSize> = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = 520f
     )
 }
 
@@ -451,6 +464,12 @@ val ExpressiveTypography = Typography(
 val LocalHapticsEnabled = staticCompositionLocalOf { true }
 val LocalContrastLevel = staticCompositionLocalOf { AppContrastLevel.SYSTEM }
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MkvStudioTheme(
@@ -461,6 +480,7 @@ fun MkvStudioTheme(
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val systemDark = isSystemInDarkTheme()
     val useDark = when (themeMode) {
         AppThemeMode.SYSTEM -> systemDark
@@ -469,26 +489,41 @@ fun MkvStudioTheme(
     }
     val useOled = themeMode == AppThemeMode.OLED
 
-    val systemContrast = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-        runCatching {
-            val uiMode = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
-            uiMode?.contrast ?: 0f
-        }.getOrDefault(0f)
-    } else 0f
-
-    val baseScheme = when {
-        accentPalette == AppAccentPalette.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-        accentPalette == AppAccentPalette.EMERALD -> if (useDark) EmeraldDarkColors else EmeraldLightColors
-        accentPalette == AppAccentPalette.CRIMSON -> if (useDark) CrimsonDarkColors else CrimsonLightColors
-        accentPalette == AppAccentPalette.AMETHYST -> if (useDark) AmethystDarkColors else AmethystLightColors
-        else -> if (useDark) CobaltDarkColors else CobaltLightColors
+    val systemContrast = remember(context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            runCatching {
+                val uiMode = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+                uiMode?.contrast ?: 0f
+            }.getOrDefault(0f)
+        } else 0f
     }
 
-    val oledScheme = if (useOled) baseScheme.asOled() else baseScheme
-    val colorScheme = oledScheme.withContrast(contrastLevel, useDark, systemContrast)
+    val colorScheme = remember(themeMode, accentPalette, contrastLevel, useDark, useOled, systemContrast) {
+        val baseScheme = when {
+            accentPalette == AppAccentPalette.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            }
+            accentPalette == AppAccentPalette.EMERALD -> if (useDark) EmeraldDarkColors else EmeraldLightColors
+            accentPalette == AppAccentPalette.CRIMSON -> if (useDark) CrimsonDarkColors else CrimsonLightColors
+            accentPalette == AppAccentPalette.AMETHYST -> if (useDark) AmethystDarkColors else AmethystLightColors
+            else -> if (useDark) CobaltDarkColors else CobaltLightColors
+        }
+        val oledScheme = if (useOled) baseScheme.asOled() else baseScheme
+        oledScheme.withContrast(contrastLevel, useDark, systemContrast)
+    }
     val streamPalette = if (useDark) DarkStreamPalette else LightStreamPalette
+
+    // Keep system status bar & navigation bar icons dark in Light Mode and light in Dark/OLED Mode
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = view.context.findActivity()?.window
+            if (window != null) {
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.isAppearanceLightStatusBars = !useDark
+                controller.isAppearanceLightNavigationBars = !useDark
+            }
+        }
+    }
 
     CompositionLocalProvider(
         LocalStreamPalette provides streamPalette,
@@ -801,6 +836,15 @@ object StudioIcons {
             "M12 17h0.01"
         )
     }
+
+    val Type: ImageVector by lazy {
+        lucideIcon(
+            "Type",
+            "M4 7V4h16v3",
+            "M9 20h6",
+            "M12 4v16"
+        )
+    }
 }
 `;
 
@@ -834,19 +878,24 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -906,8 +955,8 @@ val ChipShape10 = RoundedCornerShape(8.dp)
 val CheckBoxShape = RoundedCornerShape(6.dp)
 
 /**
- * Official Jetpack Compose Material 3 Expressive 1.5 MaterialShapes (RoundedPolygon)
- * powering shape-coded stream badges, completion medallions, and empty-state halos.
+ * Official Jetpack Compose Material 3 Expressive 1.5 MaterialShapes (RoundedPolygon).
+ * Material3's toShape() is @Composable and internally remembers its Shape instance.
  */
 val ExpressiveCloverShape: Shape
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -933,6 +982,36 @@ val ExpressiveArchShape: Shape
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Composable
     get() = MaterialShapes.Arch.toShape()
+
+/**
+ * Subtle tonal accent background wash for Hero cards (solid M3E tonal surface, zero blur).
+ */
+@Composable
+fun Modifier.heroAccentCard(
+    shape: Shape = CardShape24,
+    accentColor: Color = MaterialTheme.colorScheme.primary
+): Modifier {
+    val cs = MaterialTheme.colorScheme
+    val sp = LocalStreamPalette.current
+    val topAlpha = if (sp.isDark) 0.16f else 0.11f
+    val midAlpha = if (sp.isDark) 0.07f else 0.04f
+    val borderAlpha = if (sp.isDark) 0.28f else 0.22f
+    return this
+        .clip(shape)
+        .background(cs.surfaceContainer)
+        .background(
+            Brush.linearGradient(
+                colors = listOf(
+                    accentColor.copy(alpha = topAlpha),
+                    cs.primaryContainer.copy(alpha = midAlpha),
+                    Color.Transparent
+                ),
+                start = Offset(0f, 0f),
+                end = Offset(720f, 520f)
+            )
+        )
+        .border(1.dp, accentColor.copy(alpha = borderAlpha), shape)
+}
 
 /**
  * Android 17 Expressive semantic haptic vocabulary synchronized with spring detents.
@@ -1223,6 +1302,7 @@ fun ExpressiveSoftBurstBadge(
         deg
     } else 0f
 
+    val softBurstShape = ExpressiveSoftBurstShape
     Box(
         modifier = modifier.size(size),
         contentAlignment = Alignment.Center
@@ -1230,8 +1310,11 @@ fun ExpressiveSoftBurstBadge(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .rotate(rotation)
-                .clip(ExpressiveSoftBurstShape)
+                .graphicsLayer {
+                    rotationZ = rotation
+                    shape = softBurstShape
+                    clip = true
+                }
                 .background(containerColor)
         )
         content(contentColor)
@@ -1858,8 +1941,8 @@ fun StudioAccordionCard(
         }
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically(ExpressiveMotion.defaultSpatial()) + fadeIn(ExpressiveMotion.defaultEffects()),
-            exit = shrinkVertically(ExpressiveMotion.defaultSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
+            enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(tween(150)),
+            exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(tween(110))
         ) {
             Column(
                 modifier = Modifier
@@ -2380,13 +2463,462 @@ fun OverwriteOriginalRow(
         )
     }
 }
+
+@Immutable
+data class StudioPickerOption(
+    val value: String,
+    val label: String,
+    val hint: String = ""
+)
+
+val ISO_LANGUAGE_OPTIONS = listOf(
+    StudioPickerOption("eng", "English", "ISO 639-2"),
+    StudioPickerOption("jpn", "Japanese", "ISO 639-2"),
+    StudioPickerOption("hin", "Hindi", "ISO 639-2"),
+    StudioPickerOption("tam", "Tamil", "ISO 639-2"),
+    StudioPickerOption("tel", "Telugu", "ISO 639-2"),
+    StudioPickerOption("mal", "Malayalam", "ISO 639-2"),
+    StudioPickerOption("kan", "Kannada", "ISO 639-2"),
+    StudioPickerOption("ben", "Bengali", "ISO 639-2"),
+    StudioPickerOption("mar", "Marathi", "ISO 639-2"),
+    StudioPickerOption("guj", "Gujarati", "ISO 639-2"),
+    StudioPickerOption("pan", "Punjabi", "ISO 639-2"),
+    StudioPickerOption("urd", "Urdu", "ISO 639-2"),
+    StudioPickerOption("spa", "Spanish", "ISO 639-2"),
+    StudioPickerOption("fre", "French", "ISO 639-2"),
+    StudioPickerOption("ger", "German", "ISO 639-2"),
+    StudioPickerOption("ita", "Italian", "ISO 639-2"),
+    StudioPickerOption("por", "Portuguese", "ISO 639-2"),
+    StudioPickerOption("rus", "Russian", "ISO 639-2"),
+    StudioPickerOption("chi", "Chinese", "ISO 639-2"),
+    StudioPickerOption("kor", "Korean", "ISO 639-2"),
+    StudioPickerOption("ara", "Arabic", "ISO 639-2"),
+    StudioPickerOption("tur", "Turkish", "ISO 639-2"),
+    StudioPickerOption("pol", "Polish", "ISO 639-2"),
+    StudioPickerOption("dut", "Dutch", "ISO 639-2"),
+    StudioPickerOption("swe", "Swedish", "ISO 639-2"),
+    StudioPickerOption("nor", "Norwegian", "ISO 639-2"),
+    StudioPickerOption("dan", "Danish", "ISO 639-2"),
+    StudioPickerOption("fin", "Finnish", "ISO 639-2"),
+    StudioPickerOption("vie", "Vietnamese", "ISO 639-2"),
+    StudioPickerOption("tha", "Thai", "ISO 639-2"),
+    StudioPickerOption("ind", "Indonesian", "ISO 639-2"),
+    StudioPickerOption("may", "Malay", "ISO 639-2"),
+    StudioPickerOption("ukr", "Ukrainian", "ISO 639-2"),
+    StudioPickerOption("ces", "Czech", "ISO 639-2"),
+    StudioPickerOption("slk", "Slovak", "ISO 639-2"),
+    StudioPickerOption("hun", "Hungarian", "ISO 639-2"),
+    StudioPickerOption("ron", "Romanian", "ISO 639-2"),
+    StudioPickerOption("bul", "Bulgarian", "ISO 639-2"),
+    StudioPickerOption("hrv", "Croatian", "ISO 639-2"),
+    StudioPickerOption("srp", "Serbian", "ISO 639-2"),
+    StudioPickerOption("gre", "Greek", "ISO 639-2"),
+    StudioPickerOption("heb", "Hebrew", "ISO 639-2"),
+    StudioPickerOption("per", "Persian", "ISO 639-2"),
+    StudioPickerOption("fil", "Filipino", "ISO 639-2"),
+    StudioPickerOption("und", "Undetermined", "Default"),
+    StudioPickerOption("zxx", "No Linguistic Content", "Silent / SFX")
+)
+
+val BCP47_LANGUAGE_OPTIONS = listOf(
+    StudioPickerOption("en", "English", "Generic"),
+    StudioPickerOption("en-US", "English (United States)", "US"),
+    StudioPickerOption("en-GB", "English (United Kingdom)", "UK"),
+    StudioPickerOption("ja", "Japanese", "Generic"),
+    StudioPickerOption("ja-JP", "Japanese (Japan)", "JP"),
+    StudioPickerOption("hi", "Hindi", "Generic"),
+    StudioPickerOption("hi-IN", "Hindi (India)", "IN"),
+    StudioPickerOption("ta", "Tamil", "Generic"),
+    StudioPickerOption("ta-IN", "Tamil (India)", "IN"),
+    StudioPickerOption("te", "Telugu", "Generic"),
+    StudioPickerOption("te-IN", "Telugu (India)", "IN"),
+    StudioPickerOption("ml-IN", "Malayalam (India)", "IN"),
+    StudioPickerOption("kn-IN", "Kannada (India)", "IN"),
+    StudioPickerOption("bn-IN", "Bengali (India)", "IN"),
+    StudioPickerOption("mr-IN", "Marathi (India)", "IN"),
+    StudioPickerOption("ur-PK", "Urdu (Pakistan)", "PK"),
+    StudioPickerOption("es", "Spanish", "Generic"),
+    StudioPickerOption("es-ES", "Spanish (Spain)", "ES"),
+    StudioPickerOption("es-419", "Spanish (Latin America)", "419"),
+    StudioPickerOption("fr", "French", "Generic"),
+    StudioPickerOption("fr-FR", "French (France)", "FR"),
+    StudioPickerOption("fr-CA", "French (Canada)", "CA"),
+    StudioPickerOption("de", "German", "Generic"),
+    StudioPickerOption("de-DE", "German (Germany)", "DE"),
+    StudioPickerOption("it", "Italian", "Generic"),
+    StudioPickerOption("it-IT", "Italian (Italy)", "IT"),
+    StudioPickerOption("pt", "Portuguese", "Generic"),
+    StudioPickerOption("pt-BR", "Portuguese (Brazil)", "BR"),
+    StudioPickerOption("pt-PT", "Portuguese (Portugal)", "PT"),
+    StudioPickerOption("ru", "Russian", "RU"),
+    StudioPickerOption("zh-Hans", "Chinese (Simplified)", "Hans"),
+    StudioPickerOption("zh-Hant", "Chinese (Traditional)", "Hant"),
+    StudioPickerOption("zh-CN", "Chinese (Mainland China)", "CN"),
+    StudioPickerOption("zh-TW", "Chinese (Taiwan)", "TW"),
+    StudioPickerOption("ko", "Korean", "Generic"),
+    StudioPickerOption("ko-KR", "Korean (South Korea)", "KR"),
+    StudioPickerOption("ar", "Arabic", "AR"),
+    StudioPickerOption("tr", "Turkish", "TR"),
+    StudioPickerOption("pl", "Polish", "PL"),
+    StudioPickerOption("nl", "Dutch", "NL"),
+    StudioPickerOption("sv", "Swedish", "SV"),
+    StudioPickerOption("vi", "Vietnamese", "VI"),
+    StudioPickerOption("th", "Thai", "TH"),
+    StudioPickerOption("id", "Indonesian", "ID"),
+    StudioPickerOption("uk", "Ukrainian", "UK"),
+    StudioPickerOption("und", "Undetermined", "Fallback")
+)
+
+val SUBTITLE_CHARSET_OPTIONS = listOf(
+    StudioPickerOption("UTF-8", "Unicode UTF-8", "Recommended"),
+    StudioPickerOption("UTF-16LE", "Unicode UTF-16 Little Endian", "Unicode"),
+    StudioPickerOption("UTF-16BE", "Unicode UTF-16 Big Endian", "Unicode"),
+    StudioPickerOption("Windows-1252", "Western European (CP1252)", "EN / FR / DE / ES"),
+    StudioPickerOption("ISO-8859-1", "Latin-1 Western European", "Western"),
+    StudioPickerOption("ISO-8859-15", "Latin-9 Western European", "Euro"),
+    StudioPickerOption("Windows-1250", "Central European (CP1250)", "PL / CS / HU"),
+    StudioPickerOption("ISO-8859-2", "Latin-2 Central European", "Central EU"),
+    StudioPickerOption("Windows-1251", "Cyrillic (CP1251)", "RU / UK / BG"),
+    StudioPickerOption("KOI8-R", "Cyrillic KOI8-R", "Russian"),
+    StudioPickerOption("Windows-1253", "Greek (CP1253)", "Greek"),
+    StudioPickerOption("Windows-1254", "Turkish (CP1254)", "Turkish"),
+    StudioPickerOption("Windows-1255", "Hebrew (CP1255)", "Hebrew"),
+    StudioPickerOption("Windows-1256", "Arabic (CP1256)", "Arabic"),
+    StudioPickerOption("Windows-1257", "Baltic (CP1257)", "Baltic"),
+    StudioPickerOption("Windows-1258", "Vietnamese (CP1258)", "Vietnamese"),
+    StudioPickerOption("Shift_JIS", "Japanese Shift-JIS", "Japanese"),
+    StudioPickerOption("EUC-JP", "Japanese EUC-JP", "Japanese"),
+    StudioPickerOption("EUC-KR", "Korean EUC-KR", "Korean"),
+    StudioPickerOption("GB18030", "Chinese GB18030", "Simplified"),
+    StudioPickerOption("GBK", "Chinese GBK", "Simplified"),
+    StudioPickerOption("Big5", "Chinese Big5", "Traditional"),
+    StudioPickerOption("TIS-620", "Thai TIS-620", "Thai"),
+    StudioPickerOption("ASCII", "US-ASCII", "Basic Latin")
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun StudioOptionPickerField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    placeholder: String,
+    options: List<StudioPickerOption>,
+    sheetTitle: String = label,
+    allowClear: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+    val fireHaptic = rememberStudioHaptic()
+    var sheetOpen by remember { mutableStateOf(false) }
+
+    val matchedOption = remember(value, options) {
+        options.firstOrNull { it.value.equals(value.trim(), ignoreCase = true) }
+    }
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = cs.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(cs.surfaceContainerLow)
+                .border(1.dp, cardHairlineColor(), RoundedCornerShape(12.dp))
+                .clickable {
+                    fireHaptic(StudioHaptic.TICK)
+                    sheetOpen = true
+                }
+                .padding(horizontal = 11.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (value.isNotBlank()) {
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontFamily = StudioMonoFont,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = cs.onSurface,
+                    maxLines = 1
+                )
+                if (matchedOption != null) {
+                    Text(
+                        text = "· \${matchedOption.label}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            } else {
+                Text(
+                    text = placeholder,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = StudioMonoFont),
+                    color = cs.onSurfaceVariant.copy(alpha = 0.65f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Icon(
+                imageVector = StudioIcons.ChevronDown,
+                contentDescription = "Choose $label",
+                tint = cs.onSurfaceVariant,
+                modifier = Modifier.size(14.dp)
+            )
+        }
+    }
+
+    if (sheetOpen) {
+        var query by remember { mutableStateOf("") }
+        val trimmedQuery = query.trim()
+        val filtered = remember(trimmedQuery, options) {
+            if (trimmedQuery.isEmpty()) options
+            else options.filter { opt ->
+                opt.value.contains(trimmedQuery, ignoreCase = true) ||
+                    opt.label.contains(trimmedQuery, ignoreCase = true) ||
+                    opt.hint.contains(trimmedQuery, ignoreCase = true)
+            }
+        }
+        val exactMatch = remember(trimmedQuery, options) {
+            options.any { it.value.equals(trimmedQuery, ignoreCase = true) }
+        }
+
+        ModalBottomSheet(
+            onDismissRequest = { sheetOpen = false },
+            containerColor = cs.surfaceContainerLow,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = {
+                BottomSheetDefaults.DragHandle(color = cs.onSurfaceVariant.copy(alpha = 0.35f))
+            }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.76f)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = sheetTitle,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = cs.onSurface
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (allowClear && value.isNotBlank()) {
+                            Text(
+                                text = "Clear",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = cs.error,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(cs.errorContainer.copy(alpha = 0.7f))
+                                    .clickable {
+                                        fireHaptic(StudioHaptic.TICK)
+                                        onValueChange("")
+                                        sheetOpen = false
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(cs.surfaceContainerHigh)
+                                .clickable { sheetOpen = false },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(StudioIcons.Close, "Close", tint = cs.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                }
+
+                // Search or custom code box
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(cs.surfaceContainer)
+                        .border(1.dp, cardHairlineColor(), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(StudioIcons.Search, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (query.isEmpty()) {
+                            Text(
+                                text = "Search supported options or type custom code...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant.copy(alpha = 0.7f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = cs.onSurface),
+                            cursorBrush = SolidColor(cs.primary),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (query.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(cs.surfaceContainerHigh)
+                                .clickable { query = "" },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(StudioIcons.Close, "Clear search", tint = cs.onSurfaceVariant, modifier = Modifier.size(11.dp))
+                        }
+                    }
+                }
+
+                if (trimmedQuery.isNotEmpty() && !exactMatch) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(cs.primaryContainer.copy(alpha = 0.65f))
+                            .border(1.dp, cs.primary.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                            .clickable {
+                                fireHaptic(StudioHaptic.CONFIRM)
+                                onValueChange(trimmedQuery)
+                                sheetOpen = false
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Use custom value",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.onPrimaryContainer.copy(alpha = 0.8f)
+                            )
+                            Text(
+                                text = trimmedQuery,
+                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = StudioMonoFont),
+                                color = cs.onPrimaryContainer
+                            )
+                        }
+                        Icon(StudioIcons.Check, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(16.dp))
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp)
+                ) {
+                    items(filtered, key = { it.value }) { opt ->
+                        val selected = value.trim().equals(opt.value, ignoreCase = true)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (selected) cs.secondaryContainer else cs.surfaceContainer)
+                                .border(
+                                    1.dp,
+                                    if (selected) cs.primary.copy(alpha = 0.35f) else cardHairlineColor(),
+                                    RoundedCornerShape(14.dp)
+                                )
+                                .clickable {
+                                    fireHaptic(StudioHaptic.CONFIRM)
+                                    onValueChange(opt.value)
+                                    sheetOpen = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (selected) cs.primary else cs.surfaceContainerHigh)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = opt.value,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFamily = StudioMonoFont,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = if (selected) cs.onPrimary else cs.onSurface
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = opt.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) cs.onSecondaryContainer else cs.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (opt.hint.isNotBlank()) {
+                                    Text(
+                                        text = opt.hint,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) cs.onSecondaryContainer.copy(alpha = 0.78f) else cs.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            if (selected) {
+                                Icon(
+                                    imageVector = StudioIcons.Check,
+                                    contentDescription = "Selected",
+                                    tint = cs.onSecondaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 `;
 
   const mainActivityKt = `package ${pkg}
 
+import android.Manifest
 import android.app.Activity
 import android.content.ClipDescription
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -2402,15 +2934,17 @@ import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -2438,13 +2972,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ${pkg}.data.model.AdvancedMkvSettings
 import ${pkg}.data.model.AppAccentPalette
@@ -2462,6 +2997,7 @@ import ${pkg}.viewmodel.MkvStudioUiState
 import ${pkg}.viewmodel.MkvStudioViewModel
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
 enum class StudioDestination(val label: String) {
     MUX("Mux"),
@@ -2648,7 +3184,6 @@ class MainActivity : ComponentActivity() {
     ExperimentalMaterial3Api::class,
     ExperimentalMaterial3ExpressiveApi::class,
     ExperimentalLayoutApi::class,
-    ExperimentalSharedTransitionApi::class,
     ExperimentalFoundationApi::class
 )
 @Composable
@@ -2667,6 +3202,7 @@ fun MkvStudioRoot(
     var pendingExportPath by remember { mutableStateOf<String?>(null) }
     var pendingReplaceAttachmentId by remember { mutableStateOf<Int?>(null) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var showAllFilesPermissionDialog by remember { mutableStateOf(false) }
     var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
     var isDragTargetActive by remember { mutableStateOf(false) }
 
@@ -2707,6 +3243,31 @@ fun MkvStudioRoot(
                         context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
                     }
                 }
+            }
+        }
+    }
+
+    // First-run permission onboarding: request Notifications (API 33+) and All Files Access (API 30+)
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !state.hasAllFilesAccess) {
+            showAllFilesPermissionDialog = true
+        } else {
+            vm.markInitialPermissionsPrompted()
+        }
+    }
+
+    LaunchedEffect(state.initialPermissionsPrompted) {
+        if (!state.initialPermissionsPrompted) {
+            delay(450L)
+            val needsNotifications = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            val needsAllFiles = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !state.hasAllFilesAccess
+            when {
+                needsNotifications -> notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                needsAllFiles -> showAllFilesPermissionDialog = true
+                else -> vm.markInitialPermissionsPrompted()
             }
         }
     }
@@ -2844,7 +3405,22 @@ fun MkvStudioRoot(
     val showTabletInspectorPane = windowWidthSizeClass == WindowWidthSizeClass.Expanded &&
         state.activeFilePath != null &&
         currentTab != StudioDestination.INSPECT
-    val topBarScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+
+    val isScrolledDown by remember(currentTab, editSubTab) {
+        derivedStateOf {
+            when (currentTab) {
+                StudioDestination.MUX -> muxListState.firstVisibleItemIndex > 0 || muxListState.firstVisibleItemScrollOffset > 28
+                StudioDestination.EXTRACT -> extractListState.firstVisibleItemIndex > 0 || extractListState.firstVisibleItemScrollOffset > 28
+                StudioDestination.EDIT -> if (editSubTab == EditSubTab.HEADERS) {
+                    headersListState.firstVisibleItemIndex > 0 || headersListState.firstVisibleItemScrollOffset > 28
+                } else {
+                    chaptersListState.firstVisibleItemIndex > 0 || chaptersListState.firstVisibleItemScrollOffset > 28
+                }
+                StudioDestination.INSPECT -> inspectScrollState.value > 28
+                StudioDestination.JOBS -> jobsListState.firstVisibleItemIndex > 0 || jobsListState.firstVisibleItemScrollOffset > 28
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -2867,30 +3443,36 @@ fun MkvStudioRoot(
             )
     ) {
         Scaffold(
-            modifier = Modifier
-                .fillMaxSize()
-                .nestedScroll(topBarScrollBehavior.nestedScrollConnection),
+            modifier = Modifier.fillMaxSize(),
             containerColor = cs.surface,
             topBar = {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    MediumFlexibleTopAppBar(
+                    // Pinned TopAppBar: "MKV Studio" NEVER shifts vertically when scrolling up;
+                    // only the full MKV filename strip expands smoothly beneath it at the top of a page.
+                    TopAppBar(
                         title = {
-                            Text(
-                                text = "${config.appName}",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        subtitle = {
-                            Text(
-                                text = if (state.activeFilePath != null) {
-                                    state.activeFileName
-                                } else {
-                                    "Matroska Toolkit · ARM64 · API 37"
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Column {
+                                Text(
+                                    text = "${config.appName}",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (state.activeFilePath == null || isScrolledDown) {
+                                    Text(
+                                        text = if (state.activeFilePath != null) {
+                                            state.activeFileName
+                                        } else {
+                                            "Matroska Toolkit · ARM64"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         },
                         navigationIcon = {
                             Box(modifier = Modifier.padding(start = 12.dp, end = 6.dp)) {
@@ -2949,13 +3531,32 @@ fun MkvStudioRoot(
                             }
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = cs.surface,
-                            scrolledContainerColor = cs.surfaceContainerLow,
-                            titleContentColor = cs.onSurface,
-                            subtitleContentColor = cs.onSurfaceVariant
-                        ),
-                        scrollBehavior = topBarScrollBehavior
+                            containerColor = if (isScrolledDown) cs.surfaceContainerLow else cs.surface,
+                            titleContentColor = cs.onSurface
+                        )
                     )
+
+                    // Scroll-responsive full MKV title strip: expands cleanly ONLY when scrolled up at top
+                    AnimatedVisibility(
+                        visible = state.activeFilePath != null && !isScrolledDown,
+                        enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(tween(150)),
+                        exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(tween(110))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(cs.surface)
+                                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                        ) {
+                            Text(
+                                text = state.activeFileName,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = cs.onSurfaceVariant,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
 
                     // Material 3 Expressive 1.5 Wavy Import Progress + ContainedLoadingIndicator
                     if (state.isLoadingFile) {
@@ -2994,8 +3595,8 @@ fun MkvStudioRoot(
                     // Integrated Inline Error & Low-Battery Alert Banners (zero pop-up toasts!)
                     AnimatedVisibility(
                         visible = !state.errorMessage.isNullOrBlank(),
-                        enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
-                        exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
+                        enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(tween(140)),
+                        exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(tween(110))
                     ) {
                         state.errorMessage?.let { errText ->
                             Row(
@@ -3043,8 +3644,8 @@ fun MkvStudioRoot(
 
                     AnimatedVisibility(
                         visible = !state.lowBatteryWarning.isNullOrBlank(),
-                        enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
-                        exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
+                        enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(tween(140)),
+                        exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(tween(110))
                     ) {
                         state.lowBatteryWarning?.let { warnText ->
                             Row(
@@ -3107,14 +3708,14 @@ fun MkvStudioRoot(
                         }
                     }
 
-                    if (topBarScrollBehavior.state.collapsedFraction > 0.05f) {
+                    if (isScrolledDown) {
                         HorizontalDivider(color = cardHairlineColor(), thickness = 1.dp)
                     }
                 }
             },
             bottomBar = {
                 if (!useNavigationRail && !imeVisible) {
-                    // Compact Phone: Crisp Solid Tonal Detached Floating Pill Navigation Dock (zero glass blur)
+                    // Compact Phone: GPU-accelerated Detached Floating Pill Navigation Dock (zero layout thrash on fast taps)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -3135,26 +3736,31 @@ fun MkvStudioRoot(
                         ) {
                             StudioDestination.entries.forEach { dest ->
                                 val active = currentTab == dest
-                                val pillBg by animateColorAsState(
-                                    targetValue = if (active) cs.secondaryContainer else Color.Transparent,
-                                    animationSpec = ExpressiveMotion.defaultEffects(),
-                                    label = "NavPillBg"
+                                val indicatorProgress by animateFloatAsState(
+                                    targetValue = if (active) 1f else 0f,
+                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 680f),
+                                    label = "NavIndicator"
+                                )
+                                val iconScale by animateFloatAsState(
+                                    targetValue = if (active) 1.06f else 0.96f,
+                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 680f),
+                                    label = "NavIconScale"
                                 )
                                 val iconTint by animateColorAsState(
                                     targetValue = if (active) cs.onSecondaryContainer else cs.onSurfaceVariant,
-                                    animationSpec = ExpressiveMotion.defaultEffects(),
+                                    animationSpec = tween(150),
                                     label = "NavIconTint"
                                 )
-                                val pillWidth by animateDpAsState(
-                                    targetValue = if (active) 56.dp else 44.dp,
-                                    animationSpec = ExpressiveMotion.fastSpatial(),
-                                    label = "NavPillWidth"
+                                val labelColor by animateColorAsState(
+                                    targetValue = if (active) cs.onSurface else cs.onSurfaceVariant,
+                                    animationSpec = tween(150),
+                                    label = "NavLabelColor"
                                 )
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(22.dp))
-                                        .expressivePressClickable(pressedScale = 0.93f) {
+                                        .expressivePressClickable(pressedScale = 0.94f) {
                                             if (currentTab != dest) {
                                                 fireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
                                                 currentTab = dest
@@ -3166,17 +3772,31 @@ fun MkvStudioRoot(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .width(pillWidth)
-                                            .height(30.dp)
-                                            .clip(CircleShape)
-                                            .background(pillBg),
+                                            .width(56.dp)
+                                            .height(30.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .graphicsLayer {
+                                                    scaleX = 0.60f + (0.40f * indicatorProgress)
+                                                    alpha = indicatorProgress
+                                                    shape = CircleShape
+                                                    clip = true
+                                                }
+                                                .background(cs.secondaryContainer)
+                                        )
                                         Icon(
                                             imageVector = destinationIcon(dest),
                                             contentDescription = dest.label,
                                             tint = iconTint,
-                                            modifier = Modifier.size(18.dp)
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .graphicsLayer {
+                                                    scaleX = iconScale
+                                                    scaleY = iconScale
+                                                }
                                         )
                                         if (dest == StudioDestination.JOBS && runningJobs > 0) {
                                             Box(
@@ -3201,7 +3821,7 @@ fun MkvStudioRoot(
                                         text = dest.label,
                                         fontSize = 10.sp,
                                         fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
-                                        color = if (active) cs.onSurface else cs.onSurfaceVariant,
+                                        color = labelColor,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -3283,24 +3903,29 @@ fun MkvStudioRoot(
                     VerticalDivider(color = cardHairlineColor(), thickness = 1.dp)
                 }
 
-                // Primary Workspace Pane with Predictive Back Choreography & SharedTransitionLayout
+                // Primary Workspace Pane with Predictive Back Choreography & crisp directional tab switching
                 Box(
                     modifier = Modifier
                         .weight(if (showTabletInspectorPane) 1.35f else 1f)
                         .fillMaxHeight()
-                        .scale(1f - (predictiveBackProgress * 0.04f))
-                        .offset(x = (predictiveBackProgress * 18f).dp)
+                        .graphicsLayer {
+                            val s = 1f - (predictiveBackProgress * 0.04f)
+                            scaleX = s
+                            scaleY = s
+                            translationX = predictiveBackProgress * 18.dp.toPx()
+                        }
                 ) {
-                    SharedTransitionLayout {
-                        AnimatedContent(
-                            targetState = currentTab,
-                            transitionSpec = {
-                                (fadeIn(ExpressiveMotion.defaultEffects()) +
-                                    slideInVertically(ExpressiveMotion.fastSpatial()) { it / 32 }) togetherWith
-                                    fadeOut(ExpressiveMotion.fastEffects())
-                            },
-                            label = "ExpressiveTabSwitch"
-                        ) { tab ->
+                    AnimatedContent(
+                        targetState = currentTab,
+                        transitionSpec = {
+                            val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                            (fadeIn(animationSpec = tween(160, easing = FastOutSlowInEasing)) +
+                                slideInHorizontally(animationSpec = tween(175, easing = FastOutSlowInEasing)) { w -> dir * (w / 24) })
+                                .togetherWith(fadeOut(animationSpec = tween(95, easing = FastOutSlowInEasing)))
+                                .using(SizeTransform(clip = false))
+                        },
+                        label = "ExpressiveTabSwitch"
+                    ) { tab ->
                             when (tab) {
                                 StudioDestination.MUX -> MultiplexerScreen(
                                     state = state,
@@ -3468,7 +4093,6 @@ fun MkvStudioRoot(
                                 )
                             }
                         }
-                    }
                 }
 
                 // Expanded Tablet Two-Pane Detail: Live Container Inspector alongside active editor
@@ -3537,6 +4161,54 @@ fun MkvStudioRoot(
                 }
             }
         }
+    }
+
+    // First-run Direct Storage Access (All Files) prompt dialog
+    if (showAllFilesPermissionDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showAllFilesPermissionDialog = false
+                vm.markInitialPermissionsPrompted()
+            },
+            containerColor = cs.surfaceContainerHigh,
+            shape = CardShape24,
+            title = {
+                Text(
+                    text = "Allow All Files Access",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = cs.onSurface
+                )
+            },
+            text = {
+                Text(
+                    text = "Enable Direct Storage Access so MKV Studio can edit headers, chapters, cover art, and XML tags directly in-place without copying entire video files.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showAllFilesPermissionDialog = false
+                        vm.markInitialPermissionsPrompted()
+                        openAllFilesAccessSettings()
+                    },
+                    shape = CircleShape
+                ) {
+                    Text("Grant Access")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showAllFilesPermissionDialog = false
+                        vm.markInitialPermissionsPrompted()
+                    }
+                ) {
+                    Text("Not Now")
+                }
+            }
+        )
     }
 
     // Settings Bottom Sheet (Appearance + Contrast + Storage & Guard + Advanced MKVToolNix Settings + Changelog + About)
@@ -4285,13 +4957,7 @@ fun MultiplexerScreen(
     }
 
     val coverAmbient = rememberCoverAmbientColor(state.coverPreviewPath)
-    val hasEmbeddedImage = remember(state.attachments) {
-        state.attachments.any {
-            it.contentType.startsWith("image/", ignoreCase = true) ||
-                it.fileName.startsWith("cover.", ignoreCase = true)
-        }
-    }
-    val heroAmbientTint = coverAmbient ?: if (hasEmbeddedImage) cs.primary else null
+    val heroAccentColor = coverAmbient ?: cs.primary
     val videoBytes = remember(state.tracks) { state.tracks.filter { it.type == "video" }.sumOf { it.sizeBytes ?: 0L } }
     val audioBytes = remember(state.tracks) { state.tracks.filter { it.type == "audio" }.sumOf { it.sizeBytes ?: 0L } }
     val subBytes = remember(state.tracks) { state.tracks.filter { it.type == "subtitles" }.sumOf { it.sizeBytes ?: 0L } }
@@ -4309,32 +4975,12 @@ fun MultiplexerScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
-            // 1. Expressive Media Summary Hero Card with Cover-Art Ambient Glow & Composition Bar
+            // 1. Expressive Media Summary Hero Card with Subtle Tonal Accent Wash & Composition Bar
             item(key = "media_summary_strip") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(CardShape24)
-                        .background(cs.surfaceContainer)
-                        .then(
-                            if (heroAmbientTint != null) {
-                                Modifier.background(
-                                    Brush.radialGradient(
-                                        colors = listOf(
-                                            heroAmbientTint.copy(alpha = if (sp.isDark) 0.24f else 0.15f),
-                                            Color.Transparent
-                                        ),
-                                        center = Offset(110f, 95f),
-                                        radius = 620f
-                                    )
-                                )
-                            } else Modifier
-                        )
-                        .border(
-                            1.dp,
-                            heroAmbientTint?.copy(alpha = 0.34f) ?: cardHairlineColor(),
-                            CardShape24
-                        )
+                        .heroAccentCard(shape = CardShape24, accentColor = heroAccentColor)
                         .padding(14.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -4402,101 +5048,105 @@ fun MultiplexerScreen(
                             attachmentBytes = attBytes
                         )
 
-                        // Compact inline Overwrite + Title/Filename toggle row
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                        // Unspaced wrapper prevents phantom lower-border spacing jump when Title & File closes
+                        Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(PillShape12)
-                                    .background(
-                                        if (effectiveOverwrite) cs.primaryContainer.copy(alpha = 0.55f)
-                                        else cs.surfaceContainerLow
-                                    )
-                                    .border(
-                                        1.dp,
-                                        if (effectiveOverwrite) cs.primary.copy(alpha = 0.4f) else cardHairlineColor(),
-                                        PillShape12
-                                    )
-                                    .clickable(enabled = canOverwrite) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onToggleOverwriteOriginal(!state.overwriteOriginal)
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp)
-                            ) {
-                                ExpressiveCheckBox(
-                                    checked = effectiveOverwrite,
-                                    onCheckedChange = { if (canOverwrite) onToggleOverwriteOriginal(it) }
-                                )
-                                Text(
-                                    text = when {
-                                        isSplitActive -> "Overwrite off (split)"
-                                        !state.isMatroskaContainer -> "Remux to new MKV"
-                                        effectiveOverwrite -> "Overwrite original MKV"
-                                        else -> "Save as new MKV"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (effectiveOverwrite) cs.onPrimaryContainer else cs.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .clip(PillShape12)
-                                    .background(if (titleDrawerOpen) cs.secondaryContainer else cs.surfaceContainerHigh)
-                                    .border(1.dp, cardHairlineColor(), PillShape12)
-                                    .clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        titleDrawerOpen = !titleDrawerOpen
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = "Title & File",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (titleDrawerOpen) cs.onSecondaryContainer else cs.onSurfaceVariant
-                                )
-                                Icon(
-                                    imageVector = StudioIcons.ChevronDown,
-                                    contentDescription = null,
-                                    tint = if (titleDrawerOpen) cs.onSecondaryContainer else cs.onSurfaceVariant,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            }
-                        }
-
-                        AnimatedVisibility(
-                            visible = titleDrawerOpen,
-                            enter = expandVertically(ExpressiveMotion.defaultSpatial()) + fadeIn(ExpressiveMotion.defaultEffects()),
-                            exit = shrinkVertically(ExpressiveMotion.defaultSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
-                        ) {
-                            Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                StudioTextField(
-                                    value = state.segmentTitle,
-                                    onValueChange = onSegmentTitleChange,
-                                    label = "Segment Title",
-                                    placeholder = "Movie or Episode Title"
-                                )
-                                if (!effectiveOverwrite) {
-                                    StudioTextField(
-                                        value = state.outputFileName,
-                                        onValueChange = onOutputFileNameChange,
-                                        label = "Output Filename (.mkv)",
-                                        placeholder = "output_muxed.mkv",
-                                        monospace = true
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(PillShape12)
+                                        .background(
+                                            if (effectiveOverwrite) cs.primaryContainer.copy(alpha = 0.55f)
+                                            else cs.surfaceContainerLow
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (effectiveOverwrite) cs.primary.copy(alpha = 0.4f) else cardHairlineColor(),
+                                            PillShape12
+                                        )
+                                        .clickable(enabled = canOverwrite) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onToggleOverwriteOriginal(!state.overwriteOriginal)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    ExpressiveCheckBox(
+                                        checked = effectiveOverwrite,
+                                        onCheckedChange = { if (canOverwrite) onToggleOverwriteOriginal(it) }
                                     )
+                                    Text(
+                                        text = when {
+                                            isSplitActive -> "Overwrite off (split)"
+                                            !state.isMatroskaContainer -> "Remux to new MKV"
+                                            effectiveOverwrite -> "Overwrite original MKV"
+                                            else -> "Save as new MKV"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (effectiveOverwrite) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .clip(PillShape12)
+                                        .background(if (titleDrawerOpen) cs.secondaryContainer else cs.surfaceContainerHigh)
+                                        .border(1.dp, cardHairlineColor(), PillShape12)
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            titleDrawerOpen = !titleDrawerOpen
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "Title & File",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (titleDrawerOpen) cs.onSecondaryContainer else cs.onSurfaceVariant
+                                    )
+                                    Icon(
+                                        imageVector = StudioIcons.ChevronDown,
+                                        contentDescription = null,
+                                        tint = if (titleDrawerOpen) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = titleDrawerOpen,
+                                enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(tween(150)),
+                                exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(tween(110))
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    StudioTextField(
+                                        value = state.segmentTitle,
+                                        onValueChange = onSegmentTitleChange,
+                                        label = "Segment Title",
+                                        placeholder = "Movie or Episode Title"
+                                    )
+                                    if (!effectiveOverwrite) {
+                                        StudioTextField(
+                                            value = state.outputFileName,
+                                            onValueChange = onOutputFileNameChange,
+                                            label = "Output Filename (.mkv)",
+                                            placeholder = "output_muxed.mkv",
+                                            monospace = true
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -4522,8 +5172,7 @@ fun MultiplexerScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(top = 10.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -4595,11 +5244,13 @@ fun MultiplexerScreen(
 
                     AnimatedVisibility(
                         visible = moreActionsOpen,
-                        enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
-                        exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
+                        enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(tween(140)),
+                        exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(tween(110))
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Row(
@@ -5084,8 +5735,8 @@ fun MultiplexerScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Icon(StudioIcons.Plus, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(14.dp))
-                                    Text("+ File", style = MaterialTheme.typography.labelMedium, color = cs.onSecondaryContainer)
+                                    Icon(StudioIcons.Type, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(13.dp))
+                                    Text("Font / File", style = MaterialTheme.typography.labelMedium, color = cs.onSecondaryContainer)
                                 }
                             }
                         }
@@ -5569,13 +6220,14 @@ fun MultiplexerScreen(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StudioTextField(
+                    StudioOptionPickerField(
                         value = trackToEdit.language,
                         onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(language = v) } },
                         label = "Language Code",
                         placeholder = "eng / jpn / hin",
-                        monospace = true,
-                        modifier = Modifier.weight(1f)
+                        options = ISO_LANGUAGE_OPTIONS,
+                        sheetTitle = "Language Code (ISO 639-2)",
+                        modifier = Modifier.weight(1.15f)
                     )
                     StudioTextField(
                         value = trackToEdit.delayMs.toString(),
@@ -5587,7 +6239,7 @@ fun MultiplexerScreen(
                         placeholder = "0",
                         monospace = true,
                         numeric = true,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(0.85f)
                     )
                 }
 
@@ -5613,12 +6265,14 @@ fun MultiplexerScreen(
                 }
 
                 if (state.advancedSettings.matroskaV4FlagsEnabled) {
-                    StudioTextField(
+                    StudioOptionPickerField(
                         value = trackToEdit.languageIetf,
                         onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(languageIetf = v) } },
                         label = "BCP 47 Language IETF",
-                        placeholder = "e.g. en-US, ja-JP, pt-BR",
-                        monospace = true
+                        placeholder = "Select e.g. en-US, ja-JP, hi-IN",
+                        options = BCP47_LANGUAGE_OPTIONS,
+                        sheetTitle = "BCP 47 Language (IETF)",
+                        allowClear = true
                     )
                 }
 
@@ -5701,12 +6355,14 @@ fun MultiplexerScreen(
                 }
 
                 if (state.advancedSettings.subWebmSanitizerEnabled && trackToEdit.type == "subtitles") {
-                    StudioTextField(
+                    StudioOptionPickerField(
                         value = trackToEdit.subCharset,
                         onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(subCharset = v) } },
                         label = "Subtitle Charset (--sub-charset)",
-                        placeholder = "e.g. UTF-8, Windows-1252, Shift_JIS",
-                        monospace = true
+                        placeholder = "Select e.g. UTF-8, Windows-1252, Shift_JIS",
+                        options = SUBTITLE_CHARSET_OPTIONS,
+                        sheetTitle = "Subtitle Charset (--sub-charset)",
+                        allowClear = true
                     )
                 }
 
@@ -5886,13 +6542,11 @@ private fun WelcomeCanvas(
     ) {
         Spacer(modifier = Modifier.height(6.dp))
 
-        // Hero Open Card with rotating M3 Expressive SoftBurst Halo & capability chips
+        // Hero Open Card with subtle tonal accent wash, rotating SoftBurst Halo & capability chips
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(CardShape24)
-                .background(cs.surfaceContainer)
-                .border(1.dp, cardHairlineColor(), CardShape24)
+                .heroAccentCard(shape = CardShape24)
                 .padding(horizontal = 22.dp, vertical = 26.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -6446,9 +7100,7 @@ fun EmptyToolPlaceholder(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(CardShape24)
-                .background(cs.surfaceContainer)
-                .border(1.dp, cardHairlineColor(), CardShape24)
+                .heroAccentCard(shape = CardShape24)
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -6625,10 +7277,11 @@ fun HeaderEditorScreen(
         }.map { it.id }.toSet()
     }
 
+    val globalTagsDirty = state.globalTagFields != state.originalGlobalTagFields
     val cleanupCount = state.deleteAttachmentIds.size +
         state.propEditAttachmentOps.size +
         (if (state.trackStatsAction != TrackStatsAction.NONE) 1 else 0) +
-        (if (state.globalTagFields.hasAnyContent()) 1 else 0) +
+        (if (globalTagsDirty) 1 else 0) +
         (if (state.removeChaptersOnPropEdit) 1 else 0) +
         (if (state.removeTagsOnPropEdit) 1 else 0) +
         (if (state.customPropEditCliArgs.isNotBlank()) 1 else 0)
@@ -6819,40 +7472,45 @@ fun HeaderEditorScreen(
                             label = "Segment Title",
                             placeholder = "Title stored in SegmentInfo"
                         )
-                        StudioTextField(
-                            value = state.dateUtc,
-                            onValueChange = onDateChange,
-                            label = "Date (ISO-8601 UTC)",
-                            placeholder = "YYYY-MM-DDTHH:MM:SSZ",
-                            monospace = true
-                        )
-                        AnimatedVisibility(
-                            visible = uidsExpanded,
-                            enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
-                            exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                StudioTextField(
-                                    value = state.segmentUid,
-                                    onValueChange = onSegmentUidChange,
-                                    label = "Segment UID (32 hex chars)",
-                                    placeholder = "e.g. 0x01 0x02 ... or 32 hex",
-                                    monospace = true
-                                )
-                                StudioTextField(
-                                    value = state.prevSegmentUid,
-                                    onValueChange = onPrevUidChange,
-                                    label = "Previous Segment UID (Linked Part)",
-                                    placeholder = "32-char hex UID of previous file",
-                                    monospace = true
-                                )
-                                StudioTextField(
-                                    value = state.nextSegmentUid,
-                                    onValueChange = onNextUidChange,
-                                    label = "Next Segment UID (Linked Part)",
-                                    placeholder = "32-char hex UID of next file",
-                                    monospace = true
-                                )
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            StudioTextField(
+                                value = state.dateUtc,
+                                onValueChange = onDateChange,
+                                label = "Date (ISO-8601 UTC)",
+                                placeholder = "YYYY-MM-DDTHH:MM:SSZ",
+                                monospace = true
+                            )
+                            AnimatedVisibility(
+                                visible = uidsExpanded,
+                                enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(ExpressiveMotion.defaultEffects()),
+                                exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(ExpressiveMotion.fastEffects())
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(top = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    StudioTextField(
+                                        value = state.segmentUid,
+                                        onValueChange = onSegmentUidChange,
+                                        label = "Segment UID (32 hex chars)",
+                                        placeholder = "e.g. 0x01 0x02 ... or 32 hex",
+                                        monospace = true
+                                    )
+                                    StudioTextField(
+                                        value = state.prevSegmentUid,
+                                        onValueChange = onPrevUidChange,
+                                        label = "Previous Segment UID (Linked Part)",
+                                        placeholder = "32-char hex UID of previous file",
+                                        monospace = true
+                                    )
+                                    StudioTextField(
+                                        value = state.nextSegmentUid,
+                                        onValueChange = onNextUidChange,
+                                        label = "Next Segment UID (Linked Part)",
+                                        placeholder = "32-char hex UID of next file",
+                                        monospace = true
+                                    )
+                                }
                             }
                         }
                     }
@@ -6912,8 +7570,8 @@ fun HeaderEditorScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Icon(StudioIcons.Plus, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(14.dp))
-                                    Text("+ File", style = MaterialTheme.typography.labelMedium, color = cs.onSecondaryContainer)
+                                    Icon(StudioIcons.Type, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(13.dp))
+                                    Text("Font / File", style = MaterialTheme.typography.labelMedium, color = cs.onSecondaryContainer)
                                 }
                             }
                         }
@@ -6978,8 +7636,7 @@ fun HeaderEditorScreen(
                                         .clip(shape)
                                         .background(if (marked) cs.errorContainer.copy(alpha = 0.5f) else cs.surfaceContainerLow)
                                         .border(1.dp, cardHairlineColor(), shape)
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        .padding(horizontal = 10.dp, vertical = 8.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -7049,8 +7706,15 @@ fun HeaderEditorScreen(
                                             )
                                         }
                                     }
-                                    AnimatedVisibility(visible = isRenaming && !marked) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    AnimatedVisibility(
+                                        visible = isRenaming && !marked,
+                                        enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(ExpressiveMotion.defaultEffects()),
+                                        exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(ExpressiveMotion.fastEffects())
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(top = 6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
                                             StudioTextField(
                                                 value = renameNameDraft,
                                                 onValueChange = { renameNameDraft = it },
@@ -7127,79 +7791,88 @@ fun HeaderEditorScreen(
                         onSelect = { idx -> onSetTrackStatsAction(TrackStatsAction.entries[idx]) }
                     )
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (globalTagsExpanded || state.globalTagFields.hasAnyContent()) cs.secondaryContainer.copy(alpha = 0.45f) else cs.surfaceContainerLow)
-                            .border(1.dp, cardHairlineColor(), RoundedCornerShape(12.dp))
-                            .clickable { globalTagsExpanded = !globalTagsExpanded }
-                            .padding(horizontal = 11.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Patch Global XML Tags (--tags global:)",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = cs.onSurface
-                            )
-                            Text(
-                                text = if (state.globalTagFields.hasAnyContent()) "XML tag fields queued for in-place write" else "TITLE, DIRECTOR, DATE_RELEASED, IMDB, SUMMARY",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant
-                            )
-                        }
-                        Icon(
-                            imageVector = StudioIcons.ChevronDown,
-                            contentDescription = null,
-                            tint = cs.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-
-                    AnimatedVisibility(
-                        visible = globalTagsExpanded,
-                        enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
-                        exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            StudioTextField(
-                                value = state.globalTagFields.title,
-                                onValueChange = { v -> onUpdateGlobalTags { it.copy(title = v) } },
-                                label = "TAG: TITLE",
-                                placeholder = "Movie or Episode Title"
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                StudioTextField(
-                                    value = state.globalTagFields.director,
-                                    onValueChange = { v -> onUpdateGlobalTags { it.copy(director = v) } },
-                                    label = "DIRECTOR",
-                                    placeholder = "Director Name",
-                                    modifier = Modifier.weight(1.3f)
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (globalTagsExpanded || globalTagsDirty || state.globalTagFields.hasAnyContent()) cs.secondaryContainer.copy(alpha = 0.45f) else cs.surfaceContainerLow)
+                                .border(1.dp, cardHairlineColor(), RoundedCornerShape(12.dp))
+                                .clickable { globalTagsExpanded = !globalTagsExpanded }
+                                .padding(horizontal = 11.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Patch Global XML Tags (--tags global:)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = cs.onSurface
                                 )
-                                StudioTextField(
-                                    value = state.globalTagFields.dateReleased,
-                                    onValueChange = { v -> onUpdateGlobalTags { it.copy(dateReleased = v) } },
-                                    label = "DATE_RELEASED",
-                                    placeholder = "2024",
-                                    monospace = true,
-                                    modifier = Modifier.weight(0.9f)
+                                Text(
+                                    text = when {
+                                        globalTagsDirty -> "Modified XML tag fields queued for in-place write"
+                                        state.globalTagFields.hasAnyContent() -> "Existing global XML tags loaded from container"
+                                        else -> "TITLE, DIRECTOR, DATE_RELEASED, IMDB, SUMMARY"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant
                                 )
                             }
-                            StudioTextField(
-                                value = state.globalTagFields.imdb,
-                                onValueChange = { v -> onUpdateGlobalTags { it.copy(imdb = v) } },
-                                label = "IMDB ID",
-                                placeholder = "tt15239678",
-                                monospace = true
+                            Icon(
+                                imageVector = StudioIcons.ChevronDown,
+                                contentDescription = null,
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
                             )
-                            StudioTextField(
-                                value = state.globalTagFields.summary,
-                                onValueChange = { v -> onUpdateGlobalTags { it.copy(summary = v) } },
-                                label = "SUMMARY",
-                                placeholder = "Synopsis or release notes"
-                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = globalTagsExpanded,
+                            enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(ExpressiveMotion.defaultEffects()),
+                            exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(ExpressiveMotion.fastEffects())
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(top = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                StudioTextField(
+                                    value = state.globalTagFields.title,
+                                    onValueChange = { v -> onUpdateGlobalTags { it.copy(title = v) } },
+                                    label = "TAG: TITLE",
+                                    placeholder = "Movie or Episode Title"
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    StudioTextField(
+                                        value = state.globalTagFields.director,
+                                        onValueChange = { v -> onUpdateGlobalTags { it.copy(director = v) } },
+                                        label = "DIRECTOR",
+                                        placeholder = "Director Name",
+                                        modifier = Modifier.weight(1.3f)
+                                    )
+                                    StudioTextField(
+                                        value = state.globalTagFields.dateReleased,
+                                        onValueChange = { v -> onUpdateGlobalTags { it.copy(dateReleased = v) } },
+                                        label = "DATE_RELEASED",
+                                        placeholder = "2024",
+                                        monospace = true,
+                                        modifier = Modifier.weight(0.9f)
+                                    )
+                                }
+                                StudioTextField(
+                                    value = state.globalTagFields.imdb,
+                                    onValueChange = { v -> onUpdateGlobalTags { it.copy(imdb = v) } },
+                                    label = "IMDB ID",
+                                    placeholder = "tt15239678",
+                                    monospace = true
+                                )
+                                StudioTextField(
+                                    value = state.globalTagFields.summary,
+                                    onValueChange = { v -> onUpdateGlobalTags { it.copy(summary = v) } },
+                                    label = "SUMMARY",
+                                    placeholder = "Synopsis or release notes"
+                                )
+                            }
                         }
                     }
 
@@ -7279,20 +7952,23 @@ fun HeaderEditorScreen(
                         )
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            StudioTextField(
+                            StudioOptionPickerField(
                                 value = track.language,
                                 onValueChange = { v -> onUpdateTrack(track.id) { it.copy(language = v) } },
                                 label = "ISO Lang",
                                 placeholder = "eng",
-                                monospace = true,
+                                options = ISO_LANGUAGE_OPTIONS,
+                                sheetTitle = "Language Code (ISO 639-2)",
                                 modifier = Modifier.weight(1f)
                             )
-                            StudioTextField(
+                            StudioOptionPickerField(
                                 value = track.languageIetf,
                                 onValueChange = { v -> onUpdateTrack(track.id) { it.copy(languageIetf = v) } },
                                 label = "BCP 47 (IETF)",
                                 placeholder = "en-US / ja-JP",
-                                monospace = true,
+                                options = BCP47_LANGUAGE_OPTIONS,
+                                sheetTitle = "BCP 47 Language (IETF)",
+                                allowClear = true,
                                 modifier = Modifier.weight(1.2f)
                             )
                         }
@@ -7345,38 +8021,42 @@ fun HeaderEditorScreen(
 
                         // Video Geometry, Cropping, 3D Stereo & HDR10 Tag Patching (#17)
                         if (track.type == "video") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (videoExpanded) cs.secondaryContainer.copy(alpha = 0.4f) else cs.surfaceContainerLow)
-                                    .border(1.dp, cardHairlineColor(), RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        expandedVideoIds = if (videoExpanded) expandedVideoIds - track.id else expandedVideoIds + track.id
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "Geometry, Crop, 3D & HDR10 Tags",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = cs.onSurface
-                                )
-                                Icon(
-                                    imageVector = StudioIcons.ChevronDown,
-                                    contentDescription = null,
-                                    tint = cs.onSurfaceVariant,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (videoExpanded) cs.secondaryContainer.copy(alpha = 0.4f) else cs.surfaceContainerLow)
+                                        .border(1.dp, cardHairlineColor(), RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            expandedVideoIds = if (videoExpanded) expandedVideoIds - track.id else expandedVideoIds + track.id
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Geometry, Crop, 3D & HDR10 Tags",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = cs.onSurface
+                                    )
+                                    Icon(
+                                        imageVector = StudioIcons.ChevronDown,
+                                        contentDescription = null,
+                                        tint = cs.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
 
-                            AnimatedVisibility(
-                                visible = videoExpanded,
-                                enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
-                                exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
-                            ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                AnimatedVisibility(
+                                    visible = videoExpanded,
+                                    enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(ExpressiveMotion.defaultEffects()),
+                                    exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(ExpressiveMotion.fastEffects())
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(top = 9.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
                                     StudioTextField(
                                         value = track.displayDimensions.orEmpty(),
                                         onValueChange = { v -> onUpdateTrack(track.id) { it.copy(displayDimensions = v) } },
@@ -7520,6 +8200,7 @@ fun HeaderEditorScreen(
                                             monospace = true,
                                             modifier = Modifier.weight(1f)
                                         )
+                                        }
                                     }
                                 }
                             }
@@ -7821,9 +8502,7 @@ fun ChapterEditorScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 10.dp)
-                            .clip(CardShape20)
-                            .background(cs.surfaceContainer)
-                            .border(1.dp, cardHairlineColor(), CardShape20)
+                            .heroAccentCard(shape = CardShape20)
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -7888,8 +8567,8 @@ fun ChapterEditorScreen(
                         val activeChapter = state.chapters.firstOrNull { it.uid == selectedChapterUid }
                         AnimatedVisibility(
                             visible = activeChapter != null,
-                            enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
-                            exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
+                            enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(ExpressiveMotion.defaultEffects()),
+                            exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(ExpressiveMotion.fastEffects())
                         ) {
                             activeChapter?.let { ch ->
                                 val s = parseTimestampSeconds(ch.startTime)
@@ -8017,93 +8696,102 @@ fun ChapterEditorScreen(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Add Chapter Marker",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = cs.onSurface
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (state.advancedSettings.healthAuditAndChapterToolsEnabled) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Add Chapter Marker",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = cs.onSurface
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (state.advancedSettings.healthAuditAndChapterToolsEnabled) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(PillShape12)
+                                            .background(if (pasteDrawerOpen) cs.primaryContainer else cs.surfaceContainerHigh)
+                                            .clickable { pasteDrawerOpen = !pasteDrawerOpen }
+                                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = "Paste List",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (pasteDrawerOpen) cs.onPrimaryContainer else cs.onSurfaceVariant
+                                        )
+                                    }
+                                }
                                 Row(
                                     modifier = Modifier
                                         .clip(PillShape12)
-                                        .background(if (pasteDrawerOpen) cs.primaryContainer else cs.surfaceContainerHigh)
-                                        .clickable { pasteDrawerOpen = !pasteDrawerOpen }
-                                        .padding(horizontal = 9.dp, vertical = 6.dp),
+                                        .background(cs.secondaryContainer)
+                                        .clickable(onClick = onImportChapters)
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
+                                    Icon(StudioIcons.Upload, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(13.dp))
                                     Text(
-                                        text = "Paste List",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (pasteDrawerOpen) cs.onPrimaryContainer else cs.onSurfaceVariant
+                                        text = "XML/OGM",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = cs.onSecondaryContainer
                                     )
                                 }
                             }
-                            Row(
-                                modifier = Modifier
-                                    .clip(PillShape12)
-                                    .background(cs.secondaryContainer)
-                                    .clickable(onClick = onImportChapters)
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(StudioIcons.Upload, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(13.dp))
-                                Text(
-                                    text = "XML/OGM",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = cs.onSecondaryContainer
-                                )
-                            }
                         }
-                    }
 
-                    AnimatedVisibility(visible = pasteDrawerOpen && state.advancedSettings.healthAuditAndChapterToolsEnabled) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = pasteTimestampsDraft,
-                                onValueChange = { pasteTimestampsDraft = it },
-                                label = { Text("YouTube / Text Timestamps") },
-                                placeholder = { Text("00:00 Intro\\n04:32 Main Scene\\n12:15 Finale") },
-                                minLines = 3,
-                                maxLines = 6,
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(14.dp)
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    text = "Parse & Import",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = cs.onPrimary,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(cs.primary)
-                                        .clickable {
-                                            if (pasteTimestampsDraft.isNotBlank()) {
-                                                onImportTimestampsText(pasteTimestampsDraft)
-                                                pasteTimestampsDraft = ""
-                                                pasteDrawerOpen = false
+                        AnimatedVisibility(
+                            visible = pasteDrawerOpen && state.advancedSettings.healthAuditAndChapterToolsEnabled,
+                            enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(ExpressiveMotion.defaultEffects()),
+                            exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(ExpressiveMotion.fastEffects())
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(top = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = pasteTimestampsDraft,
+                                    onValueChange = { pasteTimestampsDraft = it },
+                                    label = { Text("YouTube / Text Timestamps") },
+                                    placeholder = { Text("00:00 Intro\\n04:32 Main Scene\\n12:15 Finale") },
+                                    minLines = 3,
+                                    maxLines = 6,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = "Parse & Import",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = cs.onPrimary,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(cs.primary)
+                                            .clickable {
+                                                if (pasteTimestampsDraft.isNotBlank()) {
+                                                    onImportTimestampsText(pasteTimestampsDraft)
+                                                    pasteTimestampsDraft = ""
+                                                    pasteDrawerOpen = false
+                                                }
                                             }
-                                        }
-                                        .padding(horizontal = 14.dp, vertical = 7.dp)
-                                )
-                                Text(
-                                    text = "Cancel",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = cs.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable { pasteDrawerOpen = false }
-                                        .padding(horizontal = 10.dp, vertical = 7.dp)
-                                )
+                                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                                    )
+                                    Text(
+                                        text = "Cancel",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = cs.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable { pasteDrawerOpen = false }
+                                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -8116,13 +8804,14 @@ fun ChapterEditorScreen(
                             placeholder = "Opening Scene",
                             modifier = Modifier.weight(1.7f)
                         )
-                        StudioTextField(
+                        StudioOptionPickerField(
                             value = newLang,
                             onValueChange = { newLang = it },
                             label = "Lang",
                             placeholder = "eng",
-                            monospace = true,
-                            modifier = Modifier.weight(0.7f)
+                            options = ISO_LANGUAGE_OPTIONS,
+                            sheetTitle = "Chapter Language (ISO 639-2)",
+                            modifier = Modifier.weight(0.9f)
                         )
                     }
 
@@ -8430,13 +9119,11 @@ fun InspectorScreen(
             .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = bottomNavInset + 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 2x3 Media Spec Grid + Visual Composition Breakdown
+        // 2x3 Media Spec Grid + Visual Composition Breakdown (Hero Accent Card)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(CardShape24)
-                .background(cs.surfaceContainer)
-                .border(1.dp, cardHairlineColor(), CardShape24)
+                .heroAccentCard(shape = CardShape24)
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -9008,9 +9695,7 @@ fun JobQueueScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(CardShape24)
-                    .background(cs.surfaceContainer)
-                    .border(1.dp, cardHairlineColor(), CardShape24)
+                    .heroAccentCard(shape = CardShape24)
                     .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -9019,14 +9704,14 @@ fun JobQueueScreen(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(cs.surfaceContainerHigh),
+                        .background(cs.primaryContainer.copy(alpha = 0.65f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(StudioIcons.Clock, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                    Icon(StudioIcons.Clock, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(22.dp))
                 }
                 Text("No Jobs Yet", style = MaterialTheme.typography.titleLarge, color = cs.onSurface)
                 Text(
-                    text = "Muxing, extraction, and header patch jobs will stream live progress and logs here.",
+                    text = "Muxing, extraction, and header patch jobs will appear here with live progress.",
                     style = MaterialTheme.typography.bodySmall,
                     color = cs.onSurfaceVariant,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -9103,9 +9788,7 @@ private fun JobCard(
 ) {
     val cs = MaterialTheme.colorScheme
     val sp = LocalStreamPalette.current
-    val clipboard = LocalClipboardManager.current
     val haptic = LocalHapticFeedback.current
-    var logsExpanded by remember(job.id) { mutableStateOf(job.status == JobStatus.FAILED) }
 
     val isRunning = job.status == JobStatus.RUNNING
     val isSaving = job.saveStatus == JobSaveStatus.SAVING
@@ -9245,148 +9928,89 @@ private fun JobCard(
             )
         }
 
-        // Size delta & action row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (deltaText != null) {
-                MicroChip(
-                    label = deltaText,
-                    tintBg = if (deltaText.startsWith("-")) sp.successBg else cs.surfaceContainerHigh,
-                    tintFg = if (deltaText.startsWith("-")) sp.successFg else cs.onSurfaceVariant,
-                    monospace = true
-                )
-            }
-
+        // Size delta & action row (Command & Logs removed for clean Job Queue cards)
+        val hasActionRow = deltaText != null || isRunning ||
+            (job.status == JobStatus.COMPLETED && !job.outputPath.isNullOrBlank() && job.saveStatus != JobSaveStatus.SAVING) ||
+            job.saveStatus == JobSaveStatus.SAVED
+        if (hasActionRow) {
             Row(
-                modifier = Modifier
-                    .clip(PillShape12)
-                    .background(cs.surfaceContainerLow)
-                    .border(1.dp, cardHairlineColor(), PillShape12)
-                    .clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        logsExpanded = !logsExpanded
-                    }
-                    .padding(horizontal = 9.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(StudioIcons.Terminal, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(13.dp))
-                Text(
-                    text = if (logsExpanded) "Hide Logs" else "Command & Logs",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = cs.onSurfaceVariant
-                )
-            }
-
-            Spacer(modifier = Modifier.weight(1f))
-
-            if (isRunning) {
-                Row(
-                    modifier = Modifier
-                        .clip(PillShape12)
-                        .background(cs.errorContainer)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onCancel()
-                        }
-                        .padding(horizontal = 11.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(StudioIcons.Close, null, tint = cs.onErrorContainer, modifier = Modifier.size(14.dp))
-                    Text("Cancel", style = MaterialTheme.typography.labelMedium, color = cs.onErrorContainer)
-                }
-            } else if (job.status == JobStatus.COMPLETED &&
-                !job.outputPath.isNullOrBlank() &&
-                job.saveStatus != JobSaveStatus.SAVED &&
-                job.saveStatus != JobSaveStatus.SAVING
-            ) {
-                Row(
-                    modifier = Modifier
-                        .clip(PillShape12)
-                        .background(cs.primary)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSaveToFolder(job.outputPath)
-                        }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(StudioIcons.FolderOpen, null, tint = cs.onPrimary, modifier = Modifier.size(13.dp))
-                    Text("Save to Folder", style = MaterialTheme.typography.labelMedium, color = cs.onPrimary)
-                }
-            } else if (job.saveStatus == JobSaveStatus.SAVED) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(StudioIcons.Check, null, tint = sp.successFg, modifier = Modifier.size(14.dp))
-                    Text(
-                        text = if (job.overwriteOriginal) "In-place" else "\${job.savedCount} saved",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = sp.successFg
+                if (deltaText != null) {
+                    MicroChip(
+                        label = deltaText,
+                        tintBg = if (deltaText.startsWith("-")) sp.successBg else cs.surfaceContainerHigh,
+                        tintFg = if (deltaText.startsWith("-")) sp.successFg else cs.onSurfaceVariant,
+                        monospace = true
                     )
+                }
+
+                Spacer(modifier = Modifier.weight(1f))
+
+                if (isRunning) {
+                    Row(
+                        modifier = Modifier
+                            .clip(PillShape12)
+                            .background(cs.errorContainer)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onCancel()
+                            }
+                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(StudioIcons.Close, null, tint = cs.onErrorContainer, modifier = Modifier.size(14.dp))
+                        Text("Cancel", style = MaterialTheme.typography.labelMedium, color = cs.onErrorContainer)
+                    }
+                } else if (job.status == JobStatus.COMPLETED &&
+                    !job.outputPath.isNullOrBlank() &&
+                    job.saveStatus != JobSaveStatus.SAVED &&
+                    job.saveStatus != JobSaveStatus.SAVING
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(PillShape12)
+                            .background(cs.primary)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSaveToFolder(job.outputPath)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(StudioIcons.FolderOpen, null, tint = cs.onPrimary, modifier = Modifier.size(13.dp))
+                        Text("Save to Folder", style = MaterialTheme.typography.labelMedium, color = cs.onPrimary)
+                    }
+                } else if (job.saveStatus == JobSaveStatus.SAVED) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(StudioIcons.Check, null, tint = sp.successFg, modifier = Modifier.size(14.dp))
+                        Text(
+                            text = if (job.overwriteOriginal) "In-place" else "\${job.savedCount} saved",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = sp.successFg
+                        )
+                    }
                 }
             }
         }
 
-        // Collapsible Command & Logs Viewer with Spring Motion
-        AnimatedVisibility(
-            visible = logsExpanded,
-            enter = expandVertically(ExpressiveMotion.defaultSpatial()) + fadeIn(ExpressiveMotion.defaultEffects()),
-            exit = shrinkVertically(ExpressiveMotion.defaultSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(cs.surfaceContainerLow)
-                    .border(1.dp, cardHairlineColor(), RoundedCornerShape(12.dp))
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "CLI Command",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = cs.primary
-                    )
-                    Text(
-                        text = "Copy",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = cs.primary,
-                        modifier = Modifier.clickable {
-                            clipboard.setText(AnnotatedString(job.commandPreview))
-                        }
-                    )
-                }
-                Text(
-                    text = job.commandPreview,
-                    fontFamily = StudioMonoFont,
-                    fontSize = 10.sp,
-                    lineHeight = 14.sp,
-                    color = cs.onSurface,
-                    modifier = Modifier.horizontalScroll(rememberScrollState())
-                )
-                if (job.logs.isNotEmpty()) {
-                    HorizontalDivider(color = cardHairlineColor(), thickness = 1.dp)
-                    Text(
-                        text = job.logs.takeLast(14).joinToString("\\n"),
-                        fontFamily = StudioMonoFont,
-                        fontSize = 10.sp,
-                        lineHeight = 14.sp,
-                        color = cs.onSurfaceVariant
-                    )
-                }
-            }
+        if (job.status == JobStatus.FAILED && job.logs.isNotEmpty()) {
+            val summaryErr = job.logs.lastOrNull { it.contains("Error", ignoreCase = true) || it.contains("fail", ignoreCase = true) }
+                ?: job.logs.last()
+            Text(
+                text = summaryErr,
+                style = MaterialTheme.typography.bodySmall,
+                color = cs.error,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

@@ -19,6 +19,7 @@ import com.mkvstudio.android.data.model.*
 import com.mkvstudio.android.service.MkvJobControlBus
 import com.mkvstudio.android.service.MkvJobService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -67,9 +68,11 @@ data class MkvStudioUiState(
     val originalPrevSegmentUid: String = "",
     val originalNextSegmentUid: String = "",
     val originalTrackHeaders: Map<Int, TrackHeaderSnapshot> = emptyMap(),
+    val initialPermissionsPrompted: Boolean = true,
     val propEditAttachmentOps: List<PropEditAttachmentOp> = emptyList(),
     val trackStatsAction: TrackStatsAction = TrackStatsAction.NONE,
     val globalTagFields: GlobalTagFields = GlobalTagFields(),
+    val originalGlobalTagFields: GlobalTagFields = GlobalTagFields(),
     val outputFileName: String = "output_muxed.mkv",
     val outputDirectoryPath: String = "",
     val availableStorageBytes: Long = 0L,
@@ -166,6 +169,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
     private val _uiState = MutableStateFlow(
         MkvStudioUiState(
             hasAllFilesAccess = storage.hasAllFilesAccess(),
+            initialPermissionsPrompted = prefs.getBoolean("initial_permissions_prompted", false),
             overwriteOriginal = prefs.getBoolean("overwrite_original", true),
             lowBatteryGuardEnabled = prefs.getBoolean("low_battery_guard", true),
             advancedSettings = loadSavedAdvancedSettings(),
@@ -173,10 +177,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
             accentPalette = loadSavedAccentPalette(),
             contrastLevel = loadSavedContrastLevel(),
             hapticsEnabled = prefs.getBoolean("haptics_enabled", true),
-            recentFiles = loadRecentFiles(),
-            outputDirectoryPath = storage.outputDir.absolutePath,
-            availableStorageBytes = storage.getAvailableOutputSpaceBytes(),
-            binaryStatus = runner.areBinariesAvailable()
+            binaryStatus = MkvTool.entries.associateWith { true }
         )
     )
     val uiState: StateFlow<MkvStudioUiState> = _uiState.asStateFlow()
@@ -186,25 +187,57 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
             viewModelScope.launch { cancelJob(jobId) }
         }
         viewModelScope.launch {
-            // Automatically clear orphaned staging/temp caches on startup and probe live MKVToolNix versions
+            // Hydrate lightweight local metadata off the Main thread immediately so frame 1 is silky-smooth
+            val (recents, outDirPath, binaries, availNow) = withContext(Dispatchers.IO) {
+                QuadStartupInfo(
+                    recentFiles = loadRecentFiles(),
+                    outputDirectoryPath = storage.outputDir.absolutePath,
+                    binaryStatus = runner.areBinariesAvailable(),
+                    availableStorageBytes = storage.getAvailableOutputSpaceBytes()
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    recentFiles = recents,
+                    outputDirectoryPath = outDirPath,
+                    binaryStatus = binaries,
+                    availableStorageBytes = availNow,
+                    hasAllFilesAccess = storage.hasAllFilesAccess()
+                )
+            }
+            // Defer heavy cache directory walk and 4x native C++ --version subprocess forks until after UI settles
+            delay(1500L)
             withContext(Dispatchers.IO) {
-                storage.clearUnnecessaryCaches(keepPaths = emptySet())
+                val s = _uiState.value
+                storage.clearUnnecessaryCaches(keepPaths = activeProtectedPaths(s))
             }
             val versions = runner.queryToolVersions()
-            val avail = withContext(Dispatchers.IO) { storage.getAvailableOutputSpaceBytes() }
-            val cacheBytes = withContext(Dispatchers.IO) {
+            val (availAfter, cacheBytes) = withContext(Dispatchers.IO) {
                 val s = _uiState.value
-                storage.getCacheUsageBytes(activeProtectedPaths(s), deletableJobOutputPaths(s))
+                storage.getAvailableOutputSpaceBytes() to
+                    storage.getCacheUsageBytes(activeProtectedPaths(s), deletableJobOutputPaths(s))
             }
             _uiState.update {
                 it.copy(
                     toolVersions = versions,
-                    availableStorageBytes = avail,
+                    availableStorageBytes = availAfter,
                     cacheUsageBytes = cacheBytes,
                     hasAllFilesAccess = storage.hasAllFilesAccess()
                 )
             }
         }
+    }
+
+    private data class QuadStartupInfo(
+        val recentFiles: List<RecentFileEntry>,
+        val outputDirectoryPath: String,
+        val binaryStatus: Map<MkvTool, Boolean>,
+        val availableStorageBytes: Long
+    )
+
+    fun markInitialPermissionsPrompted() {
+        prefs.edit().putBoolean("initial_permissions_prompted", true).apply()
+        _uiState.update { it.copy(initialPermissionsPrompted = true) }
     }
 
     override fun onCleared() {
@@ -293,7 +326,12 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
     fun updateNextSegmentUid(uid: String) = _uiState.update { it.copy(nextSegmentUid = uid) }
     fun setTrackStatsAction(action: TrackStatsAction) = _uiState.update { it.copy(trackStatsAction = action) }
     fun updateGlobalTagFields(transform: (GlobalTagFields) -> GlobalTagFields) =
-        _uiState.update { it.copy(globalTagFields = transform(it.globalTagFields)) }
+        _uiState.update {
+            it.copy(
+                globalTagFields = transform(it.globalTagFields),
+                removeTagsOnPropEdit = false
+            )
+        }
 
     private fun snapshotTrack(tr: EditableTrack) = TrackHeaderSnapshot(
         name = tr.name,
@@ -484,6 +522,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 propEditAttachmentOps = emptyList(),
                 trackStatsAction = TrackStatsAction.NONE,
                 globalTagFields = GlobalTagFields(),
+                originalGlobalTagFields = GlobalTagFields(),
                 outputFileName = "output_muxed.mkv",
                 muxingApp = "",
                 writingApp = "",
@@ -689,6 +728,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                         propEditAttachmentOps = emptyList(),
                         trackStatsAction = TrackStatsAction.NONE,
                         globalTagFields = GlobalTagFields(),
+                        originalGlobalTagFields = GlobalTagFields(),
                         outputFileName = "${baseName}_muxed.mkv",
                         muxingApp = info.container.properties.muxingApplication.orEmpty(),
                         writingApp = info.container.properties.writingApplication.orEmpty(),
@@ -761,7 +801,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                     if (chCount > 0) {
                         launch {
-                            val chFile = File(storage.stagingDir, "loaded_chapters.xml")
+                            val chFile = File(storage.stagingDir, "loaded_chapters_${System.currentTimeMillis()}.xml")
                             val xml = runner.extractChaptersXml(staged.file.absolutePath, chFile)
                                 .getOrDefault("")
                             val parsedChapters = MkvCommandBuilder.parseChaptersXml(xml)
@@ -769,6 +809,24 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                                 _uiState.update { s ->
                                     if (!s.chaptersModified && s.activeFilePath == staged.file.absolutePath) {
                                         s.copy(chapters = parsedChapters)
+                                    } else s
+                                }
+                            }
+                        }
+                    }
+                    if (tagsCount > 0) {
+                        launch {
+                            val tagFile = File(storage.stagingDir, "loaded_tags_${System.currentTimeMillis()}.xml")
+                            val xml = runner.extractGlobalTagsXml(staged.file.absolutePath, tagFile)
+                                .getOrDefault("")
+                            val parsedTags = MkvCommandBuilder.parseGlobalTagsXml(xml)
+                            if (parsedTags.hasAnyContent()) {
+                                _uiState.update { s ->
+                                    if (s.activeFilePath == staged.file.absolutePath && s.globalTagFields == s.originalGlobalTagFields) {
+                                        s.copy(
+                                            globalTagFields = parsedTags,
+                                            originalGlobalTagFields = parsedTags
+                                        )
                                     } else s
                                 }
                             }
@@ -1658,10 +1716,13 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun buildLivePropEditCommandPreview(state: MkvStudioUiState = _uiState.value): String {
+        val globalTagsChanged = state.globalTagFields != state.originalGlobalTagFields
         val args = MkvCommandBuilder.buildPropEditArgs(
             inputPath = state.activeFileName,
             segmentTitle = state.segmentTitle,
+            originalSegmentTitle = state.originalSegmentTitle,
             dateUtc = state.dateUtc,
+            originalDateUtc = state.originalDateUtc,
             segmentUid = state.segmentUid,
             originalSegmentUid = state.originalSegmentUid,
             prevSegmentUid = state.prevSegmentUid,
@@ -1671,7 +1732,8 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
             tracks = state.tracks,
             originalTrackHeaders = state.originalTrackHeaders,
             chaptersXmlPath = if (!state.removeChaptersOnPropEdit && state.chaptersModified && state.chapters.isNotEmpty()) "chapters.xml" else null,
-            globalTagsXmlPath = if (!state.removeTagsOnPropEdit && state.globalTagFields.hasAnyContent()) "global_tags.xml" else null,
+            globalTagsXmlPath = if (!state.removeTagsOnPropEdit && globalTagsChanged && state.globalTagFields.hasAnyContent()) "global_tags.xml" else null,
+            clearGlobalTags = !state.removeTagsOnPropEdit && globalTagsChanged && !state.globalTagFields.hasAnyContent(),
             removeChapters = state.removeChaptersOnPropEdit,
             removeTags = state.removeTagsOnPropEdit,
             deleteAttachmentIds = state.deleteAttachmentIds.toList(),
@@ -1749,6 +1811,12 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 val nextUidVal = info.container.properties.nextSegmentUid.orEmpty()
                 val origHeadersMap = refreshedInternal.associate { tr -> tr.id to snapshotTrack(tr) }
                 val fLen = withContext(Dispatchers.IO) { File(filePath).length() }
+                val refreshedTagsCount = info.globalTags.sumOf { it.numEntries }
+                val extractedGlobalTags = if (refreshedTagsCount > 0) {
+                    val tagFile = File(storage.stagingDir, "reloaded_tags_${System.currentTimeMillis()}.xml")
+                    val xml = runner.extractGlobalTagsXml(filePath, tagFile).getOrDefault("")
+                    MkvCommandBuilder.parseGlobalTagsXml(xml)
+                } else GlobalTagFields()
                 _uiState.update { s ->
                     if (s.activeFilePath != filePath) s else s.copy(
                         fileSizeBytes = if (fLen > 0L) fLen else s.fileSizeBytes,
@@ -1763,7 +1831,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                         originalPrevSegmentUid = prevUidVal,
                         originalNextSegmentUid = nextUidVal,
                         originalTrackHeaders = origHeadersMap,
-                        globalTagsCount = info.globalTags.sumOf { it.numEntries },
+                        globalTagsCount = refreshedTagsCount,
                         sourceChapterCount = info.chapters.sumOf { it.numEntries },
                         tracks = refreshedInternal + extTracks,
                         attachments = refreshedAttachments,
@@ -1772,7 +1840,8 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                         trackStatsAction = TrackStatsAction.NONE,
                         removeChaptersOnPropEdit = false,
                         removeTagsOnPropEdit = false,
-                        globalTagFields = GlobalTagFields(),
+                        globalTagFields = if (extractedGlobalTags.hasAnyContent() || refreshedTagsCount == 0) extractedGlobalTags else s.globalTagFields,
+                        originalGlobalTagFields = if (extractedGlobalTags.hasAnyContent() || refreshedTagsCount == 0) extractedGlobalTags else s.globalTagFields,
                         rawIdentifyJson = identified.rawJson
                     )
                 }
@@ -1977,16 +2046,27 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 val shouldOverwrite = state.overwriteOriginal && canOverwriteActiveContainer(state)
                 val (targetPath, overwriteTarget) = resolvePropEditTarget(state, inputPath, shouldOverwrite)
                 val chaptersPath = if (!state.removeChaptersOnPropEdit && state.chaptersModified && state.chapters.isNotEmpty()) {
-                    storage.writeChaptersXml(MkvCommandBuilder.serializeChaptersXml(state.chapters)).absolutePath
+                    withContext(Dispatchers.IO) {
+                        storage.writeChaptersXml(MkvCommandBuilder.serializeChaptersXml(state.chapters)).absolutePath
+                    }
                 } else null
-                val globalTagsPath = if (!state.removeTagsOnPropEdit && state.globalTagFields.hasAnyContent()) {
+                val globalTagsChanged = state.globalTagFields != state.originalGlobalTagFields
+                val shouldWriteGlobalTags = !state.removeTagsOnPropEdit &&
+                    state.globalTagFields.hasAnyContent() &&
+                    (globalTagsChanged || state.globalTagsCount == 0)
+                val clearGlobalTags = !state.removeTagsOnPropEdit &&
+                    globalTagsChanged &&
+                    !state.globalTagFields.hasAnyContent()
+                val globalTagsPath = if (shouldWriteGlobalTags) {
                     storage.writeTagsXml(MkvCommandBuilder.serializeGlobalTagsXml(state.globalTagFields)).absolutePath
                 } else null
 
                 val args = MkvCommandBuilder.buildPropEditArgs(
                     inputPath = targetPath,
                     segmentTitle = state.segmentTitle,
+                    originalSegmentTitle = state.originalSegmentTitle,
                     dateUtc = state.dateUtc,
+                    originalDateUtc = state.originalDateUtc,
                     segmentUid = state.segmentUid,
                     originalSegmentUid = state.originalSegmentUid,
                     prevSegmentUid = state.prevSegmentUid,
@@ -1997,6 +2077,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                     originalTrackHeaders = state.originalTrackHeaders,
                     chaptersXmlPath = chaptersPath,
                     globalTagsXmlPath = globalTagsPath,
+                    clearGlobalTags = clearGlobalTags,
                     removeChapters = state.removeChaptersOnPropEdit,
                     removeTags = state.removeTagsOnPropEdit,
                     deleteAttachmentIds = state.deleteAttachmentIds.toList(),
@@ -2004,6 +2085,10 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                     trackStatsAction = state.trackStatsAction,
                     extraCliArgs = state.customPropEditCliArgs
                 )
+                if (args.size <= 1) {
+                    _uiState.update { it.copy(errorMessage = "No header changes detected to write.") }
+                    return@runCatching
+                }
                 val title = when {
                     overwriteTarget?.isInPlaceAlready == true -> "Instant In-Place Patch: ${state.activeFileName}"
                     shouldOverwrite -> "Patch headers (SAF sync): ${state.activeFileName}"
@@ -2264,7 +2349,8 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                                             propEditAttachmentOps = emptyList(),
                                             deleteAttachmentIds = emptySet(),
                                             trackStatsAction = TrackStatsAction.NONE,
-                                            globalTagFields = GlobalTagFields(),
+                                            globalTagFields = if (s.removeTagsOnPropEdit) GlobalTagFields() else s.globalTagFields,
+                                            originalGlobalTagFields = if (s.removeTagsOnPropEdit) GlobalTagFields() else s.globalTagFields,
                                             removeChaptersOnPropEdit = false,
                                             removeTagsOnPropEdit = false
                                         )
@@ -2345,7 +2431,8 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                                                 propEditAttachmentOps = emptyList(),
                                                 deleteAttachmentIds = emptySet(),
                                                 trackStatsAction = TrackStatsAction.NONE,
-                                                globalTagFields = GlobalTagFields(),
+                                                globalTagFields = if (s.removeTagsOnPropEdit) GlobalTagFields() else s.globalTagFields,
+                                                originalGlobalTagFields = if (s.removeTagsOnPropEdit) GlobalTagFields() else s.globalTagFields,
                                                 removeChaptersOnPropEdit = false,
                                                 removeTagsOnPropEdit = false
                                             )

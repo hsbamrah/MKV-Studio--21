@@ -162,13 +162,7 @@ fun MultiplexerScreen(
     }
 
     val coverAmbient = rememberCoverAmbientColor(state.coverPreviewPath)
-    val hasEmbeddedImage = remember(state.attachments) {
-        state.attachments.any {
-            it.contentType.startsWith("image/", ignoreCase = true) ||
-                it.fileName.startsWith("cover.", ignoreCase = true)
-        }
-    }
-    val heroAmbientTint = coverAmbient ?: if (hasEmbeddedImage) cs.primary else null
+    val heroAccentColor = coverAmbient ?: cs.primary
     val videoBytes = remember(state.tracks) { state.tracks.filter { it.type == "video" }.sumOf { it.sizeBytes ?: 0L } }
     val audioBytes = remember(state.tracks) { state.tracks.filter { it.type == "audio" }.sumOf { it.sizeBytes ?: 0L } }
     val subBytes = remember(state.tracks) { state.tracks.filter { it.type == "subtitles" }.sumOf { it.sizeBytes ?: 0L } }
@@ -186,32 +180,12 @@ fun MultiplexerScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
-            // 1. Expressive Media Summary Hero Card with Cover-Art Ambient Glow & Composition Bar
+            // 1. Expressive Media Summary Hero Card with Subtle Tonal Accent Wash & Composition Bar
             item(key = "media_summary_strip") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(CardShape24)
-                        .background(cs.surfaceContainer)
-                        .then(
-                            if (heroAmbientTint != null) {
-                                Modifier.background(
-                                    Brush.radialGradient(
-                                        colors = listOf(
-                                            heroAmbientTint.copy(alpha = if (sp.isDark) 0.24f else 0.15f),
-                                            Color.Transparent
-                                        ),
-                                        center = Offset(110f, 95f),
-                                        radius = 620f
-                                    )
-                                )
-                            } else Modifier
-                        )
-                        .border(
-                            1.dp,
-                            heroAmbientTint?.copy(alpha = 0.34f) ?: cardHairlineColor(),
-                            CardShape24
-                        )
+                        .heroAccentCard(shape = CardShape24, accentColor = heroAccentColor)
                         .padding(14.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -279,101 +253,105 @@ fun MultiplexerScreen(
                             attachmentBytes = attBytes
                         )
 
-                        // Compact inline Overwrite + Title/Filename toggle row
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                        // Unspaced wrapper prevents phantom lower-border spacing jump when Title & File closes
+                        Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(PillShape12)
-                                    .background(
-                                        if (effectiveOverwrite) cs.primaryContainer.copy(alpha = 0.55f)
-                                        else cs.surfaceContainerLow
-                                    )
-                                    .border(
-                                        1.dp,
-                                        if (effectiveOverwrite) cs.primary.copy(alpha = 0.4f) else cardHairlineColor(),
-                                        PillShape12
-                                    )
-                                    .clickable(enabled = canOverwrite) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onToggleOverwriteOriginal(!state.overwriteOriginal)
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp)
-                            ) {
-                                ExpressiveCheckBox(
-                                    checked = effectiveOverwrite,
-                                    onCheckedChange = { if (canOverwrite) onToggleOverwriteOriginal(it) }
-                                )
-                                Text(
-                                    text = when {
-                                        isSplitActive -> "Overwrite off (split)"
-                                        !state.isMatroskaContainer -> "Remux to new MKV"
-                                        effectiveOverwrite -> "Overwrite original MKV"
-                                        else -> "Save as new MKV"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (effectiveOverwrite) cs.onPrimaryContainer else cs.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .clip(PillShape12)
-                                    .background(if (titleDrawerOpen) cs.secondaryContainer else cs.surfaceContainerHigh)
-                                    .border(1.dp, cardHairlineColor(), PillShape12)
-                                    .clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        titleDrawerOpen = !titleDrawerOpen
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = "Title & File",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (titleDrawerOpen) cs.onSecondaryContainer else cs.onSurfaceVariant
-                                )
-                                Icon(
-                                    imageVector = StudioIcons.ChevronDown,
-                                    contentDescription = null,
-                                    tint = if (titleDrawerOpen) cs.onSecondaryContainer else cs.onSurfaceVariant,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            }
-                        }
-
-                        AnimatedVisibility(
-                            visible = titleDrawerOpen,
-                            enter = expandVertically(ExpressiveMotion.defaultSpatial()) + fadeIn(ExpressiveMotion.defaultEffects()),
-                            exit = shrinkVertically(ExpressiveMotion.defaultSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
-                        ) {
-                            Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                StudioTextField(
-                                    value = state.segmentTitle,
-                                    onValueChange = onSegmentTitleChange,
-                                    label = "Segment Title",
-                                    placeholder = "Movie or Episode Title"
-                                )
-                                if (!effectiveOverwrite) {
-                                    StudioTextField(
-                                        value = state.outputFileName,
-                                        onValueChange = onOutputFileNameChange,
-                                        label = "Output Filename (.mkv)",
-                                        placeholder = "output_muxed.mkv",
-                                        monospace = true
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(PillShape12)
+                                        .background(
+                                            if (effectiveOverwrite) cs.primaryContainer.copy(alpha = 0.55f)
+                                            else cs.surfaceContainerLow
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (effectiveOverwrite) cs.primary.copy(alpha = 0.4f) else cardHairlineColor(),
+                                            PillShape12
+                                        )
+                                        .clickable(enabled = canOverwrite) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onToggleOverwriteOriginal(!state.overwriteOriginal)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    ExpressiveCheckBox(
+                                        checked = effectiveOverwrite,
+                                        onCheckedChange = { if (canOverwrite) onToggleOverwriteOriginal(it) }
                                     )
+                                    Text(
+                                        text = when {
+                                            isSplitActive -> "Overwrite off (split)"
+                                            !state.isMatroskaContainer -> "Remux to new MKV"
+                                            effectiveOverwrite -> "Overwrite original MKV"
+                                            else -> "Save as new MKV"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (effectiveOverwrite) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .clip(PillShape12)
+                                        .background(if (titleDrawerOpen) cs.secondaryContainer else cs.surfaceContainerHigh)
+                                        .border(1.dp, cardHairlineColor(), PillShape12)
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            titleDrawerOpen = !titleDrawerOpen
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "Title & File",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (titleDrawerOpen) cs.onSecondaryContainer else cs.onSurfaceVariant
+                                    )
+                                    Icon(
+                                        imageVector = StudioIcons.ChevronDown,
+                                        contentDescription = null,
+                                        tint = if (titleDrawerOpen) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = titleDrawerOpen,
+                                enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(tween(150)),
+                                exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(tween(110))
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    StudioTextField(
+                                        value = state.segmentTitle,
+                                        onValueChange = onSegmentTitleChange,
+                                        label = "Segment Title",
+                                        placeholder = "Movie or Episode Title"
+                                    )
+                                    if (!effectiveOverwrite) {
+                                        StudioTextField(
+                                            value = state.outputFileName,
+                                            onValueChange = onOutputFileNameChange,
+                                            label = "Output Filename (.mkv)",
+                                            placeholder = "output_muxed.mkv",
+                                            monospace = true
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -399,8 +377,7 @@ fun MultiplexerScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(top = 10.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -472,11 +449,13 @@ fun MultiplexerScreen(
 
                     AnimatedVisibility(
                         visible = moreActionsOpen,
-                        enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
-                        exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
+                        enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(tween(140)),
+                        exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(tween(110))
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Row(
@@ -961,8 +940,8 @@ fun MultiplexerScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Icon(StudioIcons.Plus, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(14.dp))
-                                    Text("+ File", style = MaterialTheme.typography.labelMedium, color = cs.onSecondaryContainer)
+                                    Icon(StudioIcons.Type, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(13.dp))
+                                    Text("Font / File", style = MaterialTheme.typography.labelMedium, color = cs.onSecondaryContainer)
                                 }
                             }
                         }
@@ -1446,13 +1425,14 @@ fun MultiplexerScreen(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StudioTextField(
+                    StudioOptionPickerField(
                         value = trackToEdit.language,
                         onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(language = v) } },
                         label = "Language Code",
                         placeholder = "eng / jpn / hin",
-                        monospace = true,
-                        modifier = Modifier.weight(1f)
+                        options = ISO_LANGUAGE_OPTIONS,
+                        sheetTitle = "Language Code (ISO 639-2)",
+                        modifier = Modifier.weight(1.15f)
                     )
                     StudioTextField(
                         value = trackToEdit.delayMs.toString(),
@@ -1464,7 +1444,7 @@ fun MultiplexerScreen(
                         placeholder = "0",
                         monospace = true,
                         numeric = true,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(0.85f)
                     )
                 }
 
@@ -1490,12 +1470,14 @@ fun MultiplexerScreen(
                 }
 
                 if (state.advancedSettings.matroskaV4FlagsEnabled) {
-                    StudioTextField(
+                    StudioOptionPickerField(
                         value = trackToEdit.languageIetf,
                         onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(languageIetf = v) } },
                         label = "BCP 47 Language IETF",
-                        placeholder = "e.g. en-US, ja-JP, pt-BR",
-                        monospace = true
+                        placeholder = "Select e.g. en-US, ja-JP, hi-IN",
+                        options = BCP47_LANGUAGE_OPTIONS,
+                        sheetTitle = "BCP 47 Language (IETF)",
+                        allowClear = true
                     )
                 }
 
@@ -1578,12 +1560,14 @@ fun MultiplexerScreen(
                 }
 
                 if (state.advancedSettings.subWebmSanitizerEnabled && trackToEdit.type == "subtitles") {
-                    StudioTextField(
+                    StudioOptionPickerField(
                         value = trackToEdit.subCharset,
                         onValueChange = { v -> onUpdateTrack(trackToEdit.id) { it.copy(subCharset = v) } },
                         label = "Subtitle Charset (--sub-charset)",
-                        placeholder = "e.g. UTF-8, Windows-1252, Shift_JIS",
-                        monospace = true
+                        placeholder = "Select e.g. UTF-8, Windows-1252, Shift_JIS",
+                        options = SUBTITLE_CHARSET_OPTIONS,
+                        sheetTitle = "Subtitle Charset (--sub-charset)",
+                        allowClear = true
                     )
                 }
 
@@ -1763,13 +1747,11 @@ private fun WelcomeCanvas(
     ) {
         Spacer(modifier = Modifier.height(6.dp))
 
-        // Hero Open Card with rotating M3 Expressive SoftBurst Halo & capability chips
+        // Hero Open Card with subtle tonal accent wash, rotating SoftBurst Halo & capability chips
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(CardShape24)
-                .background(cs.surfaceContainer)
-                .border(1.dp, cardHairlineColor(), CardShape24)
+                .heroAccentCard(shape = CardShape24)
                 .padding(horizontal = 22.dp, vertical = 26.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)

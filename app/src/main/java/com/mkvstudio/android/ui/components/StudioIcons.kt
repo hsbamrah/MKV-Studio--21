@@ -293,4 +293,13 @@ object StudioIcons {
             "M12 17h0.01"
         )
     }
+
+    val Type: ImageVector by lazy {
+        lucideIcon(
+            "Type",
+            "M4 7V4h16v3",
+            "M9 20h6",
+            "M12 4v16"
+        )
+    }
 }

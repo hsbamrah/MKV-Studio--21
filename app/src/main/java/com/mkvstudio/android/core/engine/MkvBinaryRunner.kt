@@ -204,7 +204,38 @@ class MkvBinaryRunner(private val context: Context) {
                 proc.inputStream.bufferedReader().use { it.readText() }
                 proc.waitFor()
                 if (outFile.exists() && outFile.length() > 0L) {
-                    outFile.readText()
+                    outFile.readText(Charsets.UTF_8)
+                } else {
+                    ""
+                }
+            }
+        }
+
+    /**
+     * Extracts existing tags XML from a Matroska container so the Header Editor can
+     * pre-populate global XML tag fields (TITLE, DIRECTOR, DATE_RELEASED, IMDB, SUMMARY).
+     */
+    suspend fun extractGlobalTagsXml(filePath: String, outFile: File): Result<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val binary = resolveBinary(MkvTool.MKVEXTRACT)
+                require(binary.exists()) { "mkvextract binary missing" }
+                outFile.parentFile?.mkdirs()
+                if (outFile.exists()) outFile.delete()
+                val pb = ProcessBuilder(
+                    binary.absolutePath,
+                    filePath,
+                    "tags",
+                    outFile.absolutePath
+                ).apply {
+                    configureEnv(this)
+                    redirectErrorStream(true)
+                }
+                val proc = pb.start()
+                proc.inputStream.bufferedReader().use { it.readText() }
+                proc.waitFor()
+                if (outFile.exists() && outFile.length() > 0L) {
+                    outFile.readText(Charsets.UTF_8)
                 } else {
                     ""
                 }

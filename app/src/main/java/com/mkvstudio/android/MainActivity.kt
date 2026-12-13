@@ -1,8 +1,10 @@
 package com.mkvstudio.android
 
+import android.Manifest
 import android.app.Activity
 import android.content.ClipDescription
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -18,15 +20,17 @@ import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -54,13 +58,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mkvstudio.android.data.model.AdvancedMkvSettings
 import com.mkvstudio.android.data.model.AppAccentPalette
@@ -78,6 +83,7 @@ import com.mkvstudio.android.viewmodel.MkvStudioUiState
 import com.mkvstudio.android.viewmodel.MkvStudioViewModel
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
 enum class StudioDestination(val label: String) {
     MUX("Mux"),
@@ -264,7 +270,6 @@ class MainActivity : ComponentActivity() {
     ExperimentalMaterial3Api::class,
     ExperimentalMaterial3ExpressiveApi::class,
     ExperimentalLayoutApi::class,
-    ExperimentalSharedTransitionApi::class,
     ExperimentalFoundationApi::class
 )
 @Composable
@@ -283,6 +288,7 @@ fun MkvStudioRoot(
     var pendingExportPath by remember { mutableStateOf<String?>(null) }
     var pendingReplaceAttachmentId by remember { mutableStateOf<Int?>(null) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var showAllFilesPermissionDialog by remember { mutableStateOf(false) }
     var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
     var isDragTargetActive by remember { mutableStateOf(false) }
 
@@ -323,6 +329,31 @@ fun MkvStudioRoot(
                         context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
                     }
                 }
+            }
+        }
+    }
+
+    // First-run permission onboarding: request Notifications (API 33+) and All Files Access (API 30+)
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !state.hasAllFilesAccess) {
+            showAllFilesPermissionDialog = true
+        } else {
+            vm.markInitialPermissionsPrompted()
+        }
+    }
+
+    LaunchedEffect(state.initialPermissionsPrompted) {
+        if (!state.initialPermissionsPrompted) {
+            delay(450L)
+            val needsNotifications = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            val needsAllFiles = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !state.hasAllFilesAccess
+            when {
+                needsNotifications -> notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                needsAllFiles -> showAllFilesPermissionDialog = true
+                else -> vm.markInitialPermissionsPrompted()
             }
         }
     }
@@ -460,7 +491,22 @@ fun MkvStudioRoot(
     val showTabletInspectorPane = windowWidthSizeClass == WindowWidthSizeClass.Expanded &&
         state.activeFilePath != null &&
         currentTab != StudioDestination.INSPECT
-    val topBarScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+
+    val isScrolledDown by remember(currentTab, editSubTab) {
+        derivedStateOf {
+            when (currentTab) {
+                StudioDestination.MUX -> muxListState.firstVisibleItemIndex > 0 || muxListState.firstVisibleItemScrollOffset > 28
+                StudioDestination.EXTRACT -> extractListState.firstVisibleItemIndex > 0 || extractListState.firstVisibleItemScrollOffset > 28
+                StudioDestination.EDIT -> if (editSubTab == EditSubTab.HEADERS) {
+                    headersListState.firstVisibleItemIndex > 0 || headersListState.firstVisibleItemScrollOffset > 28
+                } else {
+                    chaptersListState.firstVisibleItemIndex > 0 || chaptersListState.firstVisibleItemScrollOffset > 28
+                }
+                StudioDestination.INSPECT -> inspectScrollState.value > 28
+                StudioDestination.JOBS -> jobsListState.firstVisibleItemIndex > 0 || jobsListState.firstVisibleItemScrollOffset > 28
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -483,30 +529,36 @@ fun MkvStudioRoot(
             )
     ) {
         Scaffold(
-            modifier = Modifier
-                .fillMaxSize()
-                .nestedScroll(topBarScrollBehavior.nestedScrollConnection),
+            modifier = Modifier.fillMaxSize(),
             containerColor = cs.surface,
             topBar = {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    MediumFlexibleTopAppBar(
+                    // Pinned TopAppBar: "MKV Studio" NEVER shifts vertically when scrolling up;
+                    // only the full MKV filename strip expands smoothly beneath it at the top of a page.
+                    TopAppBar(
                         title = {
-                            Text(
-                                text = "MKV Studio",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        subtitle = {
-                            Text(
-                                text = if (state.activeFilePath != null) {
-                                    state.activeFileName
-                                } else {
-                                    "Matroska Toolkit · ARM64 · API 37"
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Column {
+                                Text(
+                                    text = "MKV Studio",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (state.activeFilePath == null || isScrolledDown) {
+                                    Text(
+                                        text = if (state.activeFilePath != null) {
+                                            state.activeFileName
+                                        } else {
+                                            "Matroska Toolkit · ARM64"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         },
                         navigationIcon = {
                             Box(modifier = Modifier.padding(start = 12.dp, end = 6.dp)) {
@@ -565,13 +617,32 @@ fun MkvStudioRoot(
                             }
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = cs.surface,
-                            scrolledContainerColor = cs.surfaceContainerLow,
-                            titleContentColor = cs.onSurface,
-                            subtitleContentColor = cs.onSurfaceVariant
-                        ),
-                        scrollBehavior = topBarScrollBehavior
+                            containerColor = if (isScrolledDown) cs.surfaceContainerLow else cs.surface,
+                            titleContentColor = cs.onSurface
+                        )
                     )
+
+                    // Scroll-responsive full MKV title strip: expands cleanly ONLY when scrolled up at top
+                    AnimatedVisibility(
+                        visible = state.activeFilePath != null && !isScrolledDown,
+                        enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(tween(150)),
+                        exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(tween(110))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(cs.surface)
+                                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                        ) {
+                            Text(
+                                text = state.activeFileName,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = cs.onSurfaceVariant,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
 
                     // Material 3 Expressive 1.5 Wavy Import Progress + ContainedLoadingIndicator
                     if (state.isLoadingFile) {
@@ -610,8 +681,8 @@ fun MkvStudioRoot(
                     // Integrated Inline Error & Low-Battery Alert Banners (zero pop-up toasts!)
                     AnimatedVisibility(
                         visible = !state.errorMessage.isNullOrBlank(),
-                        enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
-                        exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
+                        enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(tween(140)),
+                        exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(tween(110))
                     ) {
                         state.errorMessage?.let { errText ->
                             Row(
@@ -659,8 +730,8 @@ fun MkvStudioRoot(
 
                     AnimatedVisibility(
                         visible = !state.lowBatteryWarning.isNullOrBlank(),
-                        enter = expandVertically(ExpressiveMotion.fastSpatial()) + fadeIn(ExpressiveMotion.fastEffects()),
-                        exit = shrinkVertically(ExpressiveMotion.fastSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
+                        enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(tween(140)),
+                        exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(tween(110))
                     ) {
                         state.lowBatteryWarning?.let { warnText ->
                             Row(
@@ -723,14 +794,14 @@ fun MkvStudioRoot(
                         }
                     }
 
-                    if (topBarScrollBehavior.state.collapsedFraction > 0.05f) {
+                    if (isScrolledDown) {
                         HorizontalDivider(color = cardHairlineColor(), thickness = 1.dp)
                     }
                 }
             },
             bottomBar = {
                 if (!useNavigationRail && !imeVisible) {
-                    // Compact Phone: Crisp Solid Tonal Detached Floating Pill Navigation Dock (zero glass blur)
+                    // Compact Phone: GPU-accelerated Detached Floating Pill Navigation Dock (zero layout thrash on fast taps)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -751,26 +822,31 @@ fun MkvStudioRoot(
                         ) {
                             StudioDestination.entries.forEach { dest ->
                                 val active = currentTab == dest
-                                val pillBg by animateColorAsState(
-                                    targetValue = if (active) cs.secondaryContainer else Color.Transparent,
-                                    animationSpec = ExpressiveMotion.defaultEffects(),
-                                    label = "NavPillBg"
+                                val indicatorProgress by animateFloatAsState(
+                                    targetValue = if (active) 1f else 0f,
+                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 680f),
+                                    label = "NavIndicator"
+                                )
+                                val iconScale by animateFloatAsState(
+                                    targetValue = if (active) 1.06f else 0.96f,
+                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 680f),
+                                    label = "NavIconScale"
                                 )
                                 val iconTint by animateColorAsState(
                                     targetValue = if (active) cs.onSecondaryContainer else cs.onSurfaceVariant,
-                                    animationSpec = ExpressiveMotion.defaultEffects(),
+                                    animationSpec = tween(150),
                                     label = "NavIconTint"
                                 )
-                                val pillWidth by animateDpAsState(
-                                    targetValue = if (active) 56.dp else 44.dp,
-                                    animationSpec = ExpressiveMotion.fastSpatial(),
-                                    label = "NavPillWidth"
+                                val labelColor by animateColorAsState(
+                                    targetValue = if (active) cs.onSurface else cs.onSurfaceVariant,
+                                    animationSpec = tween(150),
+                                    label = "NavLabelColor"
                                 )
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(22.dp))
-                                        .expressivePressClickable(pressedScale = 0.93f) {
+                                        .expressivePressClickable(pressedScale = 0.94f) {
                                             if (currentTab != dest) {
                                                 fireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
                                                 currentTab = dest
@@ -782,17 +858,31 @@ fun MkvStudioRoot(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .width(pillWidth)
-                                            .height(30.dp)
-                                            .clip(CircleShape)
-                                            .background(pillBg),
+                                            .width(56.dp)
+                                            .height(30.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .graphicsLayer {
+                                                    scaleX = 0.60f + (0.40f * indicatorProgress)
+                                                    alpha = indicatorProgress
+                                                    shape = CircleShape
+                                                    clip = true
+                                                }
+                                                .background(cs.secondaryContainer)
+                                        )
                                         Icon(
                                             imageVector = destinationIcon(dest),
                                             contentDescription = dest.label,
                                             tint = iconTint,
-                                            modifier = Modifier.size(18.dp)
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .graphicsLayer {
+                                                    scaleX = iconScale
+                                                    scaleY = iconScale
+                                                }
                                         )
                                         if (dest == StudioDestination.JOBS && runningJobs > 0) {
                                             Box(
@@ -817,7 +907,7 @@ fun MkvStudioRoot(
                                         text = dest.label,
                                         fontSize = 10.sp,
                                         fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
-                                        color = if (active) cs.onSurface else cs.onSurfaceVariant,
+                                        color = labelColor,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -899,24 +989,29 @@ fun MkvStudioRoot(
                     VerticalDivider(color = cardHairlineColor(), thickness = 1.dp)
                 }
 
-                // Primary Workspace Pane with Predictive Back Choreography & SharedTransitionLayout
+                // Primary Workspace Pane with Predictive Back Choreography & crisp directional tab switching
                 Box(
                     modifier = Modifier
                         .weight(if (showTabletInspectorPane) 1.35f else 1f)
                         .fillMaxHeight()
-                        .scale(1f - (predictiveBackProgress * 0.04f))
-                        .offset(x = (predictiveBackProgress * 18f).dp)
+                        .graphicsLayer {
+                            val s = 1f - (predictiveBackProgress * 0.04f)
+                            scaleX = s
+                            scaleY = s
+                            translationX = predictiveBackProgress * 18.dp.toPx()
+                        }
                 ) {
-                    SharedTransitionLayout {
-                        AnimatedContent(
-                            targetState = currentTab,
-                            transitionSpec = {
-                                (fadeIn(ExpressiveMotion.defaultEffects()) +
-                                    slideInVertically(ExpressiveMotion.fastSpatial()) { it / 32 }) togetherWith
-                                    fadeOut(ExpressiveMotion.fastEffects())
-                            },
-                            label = "ExpressiveTabSwitch"
-                        ) { tab ->
+                    AnimatedContent(
+                        targetState = currentTab,
+                        transitionSpec = {
+                            val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                            (fadeIn(animationSpec = tween(160, easing = FastOutSlowInEasing)) +
+                                slideInHorizontally(animationSpec = tween(175, easing = FastOutSlowInEasing)) { w -> dir * (w / 24) })
+                                .togetherWith(fadeOut(animationSpec = tween(95, easing = FastOutSlowInEasing)))
+                                .using(SizeTransform(clip = false))
+                        },
+                        label = "ExpressiveTabSwitch"
+                    ) { tab ->
                             when (tab) {
                                 StudioDestination.MUX -> MultiplexerScreen(
                                     state = state,
@@ -1084,7 +1179,6 @@ fun MkvStudioRoot(
                                 )
                             }
                         }
-                    }
                 }
 
                 // Expanded Tablet Two-Pane Detail: Live Container Inspector alongside active editor
@@ -1153,6 +1247,54 @@ fun MkvStudioRoot(
                 }
             }
         }
+    }
+
+    // First-run Direct Storage Access (All Files) prompt dialog
+    if (showAllFilesPermissionDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showAllFilesPermissionDialog = false
+                vm.markInitialPermissionsPrompted()
+            },
+            containerColor = cs.surfaceContainerHigh,
+            shape = CardShape24,
+            title = {
+                Text(
+                    text = "Allow All Files Access",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = cs.onSurface
+                )
+            },
+            text = {
+                Text(
+                    text = "Enable Direct Storage Access so MKV Studio can edit headers, chapters, cover art, and XML tags directly in-place without copying entire video files.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showAllFilesPermissionDialog = false
+                        vm.markInitialPermissionsPrompted()
+                        openAllFilesAccessSettings()
+                    },
+                    shape = CircleShape
+                ) {
+                    Text("Grant Access")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showAllFilesPermissionDialog = false
+                        vm.markInitialPermissionsPrompted()
+                    }
+                ) {
+                    Text("Not Now")
+                }
+            }
+        )
     }
 
     // Settings Bottom Sheet (Appearance + Contrast + Storage & Guard + Advanced MKVToolNix Settings + Changelog + About)

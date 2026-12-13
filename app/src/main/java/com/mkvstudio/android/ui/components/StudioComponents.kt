@@ -28,19 +28,24 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -100,8 +105,8 @@ val ChipShape10 = RoundedCornerShape(8.dp)
 val CheckBoxShape = RoundedCornerShape(6.dp)
 
 /**
- * Official Jetpack Compose Material 3 Expressive 1.5 MaterialShapes (RoundedPolygon)
- * powering shape-coded stream badges, completion medallions, and empty-state halos.
+ * Official Jetpack Compose Material 3 Expressive 1.5 MaterialShapes (RoundedPolygon).
+ * Material3's toShape() is @Composable and internally remembers its Shape instance.
  */
 val ExpressiveCloverShape: Shape
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -127,6 +132,36 @@ val ExpressiveArchShape: Shape
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Composable
     get() = MaterialShapes.Arch.toShape()
+
+/**
+ * Subtle tonal accent background wash for Hero cards (solid M3E tonal surface, zero blur).
+ */
+@Composable
+fun Modifier.heroAccentCard(
+    shape: Shape = CardShape24,
+    accentColor: Color = MaterialTheme.colorScheme.primary
+): Modifier {
+    val cs = MaterialTheme.colorScheme
+    val sp = LocalStreamPalette.current
+    val topAlpha = if (sp.isDark) 0.16f else 0.11f
+    val midAlpha = if (sp.isDark) 0.07f else 0.04f
+    val borderAlpha = if (sp.isDark) 0.28f else 0.22f
+    return this
+        .clip(shape)
+        .background(cs.surfaceContainer)
+        .background(
+            Brush.linearGradient(
+                colors = listOf(
+                    accentColor.copy(alpha = topAlpha),
+                    cs.primaryContainer.copy(alpha = midAlpha),
+                    Color.Transparent
+                ),
+                start = Offset(0f, 0f),
+                end = Offset(720f, 520f)
+            )
+        )
+        .border(1.dp, accentColor.copy(alpha = borderAlpha), shape)
+}
 
 /**
  * Android 17 Expressive semantic haptic vocabulary synchronized with spring detents.
@@ -417,6 +452,7 @@ fun ExpressiveSoftBurstBadge(
         deg
     } else 0f
 
+    val softBurstShape = ExpressiveSoftBurstShape
     Box(
         modifier = modifier.size(size),
         contentAlignment = Alignment.Center
@@ -424,8 +460,11 @@ fun ExpressiveSoftBurstBadge(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .rotate(rotation)
-                .clip(ExpressiveSoftBurstShape)
+                .graphicsLayer {
+                    rotationZ = rotation
+                    shape = softBurstShape
+                    clip = true
+                }
                 .background(containerColor)
         )
         content(contentColor)
@@ -1052,8 +1091,8 @@ fun StudioAccordionCard(
         }
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically(ExpressiveMotion.defaultSpatial()) + fadeIn(ExpressiveMotion.defaultEffects()),
-            exit = shrinkVertically(ExpressiveMotion.defaultSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
+            enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(tween(150)),
+            exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(tween(110))
         ) {
             Column(
                 modifier = Modifier
@@ -1572,5 +1611,452 @@ fun OverwriteOriginalRow(
             onCheckedChange = if (enabled) onCheckedChange else null,
             enabled = enabled
         )
+    }
+}
+
+@Immutable
+data class StudioPickerOption(
+    val value: String,
+    val label: String,
+    val hint: String = ""
+)
+
+val ISO_LANGUAGE_OPTIONS = listOf(
+    StudioPickerOption("eng", "English", "ISO 639-2"),
+    StudioPickerOption("jpn", "Japanese", "ISO 639-2"),
+    StudioPickerOption("hin", "Hindi", "ISO 639-2"),
+    StudioPickerOption("tam", "Tamil", "ISO 639-2"),
+    StudioPickerOption("tel", "Telugu", "ISO 639-2"),
+    StudioPickerOption("mal", "Malayalam", "ISO 639-2"),
+    StudioPickerOption("kan", "Kannada", "ISO 639-2"),
+    StudioPickerOption("ben", "Bengali", "ISO 639-2"),
+    StudioPickerOption("mar", "Marathi", "ISO 639-2"),
+    StudioPickerOption("guj", "Gujarati", "ISO 639-2"),
+    StudioPickerOption("pan", "Punjabi", "ISO 639-2"),
+    StudioPickerOption("urd", "Urdu", "ISO 639-2"),
+    StudioPickerOption("spa", "Spanish", "ISO 639-2"),
+    StudioPickerOption("fre", "French", "ISO 639-2"),
+    StudioPickerOption("ger", "German", "ISO 639-2"),
+    StudioPickerOption("ita", "Italian", "ISO 639-2"),
+    StudioPickerOption("por", "Portuguese", "ISO 639-2"),
+    StudioPickerOption("rus", "Russian", "ISO 639-2"),
+    StudioPickerOption("chi", "Chinese", "ISO 639-2"),
+    StudioPickerOption("kor", "Korean", "ISO 639-2"),
+    StudioPickerOption("ara", "Arabic", "ISO 639-2"),
+    StudioPickerOption("tur", "Turkish", "ISO 639-2"),
+    StudioPickerOption("pol", "Polish", "ISO 639-2"),
+    StudioPickerOption("dut", "Dutch", "ISO 639-2"),
+    StudioPickerOption("swe", "Swedish", "ISO 639-2"),
+    StudioPickerOption("nor", "Norwegian", "ISO 639-2"),
+    StudioPickerOption("dan", "Danish", "ISO 639-2"),
+    StudioPickerOption("fin", "Finnish", "ISO 639-2"),
+    StudioPickerOption("vie", "Vietnamese", "ISO 639-2"),
+    StudioPickerOption("tha", "Thai", "ISO 639-2"),
+    StudioPickerOption("ind", "Indonesian", "ISO 639-2"),
+    StudioPickerOption("may", "Malay", "ISO 639-2"),
+    StudioPickerOption("ukr", "Ukrainian", "ISO 639-2"),
+    StudioPickerOption("ces", "Czech", "ISO 639-2"),
+    StudioPickerOption("slk", "Slovak", "ISO 639-2"),
+    StudioPickerOption("hun", "Hungarian", "ISO 639-2"),
+    StudioPickerOption("ron", "Romanian", "ISO 639-2"),
+    StudioPickerOption("bul", "Bulgarian", "ISO 639-2"),
+    StudioPickerOption("hrv", "Croatian", "ISO 639-2"),
+    StudioPickerOption("srp", "Serbian", "ISO 639-2"),
+    StudioPickerOption("gre", "Greek", "ISO 639-2"),
+    StudioPickerOption("heb", "Hebrew", "ISO 639-2"),
+    StudioPickerOption("per", "Persian", "ISO 639-2"),
+    StudioPickerOption("fil", "Filipino", "ISO 639-2"),
+    StudioPickerOption("und", "Undetermined", "Default"),
+    StudioPickerOption("zxx", "No Linguistic Content", "Silent / SFX")
+)
+
+val BCP47_LANGUAGE_OPTIONS = listOf(
+    StudioPickerOption("en", "English", "Generic"),
+    StudioPickerOption("en-US", "English (United States)", "US"),
+    StudioPickerOption("en-GB", "English (United Kingdom)", "UK"),
+    StudioPickerOption("ja", "Japanese", "Generic"),
+    StudioPickerOption("ja-JP", "Japanese (Japan)", "JP"),
+    StudioPickerOption("hi", "Hindi", "Generic"),
+    StudioPickerOption("hi-IN", "Hindi (India)", "IN"),
+    StudioPickerOption("ta", "Tamil", "Generic"),
+    StudioPickerOption("ta-IN", "Tamil (India)", "IN"),
+    StudioPickerOption("te", "Telugu", "Generic"),
+    StudioPickerOption("te-IN", "Telugu (India)", "IN"),
+    StudioPickerOption("ml-IN", "Malayalam (India)", "IN"),
+    StudioPickerOption("kn-IN", "Kannada (India)", "IN"),
+    StudioPickerOption("bn-IN", "Bengali (India)", "IN"),
+    StudioPickerOption("mr-IN", "Marathi (India)", "IN"),
+    StudioPickerOption("ur-PK", "Urdu (Pakistan)", "PK"),
+    StudioPickerOption("es", "Spanish", "Generic"),
+    StudioPickerOption("es-ES", "Spanish (Spain)", "ES"),
+    StudioPickerOption("es-419", "Spanish (Latin America)", "419"),
+    StudioPickerOption("fr", "French", "Generic"),
+    StudioPickerOption("fr-FR", "French (France)", "FR"),
+    StudioPickerOption("fr-CA", "French (Canada)", "CA"),
+    StudioPickerOption("de", "German", "Generic"),
+    StudioPickerOption("de-DE", "German (Germany)", "DE"),
+    StudioPickerOption("it", "Italian", "Generic"),
+    StudioPickerOption("it-IT", "Italian (Italy)", "IT"),
+    StudioPickerOption("pt", "Portuguese", "Generic"),
+    StudioPickerOption("pt-BR", "Portuguese (Brazil)", "BR"),
+    StudioPickerOption("pt-PT", "Portuguese (Portugal)", "PT"),
+    StudioPickerOption("ru", "Russian", "RU"),
+    StudioPickerOption("zh-Hans", "Chinese (Simplified)", "Hans"),
+    StudioPickerOption("zh-Hant", "Chinese (Traditional)", "Hant"),
+    StudioPickerOption("zh-CN", "Chinese (Mainland China)", "CN"),
+    StudioPickerOption("zh-TW", "Chinese (Taiwan)", "TW"),
+    StudioPickerOption("ko", "Korean", "Generic"),
+    StudioPickerOption("ko-KR", "Korean (South Korea)", "KR"),
+    StudioPickerOption("ar", "Arabic", "AR"),
+    StudioPickerOption("tr", "Turkish", "TR"),
+    StudioPickerOption("pl", "Polish", "PL"),
+    StudioPickerOption("nl", "Dutch", "NL"),
+    StudioPickerOption("sv", "Swedish", "SV"),
+    StudioPickerOption("vi", "Vietnamese", "VI"),
+    StudioPickerOption("th", "Thai", "TH"),
+    StudioPickerOption("id", "Indonesian", "ID"),
+    StudioPickerOption("uk", "Ukrainian", "UK"),
+    StudioPickerOption("und", "Undetermined", "Fallback")
+)
+
+val SUBTITLE_CHARSET_OPTIONS = listOf(
+    StudioPickerOption("UTF-8", "Unicode UTF-8", "Recommended"),
+    StudioPickerOption("UTF-16LE", "Unicode UTF-16 Little Endian", "Unicode"),
+    StudioPickerOption("UTF-16BE", "Unicode UTF-16 Big Endian", "Unicode"),
+    StudioPickerOption("Windows-1252", "Western European (CP1252)", "EN / FR / DE / ES"),
+    StudioPickerOption("ISO-8859-1", "Latin-1 Western European", "Western"),
+    StudioPickerOption("ISO-8859-15", "Latin-9 Western European", "Euro"),
+    StudioPickerOption("Windows-1250", "Central European (CP1250)", "PL / CS / HU"),
+    StudioPickerOption("ISO-8859-2", "Latin-2 Central European", "Central EU"),
+    StudioPickerOption("Windows-1251", "Cyrillic (CP1251)", "RU / UK / BG"),
+    StudioPickerOption("KOI8-R", "Cyrillic KOI8-R", "Russian"),
+    StudioPickerOption("Windows-1253", "Greek (CP1253)", "Greek"),
+    StudioPickerOption("Windows-1254", "Turkish (CP1254)", "Turkish"),
+    StudioPickerOption("Windows-1255", "Hebrew (CP1255)", "Hebrew"),
+    StudioPickerOption("Windows-1256", "Arabic (CP1256)", "Arabic"),
+    StudioPickerOption("Windows-1257", "Baltic (CP1257)", "Baltic"),
+    StudioPickerOption("Windows-1258", "Vietnamese (CP1258)", "Vietnamese"),
+    StudioPickerOption("Shift_JIS", "Japanese Shift-JIS", "Japanese"),
+    StudioPickerOption("EUC-JP", "Japanese EUC-JP", "Japanese"),
+    StudioPickerOption("EUC-KR", "Korean EUC-KR", "Korean"),
+    StudioPickerOption("GB18030", "Chinese GB18030", "Simplified"),
+    StudioPickerOption("GBK", "Chinese GBK", "Simplified"),
+    StudioPickerOption("Big5", "Chinese Big5", "Traditional"),
+    StudioPickerOption("TIS-620", "Thai TIS-620", "Thai"),
+    StudioPickerOption("ASCII", "US-ASCII", "Basic Latin")
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun StudioOptionPickerField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    placeholder: String,
+    options: List<StudioPickerOption>,
+    sheetTitle: String = label,
+    allowClear: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+    val fireHaptic = rememberStudioHaptic()
+    var sheetOpen by remember { mutableStateOf(false) }
+
+    val matchedOption = remember(value, options) {
+        options.firstOrNull { it.value.equals(value.trim(), ignoreCase = true) }
+    }
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = cs.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(cs.surfaceContainerLow)
+                .border(1.dp, cardHairlineColor(), RoundedCornerShape(12.dp))
+                .clickable {
+                    fireHaptic(StudioHaptic.TICK)
+                    sheetOpen = true
+                }
+                .padding(horizontal = 11.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (value.isNotBlank()) {
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontFamily = StudioMonoFont,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = cs.onSurface,
+                    maxLines = 1
+                )
+                if (matchedOption != null) {
+                    Text(
+                        text = "· ${matchedOption.label}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            } else {
+                Text(
+                    text = placeholder,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = StudioMonoFont),
+                    color = cs.onSurfaceVariant.copy(alpha = 0.65f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Icon(
+                imageVector = StudioIcons.ChevronDown,
+                contentDescription = "Choose $label",
+                tint = cs.onSurfaceVariant,
+                modifier = Modifier.size(14.dp)
+            )
+        }
+    }
+
+    if (sheetOpen) {
+        var query by remember { mutableStateOf("") }
+        val trimmedQuery = query.trim()
+        val filtered = remember(trimmedQuery, options) {
+            if (trimmedQuery.isEmpty()) options
+            else options.filter { opt ->
+                opt.value.contains(trimmedQuery, ignoreCase = true) ||
+                    opt.label.contains(trimmedQuery, ignoreCase = true) ||
+                    opt.hint.contains(trimmedQuery, ignoreCase = true)
+            }
+        }
+        val exactMatch = remember(trimmedQuery, options) {
+            options.any { it.value.equals(trimmedQuery, ignoreCase = true) }
+        }
+
+        ModalBottomSheet(
+            onDismissRequest = { sheetOpen = false },
+            containerColor = cs.surfaceContainerLow,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = {
+                BottomSheetDefaults.DragHandle(color = cs.onSurfaceVariant.copy(alpha = 0.35f))
+            }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.76f)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = sheetTitle,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = cs.onSurface
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (allowClear && value.isNotBlank()) {
+                            Text(
+                                text = "Clear",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = cs.error,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(cs.errorContainer.copy(alpha = 0.7f))
+                                    .clickable {
+                                        fireHaptic(StudioHaptic.TICK)
+                                        onValueChange("")
+                                        sheetOpen = false
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(cs.surfaceContainerHigh)
+                                .clickable { sheetOpen = false },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(StudioIcons.Close, "Close", tint = cs.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                }
+
+                // Search or custom code box
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(cs.surfaceContainer)
+                        .border(1.dp, cardHairlineColor(), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(StudioIcons.Search, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (query.isEmpty()) {
+                            Text(
+                                text = "Search supported options or type custom code...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant.copy(alpha = 0.7f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = cs.onSurface),
+                            cursorBrush = SolidColor(cs.primary),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (query.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(cs.surfaceContainerHigh)
+                                .clickable { query = "" },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(StudioIcons.Close, "Clear search", tint = cs.onSurfaceVariant, modifier = Modifier.size(11.dp))
+                        }
+                    }
+                }
+
+                if (trimmedQuery.isNotEmpty() && !exactMatch) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(cs.primaryContainer.copy(alpha = 0.65f))
+                            .border(1.dp, cs.primary.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                            .clickable {
+                                fireHaptic(StudioHaptic.CONFIRM)
+                                onValueChange(trimmedQuery)
+                                sheetOpen = false
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Use custom value",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.onPrimaryContainer.copy(alpha = 0.8f)
+                            )
+                            Text(
+                                text = trimmedQuery,
+                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = StudioMonoFont),
+                                color = cs.onPrimaryContainer
+                            )
+                        }
+                        Icon(StudioIcons.Check, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(16.dp))
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp)
+                ) {
+                    items(filtered, key = { it.value }) { opt ->
+                        val selected = value.trim().equals(opt.value, ignoreCase = true)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (selected) cs.secondaryContainer else cs.surfaceContainer)
+                                .border(
+                                    1.dp,
+                                    if (selected) cs.primary.copy(alpha = 0.35f) else cardHairlineColor(),
+                                    RoundedCornerShape(14.dp)
+                                )
+                                .clickable {
+                                    fireHaptic(StudioHaptic.CONFIRM)
+                                    onValueChange(opt.value)
+                                    sheetOpen = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (selected) cs.primary else cs.surfaceContainerHigh)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = opt.value,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFamily = StudioMonoFont,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = if (selected) cs.onPrimary else cs.onSurface
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = opt.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) cs.onSecondaryContainer else cs.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (opt.hint.isNotBlank()) {
+                                    Text(
+                                        text = opt.hint,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) cs.onSecondaryContainer.copy(alpha = 0.78f) else cs.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            if (selected) {
+                                Icon(
+                                    imageVector = StudioIcons.Check,
+                                    contentDescription = "Selected",
+                                    tint = cs.onSecondaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

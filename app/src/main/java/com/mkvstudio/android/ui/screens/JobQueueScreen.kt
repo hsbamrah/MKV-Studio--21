@@ -63,9 +63,7 @@ fun JobQueueScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(CardShape24)
-                    .background(cs.surfaceContainer)
-                    .border(1.dp, cardHairlineColor(), CardShape24)
+                    .heroAccentCard(shape = CardShape24)
                     .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -74,14 +72,14 @@ fun JobQueueScreen(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(cs.surfaceContainerHigh),
+                        .background(cs.primaryContainer.copy(alpha = 0.65f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(StudioIcons.Clock, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                    Icon(StudioIcons.Clock, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(22.dp))
                 }
                 Text("No Jobs Yet", style = MaterialTheme.typography.titleLarge, color = cs.onSurface)
                 Text(
-                    text = "Muxing, extraction, and header patch jobs will stream live progress and logs here.",
+                    text = "Muxing, extraction, and header patch jobs will appear here with live progress.",
                     style = MaterialTheme.typography.bodySmall,
                     color = cs.onSurfaceVariant,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -158,9 +156,7 @@ private fun JobCard(
 ) {
     val cs = MaterialTheme.colorScheme
     val sp = LocalStreamPalette.current
-    val clipboard = LocalClipboardManager.current
     val haptic = LocalHapticFeedback.current
-    var logsExpanded by remember(job.id) { mutableStateOf(job.status == JobStatus.FAILED) }
 
     val isRunning = job.status == JobStatus.RUNNING
     val isSaving = job.saveStatus == JobSaveStatus.SAVING
@@ -300,148 +296,89 @@ private fun JobCard(
             )
         }
 
-        // Size delta & action row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (deltaText != null) {
-                MicroChip(
-                    label = deltaText,
-                    tintBg = if (deltaText.startsWith("-")) sp.successBg else cs.surfaceContainerHigh,
-                    tintFg = if (deltaText.startsWith("-")) sp.successFg else cs.onSurfaceVariant,
-                    monospace = true
-                )
-            }
-
+        // Size delta & action row (Command & Logs removed for clean Job Queue cards)
+        val hasActionRow = deltaText != null || isRunning ||
+            (job.status == JobStatus.COMPLETED && !job.outputPath.isNullOrBlank() && job.saveStatus != JobSaveStatus.SAVING) ||
+            job.saveStatus == JobSaveStatus.SAVED
+        if (hasActionRow) {
             Row(
-                modifier = Modifier
-                    .clip(PillShape12)
-                    .background(cs.surfaceContainerLow)
-                    .border(1.dp, cardHairlineColor(), PillShape12)
-                    .clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        logsExpanded = !logsExpanded
-                    }
-                    .padding(horizontal = 9.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(StudioIcons.Terminal, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(13.dp))
-                Text(
-                    text = if (logsExpanded) "Hide Logs" else "Command & Logs",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = cs.onSurfaceVariant
-                )
-            }
-
-            Spacer(modifier = Modifier.weight(1f))
-
-            if (isRunning) {
-                Row(
-                    modifier = Modifier
-                        .clip(PillShape12)
-                        .background(cs.errorContainer)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onCancel()
-                        }
-                        .padding(horizontal = 11.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(StudioIcons.Close, null, tint = cs.onErrorContainer, modifier = Modifier.size(14.dp))
-                    Text("Cancel", style = MaterialTheme.typography.labelMedium, color = cs.onErrorContainer)
-                }
-            } else if (job.status == JobStatus.COMPLETED &&
-                !job.outputPath.isNullOrBlank() &&
-                job.saveStatus != JobSaveStatus.SAVED &&
-                job.saveStatus != JobSaveStatus.SAVING
-            ) {
-                Row(
-                    modifier = Modifier
-                        .clip(PillShape12)
-                        .background(cs.primary)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSaveToFolder(job.outputPath)
-                        }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(StudioIcons.FolderOpen, null, tint = cs.onPrimary, modifier = Modifier.size(13.dp))
-                    Text("Save to Folder", style = MaterialTheme.typography.labelMedium, color = cs.onPrimary)
-                }
-            } else if (job.saveStatus == JobSaveStatus.SAVED) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(StudioIcons.Check, null, tint = sp.successFg, modifier = Modifier.size(14.dp))
-                    Text(
-                        text = if (job.overwriteOriginal) "In-place" else "${job.savedCount} saved",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = sp.successFg
+                if (deltaText != null) {
+                    MicroChip(
+                        label = deltaText,
+                        tintBg = if (deltaText.startsWith("-")) sp.successBg else cs.surfaceContainerHigh,
+                        tintFg = if (deltaText.startsWith("-")) sp.successFg else cs.onSurfaceVariant,
+                        monospace = true
                     )
+                }
+
+                Spacer(modifier = Modifier.weight(1f))
+
+                if (isRunning) {
+                    Row(
+                        modifier = Modifier
+                            .clip(PillShape12)
+                            .background(cs.errorContainer)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onCancel()
+                            }
+                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(StudioIcons.Close, null, tint = cs.onErrorContainer, modifier = Modifier.size(14.dp))
+                        Text("Cancel", style = MaterialTheme.typography.labelMedium, color = cs.onErrorContainer)
+                    }
+                } else if (job.status == JobStatus.COMPLETED &&
+                    !job.outputPath.isNullOrBlank() &&
+                    job.saveStatus != JobSaveStatus.SAVED &&
+                    job.saveStatus != JobSaveStatus.SAVING
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(PillShape12)
+                            .background(cs.primary)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSaveToFolder(job.outputPath)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(StudioIcons.FolderOpen, null, tint = cs.onPrimary, modifier = Modifier.size(13.dp))
+                        Text("Save to Folder", style = MaterialTheme.typography.labelMedium, color = cs.onPrimary)
+                    }
+                } else if (job.saveStatus == JobSaveStatus.SAVED) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(StudioIcons.Check, null, tint = sp.successFg, modifier = Modifier.size(14.dp))
+                        Text(
+                            text = if (job.overwriteOriginal) "In-place" else "${job.savedCount} saved",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = sp.successFg
+                        )
+                    }
                 }
             }
         }
 
-        // Collapsible Command & Logs Viewer with Spring Motion
-        AnimatedVisibility(
-            visible = logsExpanded,
-            enter = expandVertically(ExpressiveMotion.defaultSpatial()) + fadeIn(ExpressiveMotion.defaultEffects()),
-            exit = shrinkVertically(ExpressiveMotion.defaultSpatial()) + fadeOut(ExpressiveMotion.fastEffects())
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(cs.surfaceContainerLow)
-                    .border(1.dp, cardHairlineColor(), RoundedCornerShape(12.dp))
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "CLI Command",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = cs.primary
-                    )
-                    Text(
-                        text = "Copy",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = cs.primary,
-                        modifier = Modifier.clickable {
-                            clipboard.setText(AnnotatedString(job.commandPreview))
-                        }
-                    )
-                }
-                Text(
-                    text = job.commandPreview,
-                    fontFamily = StudioMonoFont,
-                    fontSize = 10.sp,
-                    lineHeight = 14.sp,
-                    color = cs.onSurface,
-                    modifier = Modifier.horizontalScroll(rememberScrollState())
-                )
-                if (job.logs.isNotEmpty()) {
-                    HorizontalDivider(color = cardHairlineColor(), thickness = 1.dp)
-                    Text(
-                        text = job.logs.takeLast(14).joinToString("\n"),
-                        fontFamily = StudioMonoFont,
-                        fontSize = 10.sp,
-                        lineHeight = 14.sp,
-                        color = cs.onSurfaceVariant
-                    )
-                }
-            }
+        if (job.status == JobStatus.FAILED && job.logs.isNotEmpty()) {
+            val summaryErr = job.logs.lastOrNull { it.contains("Error", ignoreCase = true) || it.contains("fail", ignoreCase = true) }
+                ?: job.logs.last()
+            Text(
+                text = summaryErr,
+                style = MaterialTheme.typography.bodySmall,
+                color = cs.error,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

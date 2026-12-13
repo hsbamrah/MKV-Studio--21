@@ -478,7 +478,9 @@ object MkvCommandBuilder {
     fun buildPropEditArgs(
         inputPath: String,
         segmentTitle: String?,
+        originalSegmentTitle: String? = null,
         dateUtc: String? = null,
+        originalDateUtc: String? = null,
         segmentUid: String? = null,
         originalSegmentUid: String? = null,
         prevSegmentUid: String? = null,
@@ -489,6 +491,7 @@ object MkvCommandBuilder {
         originalTrackHeaders: Map<Int, TrackHeaderSnapshot> = emptyMap(),
         chaptersXmlPath: String? = null,
         globalTagsXmlPath: String? = null,
+        clearGlobalTags: Boolean = false,
         removeChapters: Boolean = false,
         removeTags: Boolean = false,
         deleteAttachmentIds: List<Int> = emptyList(),
@@ -498,7 +501,7 @@ object MkvCommandBuilder {
     ): List<String> {
         val args = mutableListOf(inputPath)
         val infoArgs = mutableListOf<String>()
-        if (segmentTitle != null) {
+        if (segmentTitle != null && (originalSegmentTitle == null || segmentTitle.trim() != originalSegmentTitle.trim())) {
             val trimmed = segmentTitle.trim()
             if (trimmed.isNotEmpty()) {
                 infoArgs += listOf("--set", "title=$trimmed")
@@ -507,7 +510,8 @@ object MkvCommandBuilder {
             }
         }
         val cleanDate = sanitizeIsoDate(dateUtc)
-        if (cleanDate != null) {
+        val cleanOrigDate = sanitizeIsoDate(originalDateUtc)
+        if (cleanDate != null && (originalDateUtc == null || cleanDate != cleanOrigDate)) {
             infoArgs += listOf("--set", "date=$cleanDate")
         }
         if (segmentUid != null && segmentUid.trim() != originalSegmentUid.orEmpty().trim()) {
@@ -531,27 +535,50 @@ object MkvCommandBuilder {
             val orig = originalTrackHeaders[track.id]
             val trackSelector = if (track.trackNumber > 0) track.trackNumber else idx + 1
             val lang = track.language.trim().ifBlank { "und" }
-            val trackArgs = mutableListOf(
-                "--edit", "track:@$trackSelector",
-                "--set", "language=$lang",
-                "--set", "flag-default=${if (track.defaultTrack) 1 else 0}",
-                "--set", "flag-forced=${if (track.forcedTrack) 1 else 0}",
-                "--set", "flag-enabled=${if (track.trackEnabledFlag) 1 else 0}",
-                "--set", "flag-commentary=${if (track.commentaryFlag) 1 else 0}",
-                "--set", "flag-hearing-impaired=${if (track.hearingImpairedFlag) 1 else 0}",
-                "--set", "flag-original=${if (track.originalFlag) 1 else 0}",
-                "--set", "flag-visual-impaired=${if (track.visualImpairedFlag) 1 else 0}",
-                "--set", "flag-text-descriptions=${if (track.textDescriptionsFlag) 1 else 0}"
-            )
-            if (track.languageIetf.isNotBlank()) {
-                trackArgs += listOf("--set", "language-ietf=${track.languageIetf.trim()}")
-            } else if (!orig?.languageIetf.isNullOrBlank()) {
-                trackArgs += listOf("--delete", "language-ietf")
+            val origLang = orig?.language?.trim()?.ifBlank { "und" }
+            val trackOps = mutableListOf<String>()
+
+            if (orig == null || lang != origLang) {
+                trackOps += listOf("--set", "language=$lang")
             }
-            if (track.name.isNotBlank()) {
-                trackArgs += listOf("--set", "name=${track.name.trim()}")
-            } else {
-                trackArgs += listOf("--delete", "name")
+            if (orig == null || track.defaultTrack != orig.defaultTrack) {
+                trackOps += listOf("--set", "flag-default=${if (track.defaultTrack) 1 else 0}")
+            }
+            if (orig == null || track.forcedTrack != orig.forcedTrack) {
+                trackOps += listOf("--set", "flag-forced=${if (track.forcedTrack) 1 else 0}")
+            }
+            if (orig == null || track.trackEnabledFlag != orig.trackEnabledFlag) {
+                trackOps += listOf("--set", "flag-enabled=${if (track.trackEnabledFlag) 1 else 0}")
+            }
+            if (orig == null || track.commentaryFlag != orig.commentaryFlag) {
+                trackOps += listOf("--set", "flag-commentary=${if (track.commentaryFlag) 1 else 0}")
+            }
+            if (orig == null || track.hearingImpairedFlag != orig.hearingImpairedFlag) {
+                trackOps += listOf("--set", "flag-hearing-impaired=${if (track.hearingImpairedFlag) 1 else 0}")
+            }
+            if (orig == null || track.originalFlag != orig.originalFlag) {
+                trackOps += listOf("--set", "flag-original=${if (track.originalFlag) 1 else 0}")
+            }
+            if (orig == null || track.visualImpairedFlag != orig.visualImpairedFlag) {
+                trackOps += listOf("--set", "flag-visual-impaired=${if (track.visualImpairedFlag) 1 else 0}")
+            }
+            if (orig == null || track.textDescriptionsFlag != orig.textDescriptionsFlag) {
+                trackOps += listOf("--set", "flag-text-descriptions=${if (track.textDescriptionsFlag) 1 else 0}")
+            }
+
+            if (track.languageIetf.trim() != orig?.languageIetf?.trim().orEmpty()) {
+                if (track.languageIetf.isNotBlank()) {
+                    trackOps += listOf("--set", "language-ietf=${track.languageIetf.trim()}")
+                } else if (!orig?.languageIetf.isNullOrBlank()) {
+                    trackOps += listOf("--delete", "language-ietf")
+                }
+            }
+            if (orig == null || track.name.trim() != orig.name.trim()) {
+                if (track.name.isNotBlank()) {
+                    trackOps += listOf("--set", "name=${track.name.trim()}")
+                } else if (orig == null || orig.name.isNotBlank()) {
+                    trackOps += listOf("--delete", "name")
+                }
             }
 
             if (track.type == "video") {
@@ -559,52 +586,54 @@ object MkvCommandBuilder {
                 if (DISPLAY_DIMS_REGEX.matches(dispDims) && dispDims != orig?.displayDimensions?.trim().orEmpty()) {
                     val parts = dispDims.lowercase().split('x')
                     if (parts.size == 2) {
-                        trackArgs += listOf("--set", "display-width=${parts[0]}")
-                        trackArgs += listOf("--set", "display-height=${parts[1]}")
+                        trackOps += listOf("--set", "display-width=${parts[0]}")
+                        trackOps += listOf("--set", "display-height=${parts[1]}")
                     }
                 }
-                if (track.cropLeft != (orig?.cropLeft ?: 0) || track.cropLeft > 0) {
-                    trackArgs += listOf("--set", "pixel-crop-left=${track.cropLeft}")
+                if (track.cropLeft != (orig?.cropLeft ?: 0)) {
+                    trackOps += listOf("--set", "pixel-crop-left=${track.cropLeft}")
                 }
-                if (track.cropTop != (orig?.cropTop ?: 0) || track.cropTop > 0) {
-                    trackArgs += listOf("--set", "pixel-crop-top=${track.cropTop}")
+                if (track.cropTop != (orig?.cropTop ?: 0)) {
+                    trackOps += listOf("--set", "pixel-crop-top=${track.cropTop}")
                 }
-                if (track.cropRight != (orig?.cropRight ?: 0) || track.cropRight > 0) {
-                    trackArgs += listOf("--set", "pixel-crop-right=${track.cropRight}")
+                if (track.cropRight != (orig?.cropRight ?: 0)) {
+                    trackOps += listOf("--set", "pixel-crop-right=${track.cropRight}")
                 }
-                if (track.cropBottom != (orig?.cropBottom ?: 0) || track.cropBottom > 0) {
-                    trackArgs += listOf("--set", "pixel-crop-bottom=${track.cropBottom}")
+                if (track.cropBottom != (orig?.cropBottom ?: 0)) {
+                    trackOps += listOf("--set", "pixel-crop-bottom=${track.cropBottom}")
                 }
                 if (track.stereoMode != orig?.stereoMode && track.stereoMode != null) {
-                    trackArgs += listOf("--set", "stereo-mode=${track.stereoMode}")
+                    trackOps += listOf("--set", "stereo-mode=${track.stereoMode}")
                 }
                 if (track.colourMatrix != orig?.colourMatrix && track.colourMatrix != null) {
-                    trackArgs += listOf("--set", "colour-matrix-coefficients=${track.colourMatrix}")
+                    trackOps += listOf("--set", "colour-matrix-coefficients=${track.colourMatrix}")
                 }
                 if (track.colourRange != orig?.colourRange && track.colourRange != null) {
-                    trackArgs += listOf("--set", "colour-range=${track.colourRange}")
+                    trackOps += listOf("--set", "colour-range=${track.colourRange}")
                 }
                 if (track.colourTransfer != orig?.colourTransfer && track.colourTransfer != null) {
-                    trackArgs += listOf("--set", "colour-transfer-characteristics=${track.colourTransfer}")
+                    trackOps += listOf("--set", "colour-transfer-characteristics=${track.colourTransfer}")
                 }
                 if (track.colourPrimaries != orig?.colourPrimaries && track.colourPrimaries != null) {
-                    trackArgs += listOf("--set", "colour-primaries=${track.colourPrimaries}")
+                    trackOps += listOf("--set", "colour-primaries=${track.colourPrimaries}")
                 }
                 if (track.maxCll != orig?.maxCll && track.maxCll != null) {
-                    trackArgs += listOf("--set", "max-content-light=${track.maxCll}")
+                    trackOps += listOf("--set", "max-content-light=${track.maxCll}")
                 }
                 if (track.maxFall != orig?.maxFall && track.maxFall != null) {
-                    trackArgs += listOf("--set", "max-frame-light=${track.maxFall}")
+                    trackOps += listOf("--set", "max-frame-light=${track.maxFall}")
                 }
                 if (track.maxLuminance.isNotBlank() && track.maxLuminance != orig?.maxLuminance.orEmpty()) {
-                    trackArgs += listOf("--set", "max-luminance=${track.maxLuminance.trim()}")
+                    trackOps += listOf("--set", "max-luminance=${track.maxLuminance.trim()}")
                 }
                 if (track.minLuminance.isNotBlank() && track.minLuminance != orig?.minLuminance.orEmpty()) {
-                    trackArgs += listOf("--set", "min-luminance=${track.minLuminance.trim()}")
+                    trackOps += listOf("--set", "min-luminance=${track.minLuminance.trim()}")
                 }
             }
 
-            args += trackArgs
+            if (trackOps.isNotEmpty()) {
+                args += listOf("--edit", "track:@$trackSelector") + trackOps
+            }
         }
 
         // In-place attachment operations (add, replace, update name/description, delete)
@@ -646,6 +675,8 @@ object MkvCommandBuilder {
 
         if (removeTags) {
             args += listOf("--tags", "all:")
+        } else if (clearGlobalTags) {
+            args += listOf("--tags", "global:")
         } else if (!globalTagsXmlPath.isNullOrBlank()) {
             args += listOf("--tags", "global:$globalTagsXmlPath")
         }
@@ -664,7 +695,13 @@ object MkvCommandBuilder {
     }
 
     fun serializeGlobalTagsXml(fields: GlobalTagFields): String {
-        fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        fun esc(s: String): String = s
+            .filter { ch -> ch == '\n' || ch == '\r' || ch == '\t' || ch.code >= 0x20 }
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+            .replace("'", "&apos;")
         val pairs = buildList {
             if (fields.title.isNotBlank()) add("TITLE" to fields.title.trim())
             if (fields.director.isNotBlank()) add("DIRECTOR" to fields.director.trim())
@@ -681,13 +718,57 @@ object MkvCommandBuilder {
         return """<?xml version="1.0" encoding="UTF-8"?>
 <Tags>
   <Tag>
-    <Targets>
-      <TargetTypeValue>50</TargetTypeValue>
-    </Targets>
+    <Targets />
 $simpleTags
   </Tag>
 </Tags>
 """
+    }
+
+    fun parseGlobalTagsXml(xml: String): GlobalTagFields {
+        if (xml.isBlank()) return GlobalTagFields()
+        fun unesc(s: String): String = s
+            .replace("&apos;", "'")
+            .replace("&quot;", "\"")
+            .replace("&gt;", ">")
+            .replace("&lt;", "<")
+            .replace("&amp;", "&")
+            .trim()
+        val tagBlockRegex = Regex("<Tag>(.*?)</Tag>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        val nonGlobalTargetRegex = Regex("<(?:TrackUID|ChapterUID|EditionUID|AttachmentUID)>", RegexOption.IGNORE_CASE)
+        val simpleRegex = Regex(
+            "<Simple>.*?<Name>(.*?)</Name>.*?<String>(.*?)</String>.*?</Simple>",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+        )
+        var title = ""
+        var director = ""
+        var dateReleased = ""
+        var imdb = ""
+        var summary = ""
+        for (tagMatch in tagBlockRegex.findAll(xml)) {
+            val block = tagMatch.groupValues[1]
+            // Skip track-scoped / chapter-scoped / attachment-scoped tags (e.g. track statistics)
+            if (nonGlobalTargetRegex.containsMatchIn(block)) continue
+            for (m in simpleRegex.findAll(block)) {
+                val name = unesc(m.groupValues[1]).uppercase()
+                val value = unesc(m.groupValues[2])
+                if (value.isBlank()) continue
+                when (name) {
+                    "TITLE" -> if (title.isBlank()) title = value
+                    "DIRECTOR" -> if (director.isBlank()) director = value
+                    "DATE_RELEASED" -> if (dateReleased.isBlank()) dateReleased = value
+                    "IMDB" -> if (imdb.isBlank()) imdb = value
+                    "SUMMARY" -> if (summary.isBlank()) summary = value
+                }
+            }
+        }
+        return GlobalTagFields(
+            title = title,
+            director = director,
+            dateReleased = dateReleased,
+            imdb = imdb,
+            summary = summary
+        )
     }
 
     fun serializeOgmChapters(chapters: List<EditableChapter>): String {
