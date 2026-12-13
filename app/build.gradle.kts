@@ -29,6 +29,9 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            // Allows installing R8/AOT-optimized release APKs even when no custom keystore secret is configured;
+            // CI -Pandroid.injected.signing.* properties automatically override this when secrets are present.
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -81,6 +84,7 @@ dependencies {
     implementation(libs.androidx.graphics.shapes)
     implementation(libs.androidx.material.icons.core)
     implementation(libs.androidx.documentfile)
+    implementation(libs.androidx.profileinstaller)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.google.material)

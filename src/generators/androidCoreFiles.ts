@@ -17,14 +17,14 @@ on:
   workflow_dispatch:
     inputs:
       build_type:
-        description: 'APK variant to build (debug only by default for faster CI)'
+        description: 'APK variant to build (release by default for AOT-compiled smooth Compose performance)'
         required: true
-        default: 'debug'
+        default: 'release'
         type: choice
         options:
+          - release
           - debug
           - all
-          - release
 
 permissions:
   contents: write
@@ -119,12 +119,12 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Build Debug APK
-        if: \${{ github.event.inputs.build_type != 'release' }}
+      - name: Build Debug APK (manual debug/all dispatch only)
+        if: \${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.build_type == 'debug' || github.event.inputs.build_type == 'all') }}
         run: gradle assembleDebug --stacktrace
 
-      - name: Build Release APK (tags or manual release dispatch only)
-        if: \${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.build_type == 'release' || github.event.inputs.build_type == 'all')) || startsWith(github.ref, 'refs/tags/v') }}
+      - name: Build Optimized Release APK (default — AOT-compiled, R8-minified, zero JIT jank)
+        if: \${{ github.event.inputs.build_type != 'debug' }}
         env:
           KEYSTORE_BASE64: \${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: \${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -142,7 +142,7 @@ jobs:
               -Pandroid.injected.signing.key.password="$KEY_PASSWORD" \\
               --stacktrace
           else
-            echo "No signing secrets configured; building unsigned release APK."
+            echo "No release keystore secrets configured; signing R8-optimized release APK with installable debug key."
             gradle assembleRelease --stacktrace
           fi`
               : `gradle assembleRelease --stacktrace`
@@ -606,6 +606,7 @@ coroutines = "1.10.1"
 serializationJson = "1.8.0"
 documentfile = "1.1.0"
 material = "1.14.0"
+profileinstaller = "1.4.1"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -625,6 +626,7 @@ androidx-material3-windowsize = { group = "androidx.compose.material3", name = "
 androidx-graphics-shapes = { group = "androidx.graphics", name = "graphics-shapes", version.ref = "graphicsShapes" }
 androidx-material-icons-core = { group = "androidx.compose.material", name = "material-icons-core" }
 androidx-documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "documentfile" }
+androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version.ref = "profileinstaller" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "serializationJson" }
 google-material = { group = "com.google.android.material", name = "material", version.ref = "material" }
@@ -666,6 +668,9 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            // Allows installing R8/AOT-optimized release APKs even when no custom keystore secret is configured;
+            // CI -Pandroid.injected.signing.* properties automatically override this when secrets are present.
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -718,6 +723,7 @@ dependencies {
     implementation(libs.androidx.graphics.shapes)
     implementation(libs.androidx.material.icons.core)
     implementation(libs.androidx.documentfile)
+    implementation(libs.androidx.profileinstaller)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.google.material)
@@ -736,8 +742,10 @@ dependencies {
 -keepclasseswithmembers class kotlinx.serialization.json.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+-keep,includedescriptorclasses class ${config.applicationId}.data.model.**$$serializer { *; }
 -keep class ${config.applicationId}.data.model.** { *; }
 -keep class ${config.applicationId}.viewmodel.** { *; }
+-keep class ${config.applicationId}.service.** { *; }
 `;
 
   const androidManifest = `<?xml version="1.0" encoding="utf-8"?>

@@ -167,6 +167,12 @@ fun MultiplexerScreen(
     val audioBytes = remember(state.tracks) { state.tracks.filter { it.type == "audio" }.sumOf { it.sizeBytes ?: 0L } }
     val subBytes = remember(state.tracks) { state.tracks.filter { it.type == "subtitles" }.sumOf { it.sizeBytes ?: 0L } }
     val attBytes = remember(state.attachments) { state.attachments.sumOf { it.sizeBytes } }
+    val totalRefBytes = remember(state.fileSizeBytes, state.tracks) {
+        state.fileSizeBytes.coerceAtLeast(state.tracks.sumOf { it.sizeBytes ?: 0L })
+    }
+    val fullIndexById = remember(state.tracks) {
+        state.tracks.withIndex().associate { (i, t) -> t.id to i }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -571,12 +577,10 @@ fun MultiplexerScreen(
             // 4. Android 16 Segmented Card Stack of Tracks
             itemsIndexed(
                 items = filteredTracks,
-                key = { _, track -> "mux_track_${track.id}" }
+                key = { _, track -> "mux_track_${track.id}" },
+                contentType = { _, _ -> "mux_track_card" }
             ) { idx, track ->
-                val fullIdx = state.tracks.indexOfFirst { it.id == track.id }
-                val totalRefBytes = state.fileSizeBytes.coerceAtLeast(
-                    state.tracks.sumOf { it.sizeBytes ?: 0L }
-                )
+                val fullIdx = fullIndexById[track.id] ?: -1
                 val proportion = if (track.sizeBytes != null && track.sizeBytes > 0L && totalRefBytes > 0L) {
                     (track.sizeBytes.toFloat() / totalRefBytes.toFloat()).coerceIn(0.015f, 1f)
                 } else 0f
@@ -1329,6 +1333,7 @@ fun MultiplexerScreen(
             else -> state.outputFileName
         }
 
+        val isAtBottom = rememberIsAtEndOfList(listState)
         StickyActionBar(
             summaryTitle = muxSummaryTitle,
             summarySubtitle = muxSummarySub,
@@ -1337,6 +1342,7 @@ fun MultiplexerScreen(
             enabled = hasInputLoaded && selectedCount > 0 && !lowSpaceWarning,
             isError = lowSpaceWarning,
             bottomClearance = bottomNavInset,
+            expanded = isAtBottom,
             modifier = Modifier.align(Alignment.BottomCenter),
             onClick = onStartMux
         )
@@ -1760,7 +1766,7 @@ private fun WelcomeCanvas(
                 containerColor = cs.primaryContainer.copy(alpha = 0.55f),
                 contentColor = cs.primary,
                 size = 82.dp,
-                rotateSlowly = true
+                rotateSlowly = false
             ) {
                 StudioLogoMark(size = 48.dp)
             }

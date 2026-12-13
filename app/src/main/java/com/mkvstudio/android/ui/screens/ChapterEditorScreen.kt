@@ -592,6 +592,7 @@ fun ChapterEditorScreen(
             }
         }
 
+        val isAtBottom = rememberIsAtEndOfList(listState)
         StickyActionBar(
             summaryTitle = "${state.chapters.size} chapter${if (state.chapters.size == 1) "" else "s"}",
             summarySubtitle = if (effectiveOverwrite && state.isDirectFilePath) {
@@ -605,6 +606,7 @@ fun ChapterEditorScreen(
             buttonIcon = StudioIcons.Bookmark,
             enabled = state.isMatroskaContainer,
             bottomClearance = bottomNavInset,
+            expanded = isAtBottom,
             modifier = Modifier.align(Alignment.BottomCenter),
             onClick = onWriteChapters
         )

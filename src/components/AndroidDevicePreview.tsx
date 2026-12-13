@@ -685,6 +685,8 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
   const [titleDrawerOpen, setTitleDrawerOpen] = useState(false);
   const [openAccordions, setOpenAccordions] = useState<Record<string, boolean>>({});
   const [scrolled, setScrolled] = useState(false);
+  const [atBottom, setAtBottom] = useState(false);
+  const scrollBodyRef = useRef<HTMLDivElement>(null);
   const [inlineError, setInlineError] = useState<string | null>(null);
   const [directStorageEnabled, setDirectStorageEnabled] = useState(true);
   const [lowBatteryGuardEnabled, setLowBatteryGuardEnabled] = useState(true);
@@ -781,6 +783,28 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
       cancelled = true;
     };
   }, [coverPreviewUrl]);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      const el = scrollBodyRef.current;
+      if (!el) return;
+      setScrolled(el.scrollTop > 4);
+      setAtBottom(el.scrollTop + el.clientHeight >= el.scrollHeight - 20);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [
+    activeTab,
+    editSubTab,
+    container.filePath,
+    container.id,
+    container.tracks.length,
+    container.chapters.length,
+    container.attachments.length,
+    trackFilter,
+    extractFilter,
+    openAccordions,
+    titleDrawerOpen,
+  ]);
 
   const compositionBytes = useMemo(() => {
     const video = container.tracks
@@ -1525,7 +1549,7 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
             );
           })()}
 
-          {/* Pinned Top App Bar — "MKV Studio" stays fixed; only full MKV title expands when scrolled to top */}
+          {/* Pinned Top App Bar — both "MKV Studio" and MKV title stay pinned at all scroll positions */}
           <div
             className="transition-colors duration-200"
             style={{
@@ -1540,12 +1564,13 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
                   <div className="text-[16px] font-extrabold tracking-tight truncate leading-tight">
                     {appName}
                   </div>
-                  <div className="text-[10.5px] truncate" style={{ color: t.onSurfaceVariant }}>
-                    {!hasLoadedInput
-                      ? 'Matroska Toolkit · ARM64 · API 37'
-                      : scrolled
-                        ? container.fileName
-                        : 'Matroska Container'}
+                  <div
+                    className="text-[10.5px] leading-snug line-clamp-2 break-all"
+                    style={{ color: t.onSurfaceVariant }}
+                  >
+                    {hasLoadedInput
+                      ? container.fileName
+                      : 'Matroska Toolkit · ARM64 · API 37'}
                   </div>
                 </div>
               </div>
@@ -1578,19 +1603,6 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
                 </button>
               </div>
             </div>
-            {hasLoadedInput && (
-              <div
-                className="overflow-hidden transition-all duration-200"
-                style={{
-                  maxHeight: scrolled ? 0 : 72,
-                  opacity: scrolled ? 0 : 1,
-                }}
-              >
-                <div className="px-3.5 pb-2 pt-0.5 text-[11.5px] font-semibold leading-snug break-all" style={{ color: t.onSurface }}>
-                  {container.fileName}
-                </div>
-              </div>
-            )}
           </div>
           <datalist id="studio-iso-langs">
             {ISO_LANGUAGES.map((l) => (
@@ -1703,7 +1715,14 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
 
             {/* Scrollable Body (content glides cleanly behind floating dock & detached pill bar) */}
             <div
-              onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)}
+              ref={scrollBodyRef}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                const isScrolled = el.scrollTop > 4;
+                const isAtBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 20;
+                setScrolled((prev) => (prev === isScrolled ? prev : isScrolled));
+                setAtBottom((prev) => (prev === isAtBottom ? prev : isAtBottom));
+              }}
               className={`flex-1 overflow-y-auto studio-scroll px-3.5 pt-2 space-y-2.5 ${
                 hasLoadedInput && (activeTab === 'mux' || activeTab === 'extract' || activeTab === 'edit')
                   ? 'pb-[148px]'
@@ -4234,26 +4253,36 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
               )}
             </div>
 
-            {/* Floating Expressive Action Dock (solid tonal surface, pill-to-squircle morphing CTA) */}
+            {/* Floating Expressive Action — compact button while scrolling, expands to full summary dock at end of page */}
             {hasLoadedInput && (activeTab === 'mux' || activeTab === 'extract' || activeTab === 'edit') && (
-              <div className="absolute bottom-[74px] inset-x-3 z-10 pointer-events-none">
+              <div className="absolute bottom-[74px] inset-x-3 z-10 pointer-events-none flex justify-end">
                 <div
-                  className="pointer-events-auto flex items-center justify-between gap-2 px-3 py-2 rounded-[24px] shadow-xl"
-                  style={{
-                    backgroundColor: t.surfaceContainerHigh,
-                    border: `1px solid ${hairline}`,
-                  }}
+                  className={`pointer-events-auto flex items-center transition-all duration-200 ${
+                    atBottom
+                      ? 'w-full justify-between gap-2 px-3 py-2 rounded-[24px] shadow-xl'
+                      : 'justify-end rounded-full shadow-xl'
+                  }`}
+                  style={
+                    atBottom
+                      ? {
+                          backgroundColor: t.surfaceContainerHigh,
+                          border: `1px solid ${hairline}`,
+                        }
+                      : undefined
+                  }
                 >
                   {activeTab === 'mux' && (
                     <>
-                      <div className="min-w-0 tabular-nums pl-0.5">
-                        <div className="text-[11.5px] font-extrabold tracking-[-0.01em] truncate">
-                          ~{formatBytes(estimatedOutputBytes)} · {selectedTrackCount}/{container.tracks.length}
+                      {atBottom && (
+                        <div className="min-w-0 tabular-nums pl-0.5">
+                          <div className="text-[11.5px] font-extrabold tracking-[-0.01em] truncate">
+                            ~{formatBytes(estimatedOutputBytes)} · {selectedTrackCount}/{container.tracks.length}
+                          </div>
+                          <div className="text-[9.5px] truncate" style={{ color: t.onSurfaceVariant }}>
+                            {overwriteMuxActive ? `Replaces ${container.fileName}` : container.outputFileName}
+                          </div>
                         </div>
-                        <div className="text-[9.5px] truncate" style={{ color: t.onSurfaceVariant }}>
-                          {overwriteMuxActive ? `Replaces ${container.fileName}` : container.outputFileName}
-                        </div>
-                      </div>
+                      )}
                       <ExpressiveActionPill
                         label={overwriteMuxActive ? 'Mux & Overwrite' : 'Start Mux'}
                         icon={<Play className="w-3.5 h-3.5" />}
@@ -4267,14 +4296,16 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
 
                   {activeTab === 'extract' && (
                     <>
-                      <div className="min-w-0 tabular-nums pl-0.5">
-                        <div className="text-[11.5px] font-extrabold tracking-[-0.01em] truncate">
-                          {extractSelectedCount} asset{extractSelectedCount === 1 ? '' : 's'} selected
+                      {atBottom && (
+                        <div className="min-w-0 tabular-nums pl-0.5">
+                          <div className="text-[11.5px] font-extrabold tracking-[-0.01em] truncate">
+                            {extractSelectedCount} asset{extractSelectedCount === 1 ? '' : 's'} selected
+                          </div>
+                          <div className="text-[9.5px] truncate" style={{ color: t.onSurfaceVariant }}>
+                            Demux with mkvextract
+                          </div>
                         </div>
-                        <div className="text-[9.5px] truncate" style={{ color: t.onSurfaceVariant }}>
-                          Demux with mkvextract
-                        </div>
-                      </div>
+                      )}
                       <ExpressiveActionPill
                         label="Extract"
                         icon={<Download className="w-3.5 h-3.5" />}
@@ -4288,14 +4319,16 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
 
                   {activeTab === 'edit' && editSubTab === 'headers' && (
                     <>
-                      <div className="min-w-0 tabular-nums pl-0.5">
-                        <div className="text-[11.5px] font-extrabold tracking-[-0.01em] truncate">
-                          {totalHeaderEdits > 0 ? `${totalHeaderEdits} pending change${totalHeaderEdits === 1 ? '' : 's'}` : 'Headers ready'}
+                      {atBottom && (
+                        <div className="min-w-0 tabular-nums pl-0.5">
+                          <div className="text-[11.5px] font-extrabold tracking-[-0.01em] truncate">
+                            {totalHeaderEdits > 0 ? `${totalHeaderEdits} pending change${totalHeaderEdits === 1 ? '' : 's'}` : 'Headers ready'}
+                          </div>
+                          <div className="text-[9.5px] truncate" style={{ color: t.onSurfaceVariant }}>
+                            {overwriteOriginal && directStorageEnabled ? 'Zero-copy EBML patch on disk' : 'Instant in-place mkvpropedit'}
+                          </div>
                         </div>
-                        <div className="text-[9.5px] truncate" style={{ color: t.onSurfaceVariant }}>
-                          {overwriteOriginal && directStorageEnabled ? 'Zero-copy EBML patch on disk' : 'Instant in-place mkvpropedit'}
-                        </div>
-                      </div>
+                      )}
                       <ExpressiveActionPill
                         label={overwriteOriginal && directStorageEnabled ? 'Patch In-Place' : overwriteOriginal ? 'Overwrite' : 'Save Copy'}
                         icon={<Zap className="w-3.5 h-3.5" />}
@@ -4308,14 +4341,16 @@ export const AndroidDevicePreview: React.FC<AndroidDevicePreviewProps> = ({
 
                   {activeTab === 'edit' && editSubTab === 'chapters' && (
                     <>
-                      <div className="min-w-0 tabular-nums pl-0.5">
-                        <div className="text-[11.5px] font-extrabold tracking-[-0.01em] truncate">
-                          {container.chapters.length} chapters
+                      {atBottom && (
+                        <div className="min-w-0 tabular-nums pl-0.5">
+                          <div className="text-[11.5px] font-extrabold tracking-[-0.01em] truncate">
+                            {container.chapters.length} chapters
+                          </div>
+                          <div className="text-[9.5px] truncate" style={{ color: t.onSurfaceVariant }}>
+                            {overwriteOriginal && directStorageEnabled ? 'Zero-copy direct chapter patch' : overwriteOriginal ? 'Writes into source MKV' : 'Writes to copy'}
+                          </div>
                         </div>
-                        <div className="text-[9.5px] truncate" style={{ color: t.onSurfaceVariant }}>
-                          {overwriteOriginal && directStorageEnabled ? 'Zero-copy direct chapter patch' : overwriteOriginal ? 'Writes into source MKV' : 'Writes to copy'}
-                        </div>
-                      </div>
+                      )}
                       <ExpressiveActionPill
                         label="Write Chapters"
                         icon={<Bookmark className="w-3.5 h-3.5" />}

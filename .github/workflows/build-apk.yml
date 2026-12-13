@@ -9,14 +9,14 @@ on:
   workflow_dispatch:
     inputs:
       build_type:
-        description: 'APK variant to build (debug only by default for faster CI)'
+        description: 'APK variant to build (release by default for AOT-compiled smooth Compose performance)'
         required: true
-        default: 'debug'
+        default: 'release'
         type: choice
         options:
+          - release
           - debug
           - all
-          - release
 
 permissions:
   contents: write
@@ -107,12 +107,12 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Build Debug APK
-        if: ${{ github.event.inputs.build_type != 'release' }}
+      - name: Build Debug APK (manual debug/all dispatch only)
+        if: ${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.build_type == 'debug' || github.event.inputs.build_type == 'all') }}
         run: gradle assembleDebug --stacktrace
 
-      - name: Build Release APK (tags or manual release dispatch only)
-        if: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.build_type == 'release' || github.event.inputs.build_type == 'all')) || startsWith(github.ref, 'refs/tags/v') }}
+      - name: Build Optimized Release APK (default — AOT-compiled, R8-minified, zero JIT jank)
+        if: ${{ github.event.inputs.build_type != 'debug' }}
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -128,7 +128,7 @@ jobs:
               -Pandroid.injected.signing.key.password="$KEY_PASSWORD" \
               --stacktrace
           else
-            echo "No signing secrets configured; building unsigned release APK."
+            echo "No release keystore secrets configured; signing R8-optimized release APK with installable debug key."
             gradle assembleRelease --stacktrace
           fi
 

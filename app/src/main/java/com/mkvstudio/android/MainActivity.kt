@@ -492,22 +492,6 @@ fun MkvStudioRoot(
         state.activeFilePath != null &&
         currentTab != StudioDestination.INSPECT
 
-    val isScrolledDown by remember(currentTab, editSubTab) {
-        derivedStateOf {
-            when (currentTab) {
-                StudioDestination.MUX -> muxListState.firstVisibleItemIndex > 0 || muxListState.firstVisibleItemScrollOffset > 28
-                StudioDestination.EXTRACT -> extractListState.firstVisibleItemIndex > 0 || extractListState.firstVisibleItemScrollOffset > 28
-                StudioDestination.EDIT -> if (editSubTab == EditSubTab.HEADERS) {
-                    headersListState.firstVisibleItemIndex > 0 || headersListState.firstVisibleItemScrollOffset > 28
-                } else {
-                    chaptersListState.firstVisibleItemIndex > 0 || chaptersListState.firstVisibleItemScrollOffset > 28
-                }
-                StudioDestination.INSPECT -> inspectScrollState.value > 28
-                StudioDestination.JOBS -> jobsListState.firstVisibleItemIndex > 0 || jobsListState.firstVisibleItemScrollOffset > 28
-            }
-        }
-    }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -532,12 +516,28 @@ fun MkvStudioRoot(
             modifier = Modifier.fillMaxSize(),
             containerColor = cs.surface,
             topBar = {
+                // Isolate scroll observation inside topBar scope so scrolling NEVER recomposes Scaffold body!
+                val isScrolledDown by remember(currentTab, editSubTab) {
+                    derivedStateOf {
+                        when (currentTab) {
+                            StudioDestination.MUX -> muxListState.firstVisibleItemIndex > 0 || muxListState.firstVisibleItemScrollOffset > 28
+                            StudioDestination.EXTRACT -> extractListState.firstVisibleItemIndex > 0 || extractListState.firstVisibleItemScrollOffset > 28
+                            StudioDestination.EDIT -> if (editSubTab == EditSubTab.HEADERS) {
+                                headersListState.firstVisibleItemIndex > 0 || headersListState.firstVisibleItemScrollOffset > 28
+                            } else {
+                                chaptersListState.firstVisibleItemIndex > 0 || chaptersListState.firstVisibleItemScrollOffset > 28
+                            }
+                            StudioDestination.INSPECT -> inspectScrollState.value > 28
+                            StudioDestination.JOBS -> jobsListState.firstVisibleItemIndex > 0 || jobsListState.firstVisibleItemScrollOffset > 28
+                        }
+                    }
+                }
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // Pinned TopAppBar: "MKV Studio" NEVER shifts vertically when scrolling up;
-                    // only the full MKV filename strip expands smoothly beneath it at the top of a page.
+                    // Fully pinned TopAppBar: BOTH "MKV Studio" AND the MKV title stay pinned at all scroll positions
+                    // (zero height shift when scrolling all the way up = zero Scaffold relayout jitter).
                     TopAppBar(
                         title = {
-                            Column {
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                 Text(
                                     text = "MKV Studio",
                                     style = MaterialTheme.typography.titleLarge,
@@ -545,19 +545,17 @@ fun MkvStudioRoot(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (state.activeFilePath == null || isScrolledDown) {
-                                    Text(
-                                        text = if (state.activeFilePath != null) {
-                                            state.activeFileName
-                                        } else {
-                                            "Matroska Toolkit · ARM64"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = cs.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Text(
+                                    text = if (state.activeFilePath != null) {
+                                        state.activeFileName
+                                    } else {
+                                        "Matroska Toolkit · ARM64"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         },
                         navigationIcon = {
@@ -621,28 +619,6 @@ fun MkvStudioRoot(
                             titleContentColor = cs.onSurface
                         )
                     )
-
-                    // Scroll-responsive full MKV title strip: expands cleanly ONLY when scrolled up at top
-                    AnimatedVisibility(
-                        visible = state.activeFilePath != null && !isScrolledDown,
-                        enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(tween(150)),
-                        exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(tween(110))
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(cs.surface)
-                                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
-                        ) {
-                            Text(
-                                text = state.activeFileName,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = cs.onSurfaceVariant,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
 
                     // Material 3 Expressive 1.5 Wavy Import Progress + ContainedLoadingIndicator
                     if (state.isLoadingFile) {

@@ -8,5 +8,7 @@
 -keepclasseswithmembers class kotlinx.serialization.json.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+-keep,includedescriptorclasses class com.mkvstudio.android.data.model.**$$serializer { *; }
 -keep class com.mkvstudio.android.data.model.** { *; }
 -keep class com.mkvstudio.android.viewmodel.** { *; }
+-keep class com.mkvstudio.android.service.** { *; }

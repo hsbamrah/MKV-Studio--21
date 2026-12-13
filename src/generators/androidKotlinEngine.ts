@@ -3601,8 +3601,10 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                     _uiState.update { it.copy(availableStorageBytes = avail, cacheUsageBytes = cacheBytes) }
                 }
 
-                // Automatically calculate individual stream sizes in background for ALL containers
-                if (tracks.any { it.sizeBytes == null || it.isSizeEstimated }) {
+                // Auto-measure exact stream sizes only when instant (MP4 stsz or files <= 150 MB);
+                // large multi-GB MKVs avoid saturating CPU/IO for minutes on open (tap any track's Size chip to scan on demand).
+                val canAutoScanSizes = !isMkv || staged.sizeBytes <= 150L * 1024L * 1024L
+                if (canAutoScanSizes && tracks.any { it.sizeBytes == null || it.isSizeEstimated }) {
                     calculateTrackSizesForSource(
                         sourcePath = staged.file.absolutePath,
                         isMatroskaHint = isMkv,
@@ -3797,17 +3799,19 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
 
-                // Automatically measure individual stream sizes for added multi-track containers
+                // Automatically measure individual stream sizes when fast (non-MKV or <= 150 MB)
                 if (addedTracks.any { it.sizeBytes == null || it.isSizeEstimated }) {
                     val extType = probed?.container?.type.orEmpty()
                     val isExtMkv = extType.contains("Matroska", ignoreCase = true) ||
                         extType.contains("WebM", ignoreCase = true) ||
                         ext in setOf("mkv", "mka", "mks", "webm")
-                    calculateTrackSizesForSource(
-                        sourcePath = staged.file.absolutePath,
-                        isMatroskaHint = isExtMkv,
-                        silent = true
-                    )
+                    if (!isExtMkv || staged.sizeBytes <= 150L * 1024L * 1024L) {
+                        calculateTrackSizesForSource(
+                            sourcePath = staged.file.absolutePath,
+                            isMatroskaHint = isExtMkv,
+                            silent = true
+                        )
+                    }
                 }
             }.onFailure { err ->
                 _uiState.update {

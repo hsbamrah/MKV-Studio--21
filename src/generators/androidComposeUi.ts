@@ -856,6 +856,7 @@ import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -879,6 +880,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -887,6 +889,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -904,6 +907,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
@@ -984,7 +988,7 @@ val ExpressiveArchShape: Shape
     get() = MaterialShapes.Arch.toShape()
 
 /**
- * Subtle tonal accent background wash for Hero cards (solid M3E tonal surface, zero blur).
+ * Subtle tonal accent background wash for Hero cards (solid M3E tonal surface, zero blur, cached brush).
  */
 @Composable
 fun Modifier.heroAccentCard(
@@ -993,24 +997,28 @@ fun Modifier.heroAccentCard(
 ): Modifier {
     val cs = MaterialTheme.colorScheme
     val sp = LocalStreamPalette.current
+    val baseColor = cs.surfaceContainer
+    val primaryContainer = cs.primaryContainer
     val topAlpha = if (sp.isDark) 0.16f else 0.11f
     val midAlpha = if (sp.isDark) 0.07f else 0.04f
     val borderAlpha = if (sp.isDark) 0.28f else 0.22f
+    val topColor = accentColor.copy(alpha = topAlpha)
+    val midColor = primaryContainer.copy(alpha = midAlpha)
+    val borderColor = accentColor.copy(alpha = borderAlpha)
     return this
         .clip(shape)
-        .background(cs.surfaceContainer)
-        .background(
-            Brush.linearGradient(
-                colors = listOf(
-                    accentColor.copy(alpha = topAlpha),
-                    cs.primaryContainer.copy(alpha = midAlpha),
-                    Color.Transparent
-                ),
-                start = Offset(0f, 0f),
-                end = Offset(720f, 520f)
+        .drawWithCache {
+            val gradient = Brush.linearGradient(
+                colors = listOf(topColor, midColor, Color.Transparent),
+                start = Offset.Zero,
+                end = Offset(size.width * 0.85f, size.height * 0.95f)
             )
-        )
-        .border(1.dp, accentColor.copy(alpha = borderAlpha), shape)
+            onDrawBehind {
+                drawRect(color = baseColor)
+                drawRect(brush = gradient)
+            }
+        }
+        .border(1.dp, borderColor, shape)
 }
 
 /**
@@ -1068,8 +1076,22 @@ fun rememberExpressiveHaptic(): () -> Unit {
     return remember(fire) { { fire(StudioHaptic.TICK) } }
 }
 
+private val Seg22Single = RoundedCornerShape(22.dp)
+private val Seg22Top = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 5.dp, bottomEnd = 5.dp)
+private val Seg22Bottom = RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp, bottomStart = 22.dp, bottomEnd = 22.dp)
+private val Seg22Mid = RoundedCornerShape(5.dp)
+
+private val Seg20Single = RoundedCornerShape(20.dp)
+private val Seg20Top = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 5.dp, bottomEnd = 5.dp)
+private val Seg20Bottom = RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
+
+private val Seg16Single = RoundedCornerShape(16.dp)
+private val Seg16Top4 = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
+private val Seg16Bottom4 = RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 16.dp, bottomEnd = 16.dp)
+private val Seg4Mid = RoundedCornerShape(4.dp)
+
 /**
- * Android 16 / Material 3 Expressive segmented card stack geometry:
+ * Android 16 / Material 3 Expressive segmented card stack geometry (cached shapes for zero-allocation scrolling):
  * outer corners stay generous (22dp) while adjacent inner seams tighten to 5dp.
  */
 fun segmentedItemShape(
@@ -1077,11 +1099,37 @@ fun segmentedItemShape(
     count: Int,
     outer: Dp = 22.dp,
     inner: Dp = 5.dp
-): RoundedCornerShape = when {
-    count <= 1 -> RoundedCornerShape(outer)
-    index <= 0 -> RoundedCornerShape(topStart = outer, topEnd = outer, bottomStart = inner, bottomEnd = inner)
-    index >= count - 1 -> RoundedCornerShape(topStart = inner, topEnd = inner, bottomStart = outer, bottomEnd = outer)
-    else -> RoundedCornerShape(inner)
+): RoundedCornerShape {
+    if (outer == 22.dp && inner == 5.dp) {
+        return when {
+            count <= 1 -> Seg22Single
+            index <= 0 -> Seg22Top
+            index >= count - 1 -> Seg22Bottom
+            else -> Seg22Mid
+        }
+    }
+    if (outer == 20.dp && inner == 5.dp) {
+        return when {
+            count <= 1 -> Seg20Single
+            index <= 0 -> Seg20Top
+            index >= count - 1 -> Seg20Bottom
+            else -> Seg22Mid
+        }
+    }
+    if (outer == 16.dp && inner == 4.dp) {
+        return when {
+            count <= 1 -> Seg16Single
+            index <= 0 -> Seg16Top4
+            index >= count - 1 -> Seg16Bottom4
+            else -> Seg4Mid
+        }
+    }
+    return when {
+        count <= 1 -> RoundedCornerShape(outer)
+        index <= 0 -> RoundedCornerShape(topStart = outer, topEnd = outer, bottomStart = inner, bottomEnd = inner)
+        index >= count - 1 -> RoundedCornerShape(topStart = inner, topEnd = inner, bottomStart = outer, bottomEnd = outer)
+        else -> RoundedCornerShape(inner)
+    }
 }
 
 fun formatBytes(bytes: Long): String {
@@ -1123,61 +1171,61 @@ fun formatElapsedMs(ms: Long): String {
 fun cardHairlineColor(): Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.36f)
 
 /**
- * Minimal architectural M-Stream logo mark matching the adaptive launcher icon.
+ * Minimal architectural M-Stream logo mark matching the adaptive launcher icon (drawWithCache for zero per-frame allocations).
  */
 @Composable
 fun StudioLogoMark(
     size: Dp = 30.dp,
     modifier: Modifier = Modifier
 ) {
-    val cs = MaterialTheme.colorScheme
-    val accent = cs.primary
-    Canvas(modifier = modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val radius = w * (8.5f / 32f)
-
-        drawRoundRect(
-            brush = Brush.linearGradient(
-                colors = listOf(Color(0xFF151C2B), Color(0xFF090D16)),
-                start = Offset(0f, 0f),
-                end = Offset(w, h)
-            ),
-            cornerRadius = CornerRadius(radius, radius)
-        )
-        drawRoundRect(
-            color = Color.White.copy(alpha = 0.14f),
-            cornerRadius = CornerRadius(radius, radius),
-            style = Stroke(width = w * (1f / 32f))
-        )
-
-        // Exact M-Stream vector proportions matching StudioLogoSvg (viewBox 32x32)
-        val mPath = Path().apply {
-            moveTo(w * (8.5f / 32f), h * (21.5f / 32f))
-            lineTo(w * (8.5f / 32f), h * (9.2f / 32f))
-            lineTo(w * (16f / 32f), h * (16.2f / 32f))
-            lineTo(w * (23.5f / 32f), h * (9.2f / 32f))
-            lineTo(w * (23.5f / 32f), h * (21.5f / 32f))
-        }
-        drawPath(
-            path = mPath,
-            color = Color(0xFFF8FAFC),
-            style = Stroke(
-                width = w * (3.1f / 32f),
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round
-            )
-        )
-
-        val barY = h * (25.2f / 32f)
-        drawLine(
-            color = accent,
-            start = Offset(w * (10f / 32f), barY),
-            end = Offset(w * (22f / 32f), barY),
-            strokeWidth = w * (2.4f / 32f),
-            cap = StrokeCap.Round
-        )
-    }
+    val accent = MaterialTheme.colorScheme.primary
+    Box(
+        modifier = modifier
+            .size(size)
+            .drawWithCache {
+                val w = this.size.width
+                val h = this.size.height
+                val radius = CornerRadius(w * (8.5f / 32f), w * (8.5f / 32f))
+                val bgBrush = Brush.linearGradient(
+                    colors = listOf(Color(0xFF151C2B), Color(0xFF090D16)),
+                    start = Offset.Zero,
+                    end = Offset(w, h)
+                )
+                val borderStroke = Stroke(width = w * (1f / 32f))
+                val mStroke = Stroke(
+                    width = w * (3.1f / 32f),
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
+                val mPath = Path().apply {
+                    moveTo(w * (8.5f / 32f), h * (21.5f / 32f))
+                    lineTo(w * (8.5f / 32f), h * (9.2f / 32f))
+                    lineTo(w * (16f / 32f), h * (16.2f / 32f))
+                    lineTo(w * (23.5f / 32f), h * (9.2f / 32f))
+                    lineTo(w * (23.5f / 32f), h * (21.5f / 32f))
+                }
+                val barY = h * (25.2f / 32f)
+                val barStart = Offset(w * (10f / 32f), barY)
+                val barEnd = Offset(w * (22f / 32f), barY)
+                val barWidth = w * (2.4f / 32f)
+                onDrawBehind {
+                    drawRoundRect(brush = bgBrush, cornerRadius = radius)
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.14f),
+                        cornerRadius = radius,
+                        style = borderStroke
+                    )
+                    drawPath(path = mPath, color = Color(0xFFF8FAFC), style = mStroke)
+                    drawLine(
+                        color = accent,
+                        start = barStart,
+                        end = barEnd,
+                        strokeWidth = barWidth,
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+    )
 }
 
 /**
@@ -1958,8 +2006,24 @@ fun StudioAccordionCard(
 }
 
 /**
+ * Returns true once the LazyColumn has reached the end of the page (cannot scroll further forward).
+ * Keeps StickyActionBar compact (just the primary pill button) while scrolling and expands to the
+ * full summary dock cleanly at the bottom of the page.
+ */
+@Composable
+fun rememberIsAtEndOfList(listState: LazyListState): Boolean {
+    return remember(listState) {
+        derivedStateOf {
+            val total = listState.layoutInfo.totalItemsCount
+            total > 0 && !listState.canScrollForward
+        }
+    }.value
+}
+
+/**
  * Material 3 Expressive 1.5 Floating Action Dock hovering cleanly above the Detached Floating Pill Nav Bar.
- * Uses crisp solid tonal surfaces (no glass blur) and a pill <-> squircle press-morphing primary CTA with CONFIRM haptic.
+ * Shows JUST the floating pill action button while scrolling, and smoothly expands to the full-width
+ * summary dock when reaching the end of the page.
  */
 @Composable
 fun StickyActionBar(
@@ -1971,7 +2035,8 @@ fun StickyActionBar(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     isError: Boolean = false,
-    bottomClearance: Dp = 0.dp
+    bottomClearance: Dp = 0.dp,
+    expanded: Boolean = true
 ) {
     val cs = MaterialTheme.colorScheme
     val fireHaptic = rememberStudioHaptic()
@@ -1992,34 +2057,45 @@ fun StickyActionBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 12.dp, end = 12.dp, bottom = bottomClearance + 4.dp)
+            .padding(start = 12.dp, end = 12.dp, bottom = bottomClearance + 4.dp),
+        contentAlignment = Alignment.CenterEnd
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .shadow(elevation = 8.dp, shape = RoundedCornerShape(24.dp))
-                .clip(RoundedCornerShape(24.dp))
-                .background(cs.surfaceContainerHigh)
-                .border(1.dp, cardHairlineColor(), RoundedCornerShape(24.dp))
-                .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                .animateContentSize(animationSpec = ExpressiveMotion.expandCollapse())
+                .then(
+                    if (expanded) {
+                        Modifier
+                            .fillMaxWidth()
+                            .shadow(elevation = 8.dp, shape = CardShape24)
+                            .clip(CardShape24)
+                            .background(cs.surfaceContainerHigh)
+                            .border(1.dp, cardHairlineColor(), CardShape24)
+                            .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
+                    } else {
+                        Modifier
+                    }
+                ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (expanded) 10.dp else 0.dp, Alignment.End)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = summaryTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (isError) cs.error else cs.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = summarySubtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (isError) cs.error.copy(alpha = 0.85f) else cs.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            if (expanded) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = summaryTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (isError) cs.error else cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = summarySubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isError) cs.error.copy(alpha = 0.85f) else cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             Row(
                 modifier = Modifier
@@ -2027,6 +2103,10 @@ fun StickyActionBar(
                         scaleX = ctaScale
                         scaleY = ctaScale
                     }
+                    .then(
+                        if (!expanded) Modifier.shadow(elevation = 8.dp, shape = ctaShape)
+                        else Modifier
+                    )
                     .clip(ctaShape)
                     .background(
                         when {
@@ -2383,10 +2463,10 @@ fun TrackSizeButton(
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         if (isCalculating) {
-            ExpressiveMorphingLoader(
-                size = 15.dp,
-                containerColor = cs.primary.copy(alpha = 0.16f),
-                contentColor = fg
+            CircularProgressIndicator(
+                modifier = Modifier.size(11.dp),
+                strokeWidth = 1.6.dp,
+                color = fg
             )
         }
         Text(
@@ -3406,22 +3486,6 @@ fun MkvStudioRoot(
         state.activeFilePath != null &&
         currentTab != StudioDestination.INSPECT
 
-    val isScrolledDown by remember(currentTab, editSubTab) {
-        derivedStateOf {
-            when (currentTab) {
-                StudioDestination.MUX -> muxListState.firstVisibleItemIndex > 0 || muxListState.firstVisibleItemScrollOffset > 28
-                StudioDestination.EXTRACT -> extractListState.firstVisibleItemIndex > 0 || extractListState.firstVisibleItemScrollOffset > 28
-                StudioDestination.EDIT -> if (editSubTab == EditSubTab.HEADERS) {
-                    headersListState.firstVisibleItemIndex > 0 || headersListState.firstVisibleItemScrollOffset > 28
-                } else {
-                    chaptersListState.firstVisibleItemIndex > 0 || chaptersListState.firstVisibleItemScrollOffset > 28
-                }
-                StudioDestination.INSPECT -> inspectScrollState.value > 28
-                StudioDestination.JOBS -> jobsListState.firstVisibleItemIndex > 0 || jobsListState.firstVisibleItemScrollOffset > 28
-            }
-        }
-    }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -3446,12 +3510,28 @@ fun MkvStudioRoot(
             modifier = Modifier.fillMaxSize(),
             containerColor = cs.surface,
             topBar = {
+                // Isolate scroll observation inside topBar scope so scrolling NEVER recomposes Scaffold body!
+                val isScrolledDown by remember(currentTab, editSubTab) {
+                    derivedStateOf {
+                        when (currentTab) {
+                            StudioDestination.MUX -> muxListState.firstVisibleItemIndex > 0 || muxListState.firstVisibleItemScrollOffset > 28
+                            StudioDestination.EXTRACT -> extractListState.firstVisibleItemIndex > 0 || extractListState.firstVisibleItemScrollOffset > 28
+                            StudioDestination.EDIT -> if (editSubTab == EditSubTab.HEADERS) {
+                                headersListState.firstVisibleItemIndex > 0 || headersListState.firstVisibleItemScrollOffset > 28
+                            } else {
+                                chaptersListState.firstVisibleItemIndex > 0 || chaptersListState.firstVisibleItemScrollOffset > 28
+                            }
+                            StudioDestination.INSPECT -> inspectScrollState.value > 28
+                            StudioDestination.JOBS -> jobsListState.firstVisibleItemIndex > 0 || jobsListState.firstVisibleItemScrollOffset > 28
+                        }
+                    }
+                }
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // Pinned TopAppBar: "MKV Studio" NEVER shifts vertically when scrolling up;
-                    // only the full MKV filename strip expands smoothly beneath it at the top of a page.
+                    // Fully pinned TopAppBar: BOTH "MKV Studio" AND the MKV title stay pinned at all scroll positions
+                    // (zero height shift when scrolling all the way up = zero Scaffold relayout jitter).
                     TopAppBar(
                         title = {
-                            Column {
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                 Text(
                                     text = "${config.appName}",
                                     style = MaterialTheme.typography.titleLarge,
@@ -3459,19 +3539,17 @@ fun MkvStudioRoot(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (state.activeFilePath == null || isScrolledDown) {
-                                    Text(
-                                        text = if (state.activeFilePath != null) {
-                                            state.activeFileName
-                                        } else {
-                                            "Matroska Toolkit · ARM64"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = cs.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Text(
+                                    text = if (state.activeFilePath != null) {
+                                        state.activeFileName
+                                    } else {
+                                        "Matroska Toolkit · ARM64"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         },
                         navigationIcon = {
@@ -3535,28 +3613,6 @@ fun MkvStudioRoot(
                             titleContentColor = cs.onSurface
                         )
                     )
-
-                    // Scroll-responsive full MKV title strip: expands cleanly ONLY when scrolled up at top
-                    AnimatedVisibility(
-                        visible = state.activeFilePath != null && !isScrolledDown,
-                        enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(tween(150)),
-                        exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(tween(110))
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(cs.surface)
-                                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
-                        ) {
-                            Text(
-                                text = state.activeFileName,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = cs.onSurfaceVariant,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
 
                     // Material 3 Expressive 1.5 Wavy Import Progress + ContainedLoadingIndicator
                     if (state.isLoadingFile) {
@@ -4962,6 +5018,12 @@ fun MultiplexerScreen(
     val audioBytes = remember(state.tracks) { state.tracks.filter { it.type == "audio" }.sumOf { it.sizeBytes ?: 0L } }
     val subBytes = remember(state.tracks) { state.tracks.filter { it.type == "subtitles" }.sumOf { it.sizeBytes ?: 0L } }
     val attBytes = remember(state.attachments) { state.attachments.sumOf { it.sizeBytes } }
+    val totalRefBytes = remember(state.fileSizeBytes, state.tracks) {
+        state.fileSizeBytes.coerceAtLeast(state.tracks.sumOf { it.sizeBytes ?: 0L })
+    }
+    val fullIndexById = remember(state.tracks) {
+        state.tracks.withIndex().associate { (i, t) -> t.id to i }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -5366,12 +5428,10 @@ fun MultiplexerScreen(
             // 4. Android 16 Segmented Card Stack of Tracks
             itemsIndexed(
                 items = filteredTracks,
-                key = { _, track -> "mux_track_\${track.id}" }
+                key = { _, track -> "mux_track_\${track.id}" },
+                contentType = { _, _ -> "mux_track_card" }
             ) { idx, track ->
-                val fullIdx = state.tracks.indexOfFirst { it.id == track.id }
-                val totalRefBytes = state.fileSizeBytes.coerceAtLeast(
-                    state.tracks.sumOf { it.sizeBytes ?: 0L }
-                )
+                val fullIdx = fullIndexById[track.id] ?: -1
                 val proportion = if (track.sizeBytes != null && track.sizeBytes > 0L && totalRefBytes > 0L) {
                     (track.sizeBytes.toFloat() / totalRefBytes.toFloat()).coerceIn(0.015f, 1f)
                 } else 0f
@@ -6124,6 +6184,7 @@ fun MultiplexerScreen(
             else -> state.outputFileName
         }
 
+        val isAtBottom = rememberIsAtEndOfList(listState)
         StickyActionBar(
             summaryTitle = muxSummaryTitle,
             summarySubtitle = muxSummarySub,
@@ -6132,6 +6193,7 @@ fun MultiplexerScreen(
             enabled = hasInputLoaded && selectedCount > 0 && !lowSpaceWarning,
             isError = lowSpaceWarning,
             bottomClearance = bottomNavInset,
+            expanded = isAtBottom,
             modifier = Modifier.align(Alignment.BottomCenter),
             onClick = onStartMux
         )
@@ -6555,7 +6617,7 @@ private fun WelcomeCanvas(
                 containerColor = cs.primaryContainer.copy(alpha = 0.55f),
                 contentColor = cs.primary,
                 size = 82.dp,
-                rotateSlowly = true
+                rotateSlowly = false
             ) {
                 StudioLogoMark(size = 48.dp)
             }
@@ -7030,6 +7092,7 @@ fun ExtractorScreen(
             }
         }
 
+        val isAtBottom = rememberIsAtEndOfList(listState)
         StickyActionBar(
             summaryTitle = "$totalSelected asset\${if (totalSelected == 1) "" else "s"} selected",
             summarySubtitle = if (state.isMatroskaContainer) "Demux with mkvextract" else "Requires Matroska container",
@@ -7037,6 +7100,7 @@ fun ExtractorScreen(
             buttonIcon = StudioIcons.Download,
             enabled = state.isMatroskaContainer && totalSelected > 0,
             bottomClearance = bottomNavInset,
+            expanded = isAtBottom,
             modifier = Modifier.align(Alignment.BottomCenter),
             onClick = {
                 onExtract(
@@ -8286,6 +8350,7 @@ fun HeaderEditorScreen(
             }
         }
 
+        val isAtBottom = rememberIsAtEndOfList(listState)
         StickyActionBar(
             summaryTitle = if (totalEdits > 0) "$totalEdits pending change\${if (totalEdits == 1) "" else "s"}" else "No unsaved changes",
             summarySubtitle = if (effectiveOverwrite && state.isDirectFilePath) {
@@ -8303,6 +8368,7 @@ fun HeaderEditorScreen(
             buttonIcon = StudioIcons.Zap,
             enabled = state.isMatroskaContainer,
             bottomClearance = bottomNavInset,
+            expanded = isAtBottom,
             modifier = Modifier.align(Alignment.BottomCenter),
             onClick = onApplyInPlace
         )
@@ -8904,6 +8970,7 @@ fun ChapterEditorScreen(
             }
         }
 
+        val isAtBottom = rememberIsAtEndOfList(listState)
         StickyActionBar(
             summaryTitle = "\${state.chapters.size} chapter\${if (state.chapters.size == 1) "" else "s"}",
             summarySubtitle = if (effectiveOverwrite && state.isDirectFilePath) {
@@ -8917,6 +8984,7 @@ fun ChapterEditorScreen(
             buttonIcon = StudioIcons.Bookmark,
             enabled = state.isMatroskaContainer,
             bottomClearance = bottomNavInset,
+            expanded = isAtBottom,
             modifier = Modifier.align(Alignment.BottomCenter),
             onClick = onWriteChapters
         )
