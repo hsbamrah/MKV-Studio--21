@@ -17,13 +17,13 @@ on:
   workflow_dispatch:
     inputs:
       build_type:
-        description: 'APK variant to build (release by default for AOT-compiled smooth Compose performance)'
+        description: 'APK variant to build (uploads directly to GitHub Release; no Actions artifacts)'
         required: true
-        default: 'release'
+        default: 'debug'
         type: choice
         options:
-          - release
           - debug
+          - release
           - all
 
 permissions:
@@ -119,12 +119,12 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Build Debug APK (manual debug/all dispatch only)
-        if: \${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.build_type == 'debug' || github.event.inputs.build_type == 'all') }}
+      - name: Build Debug APK (default — uploaded directly to GitHub Release)
+        if: \${{ github.event.inputs.build_type != 'release' }}
         run: gradle assembleDebug --stacktrace
 
-      - name: Build Optimized Release APK (default — AOT-compiled, R8-minified, zero JIT jank)
-        if: \${{ github.event.inputs.build_type != 'debug' }}
+      - name: Build Optimized Release APK (manual release/all dispatch only)
+        if: \${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.build_type == 'release' || github.event.inputs.build_type == 'all') }}
         env:
           KEYSTORE_BASE64: \${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: \${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -165,20 +165,11 @@ jobs:
               awk 'BEGIN{p=0} /^## \\[v/{if(p) exit; p=1} p{print}' CHANGELOG.md
             fi
           } | tee release-notes.md >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload APK Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${slug}-v\${{ env.APP_VERSION }}-apks-\${{ github.run_number }}
-          path: |
-            app/build/outputs/apk/**/*.apk
-            android-package/*.zip
-          retention-days: 30
 ${
   config.includeReleasePublish
     ? `
-      - name: Log & Publish GitHub Release (v\${{ env.APP_VERSION }})
-        if: \${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) }}
+      - name: Publish APK Directly to GitHub Release (v\${{ env.APP_VERSION }})
+        if: \${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))) || github.event_name == 'workflow_dispatch' }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v\${{ env.APP_VERSION }}
@@ -508,6 +499,7 @@ def process_abi(abi):
         # plus Android 16/17 read-only & 16 KB ELF LOAD alignment compliance audit
         out_files = set(os.listdir(out_dir))
         aligned_16k = 0
+        unaligned_bins = []
         for elf in staged_files:
             for lib in get_needed_libs(elf):
                 if lib not in ANDROID_SYSTEM_LIBS and lib not in out_files:
@@ -517,11 +509,20 @@ def process_abi(abi):
             load_aligns = re.findall(r"^\\s*LOAD\\s+.*\\s+(0x[0-9a-fA-F]+)\\s*$", phdrs, re.M)
             if load_aligns and all(int(a, 16) >= 0x4000 for a in load_aligns):
                 aligned_16k += 1
+            else:
+                unaligned_bins.append(os.path.basename(elf))
             dyn_txt = subprocess.check_output(["readelf", "-d", elf], text=True, stderr=subprocess.DEVNULL)
             if "(TEXTREL)" in dyn_txt:
                 raise RuntimeError(f"Android 17 W^X check failed: {os.path.basename(elf)} contains TEXTREL")
 
         print(f"Verified {len(staged_files)} ELF binaries/libs in {out_dir} (0 unresolved deps, {aligned_16k}/{len(staged_files)} 16KB-aligned, 0 TEXTREL).")
+        if unaligned_bins:
+            strict_16k = os.environ.get("STRICT_16KB_ALIGN", "1") == "1"
+            msg = f"Non-16KB-aligned ELF files ({len(unaligned_bins)}): {', '.join(unaligned_bins[:10])}"
+            if strict_16k:
+                print(f"WARNING: {msg} (note: Termux rolling binaries may ship 4KB alignment until rebuilt; set STRICT_16KB_ALIGN=fail to abort).")
+            elif os.environ.get("STRICT_16KB_ALIGN") == "fail":
+                raise RuntimeError(f"Android 16/17 16KB page-size check failed: {msg}")
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 
@@ -698,7 +699,6 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
-            keepDebugSymbols += listOf("**/*.so")
         }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -769,7 +769,7 @@ dependencies {
 
     <application
         android:name=".MkvStudioApp"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:enableOnBackInvokedCallback="true"
         android:fullBackupContent="@xml/backup_rules"
@@ -797,7 +797,27 @@ dependencies {
                 <data android:mimeType="audio/x-matroska" />
                 <data android:mimeType="video/webm" />
                 <data android:mimeType="video/mp4" />
+                <data android:mimeType="video/quicktime" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
                 <data android:mimeType="application/octet-stream" />
+                <data android:pathPattern=".*\\.mkv" />
+                <data android:pathPattern=".*\\.MKV" />
+                <data android:pathPattern=".*\\.mka" />
+                <data android:pathPattern=".*\\.mks" />
+                <data android:pathPattern=".*\\.webm" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="video/x-matroska" />
+                <data android:mimeType="audio/x-matroska" />
+                <data android:mimeType="video/webm" />
+                <data android:mimeType="video/mp4" />
             </intent-filter>
         </activity>
 
@@ -957,6 +977,7 @@ dependencies {
   const backupRulesXml = `<?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
     <exclude domain="file" path="mkv_staging" />
+    <exclude domain="sharedpref" path="mkv_studio_prefs.xml" />
 </full-backup-content>
 `;
 
@@ -964,9 +985,11 @@ dependencies {
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="mkv_staging" />
+        <exclude domain="sharedpref" path="mkv_studio_prefs.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="mkv_staging" />
+        <exclude domain="sharedpref" path="mkv_studio_prefs.xml" />
     </device-transfer>
 </data-extraction-rules>
 `;

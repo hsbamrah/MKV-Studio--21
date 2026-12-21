@@ -37,12 +37,26 @@ class MkvJobService : Service() {
         const val EXTRA_SUMMARY = "extra_summary"
         const val NOTIFICATION_ID = 4401
         const val COMPLETION_NOTIFICATION_ID = 4402
+        @Volatile
+        var isRunning: Boolean = false
     }
 
     private var isForeground = false
     private var currentJobId: String = ""
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        // Required on Android 15–17 (API 35–37) to avoid RemoteServiceException when dataSync hits 6h limit
+        runCatching {
+            if (isForeground) {
+                stopForeground(STOP_FOREGROUND_DETACH)
+                isForeground = false
+            }
+            isRunning = false
+            stopSelf(startId)
+        }
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -62,7 +76,9 @@ class MkvJobService : Service() {
                         startForeground(NOTIFICATION_ID, notification)
                     }
                     isForeground = true
+                    isRunning = true
                 }.onFailure {
+                    isRunning = false
                     stopSelf()
                 }
             }
@@ -85,10 +101,12 @@ class MkvJobService : Service() {
                 val title = intent.getStringExtra(EXTRA_TITLE) ?: "MKVToolNix job finished"
                 val success = intent.getBooleanExtra(EXTRA_SUCCESS, true)
                 val summary = intent.getStringExtra(EXTRA_SUMMARY)
-                    ?: if (success) "Completed successfully" else "Job failed — tap to inspect logs"
+                    ?: if (success) "Completed successfully" else "Job failed — open app to view details"
+                val notifId = intent.getStringExtra(EXTRA_JOB_ID)?.takeIf { it.isNotBlank() }?.hashCode()
+                    ?: COMPLETION_NOTIFICATION_ID
                 runCatching {
                     val manager = getSystemService(NotificationManager::class.java)
-                    manager?.notify(COMPLETION_NOTIFICATION_ID, buildCompletionNotification(title, summary))
+                    manager?.notify(notifId, buildCompletionNotification(title, summary))
                 }
             }
             ACTION_STOP -> {
@@ -97,6 +115,7 @@ class MkvJobService : Service() {
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         isForeground = false
                     }
+                    isRunning = false
                     stopSelf()
                 }
             }
@@ -106,6 +125,7 @@ class MkvJobService : Service() {
 
     override fun onDestroy() {
         isForeground = false
+        isRunning = false
         super.onDestroy()
     }
 

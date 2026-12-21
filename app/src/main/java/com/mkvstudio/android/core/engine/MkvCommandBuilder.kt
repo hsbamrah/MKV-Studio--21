@@ -164,6 +164,13 @@ object MkvCommandBuilder {
         return if (cleaned.startsWith("0x", ignoreCase = true)) cleaned else "0x$cleaned"
     }
 
+    fun shellQuoteArg(arg: String): String {
+        if (arg.isEmpty()) return "\"\""
+        if (arg.none { it.isWhitespace() || it == '"' || it == '\'' || it == '\\' }) return arg
+        val escaped = arg.replace("\\", "\\\\").replace("\"", "\\\"")
+        return "\"$escaped\""
+    }
+
     fun tokenizeCliArgs(raw: String): List<String> {
         val out = mutableListOf<String>()
         val cur = StringBuilder()
@@ -173,6 +180,10 @@ object MkvCommandBuilder {
         while (i < raw.length) {
             val c = raw[i]
             when {
+                c == '\\' && !inSingle && i + 1 < raw.length -> {
+                    i++
+                    cur.append(raw[i])
+                }
                 c == '\'' && !inDouble -> inSingle = !inSingle
                 c == '"' && !inSingle -> inDouble = !inDouble
                 c.isWhitespace() && !inSingle && !inDouble -> {
@@ -268,6 +279,7 @@ object MkvCommandBuilder {
 
             enabled.forEach { track ->
                 val localId = track.sourceTrackId
+                // mkvmerge sets both legacy ISO 639-2 and BCP 47 from a single --language tag
                 val lang = track.languageIetf.trim().ifBlank { track.language.trim().ifBlank { "und" } }
                 args += listOf("--language", "$localId:$lang")
                 if (track.name.isNotBlank()) {
@@ -341,12 +353,11 @@ object MkvCommandBuilder {
             if (isPrimary && appendedFiles.isNotEmpty()) {
                 appendedFiles.forEach { part ->
                     args += "+"
-                    if (videoIds.isNotEmpty()) args += listOf("--video-tracks", videoIds.joinToString(","))
-                    else args += "--no-video"
-                    if (audioIds.isNotEmpty()) args += listOf("--audio-tracks", audioIds.joinToString(","))
-                    else args += "--no-audio"
-                    if (subIds.isNotEmpty()) args += listOf("--subtitle-tracks", subIds.joinToString(","))
-                    else args += "--no-subtitles"
+                    // Only suppress disabled track types on appended files; do not hard-copy primary
+                    // track IDs because appended parts may have different internal track numbering.
+                    if (videoIds.isEmpty()) args += "--no-video"
+                    if (audioIds.isEmpty()) args += "--no-audio"
+                    if (subIds.isEmpty()) args += "--no-subtitles"
                     if (stripExistingChapters || !chaptersXmlPath.isNullOrBlank()) {
                         args += "--no-chapters"
                     }
@@ -361,6 +372,7 @@ object MkvCommandBuilder {
 
         // External attachments (global options with explicit clean display name)
         attachments.filter { it.isExternal && it.enabled && !it.localPath.isNullOrBlank() }.forEach { att ->
+            val local = att.localPath ?: return@forEach
             if (att.fileName.isNotBlank()) {
                 args += listOf("--attachment-name", att.fileName)
             }
@@ -370,7 +382,7 @@ object MkvCommandBuilder {
             if (att.contentType.isNotBlank()) {
                 args += listOf("--attachment-mime-type", att.contentType)
             }
-            args += listOf("--attach-file", att.localPath!!)
+            args += listOf("--attach-file", local)
         }
 
         if (!chaptersXmlPath.isNullOrBlank()) {
@@ -441,8 +453,25 @@ object MkvCommandBuilder {
 
         if (selectedAttachments.isNotEmpty()) {
             args += "attachments"
+            val usedNames = mutableSetOf<String>()
             selectedAttachments.forEach { a ->
-                val safeAtt = a.fileName.replace('/', '_').replace('\\', '_').ifBlank { "attachment_${a.id}" }
+                val cleaned = a.fileName
+                    .replace(Regex("[/\\\\:*?\"<>|]"), "_")
+                    .filter { it.code >= 0x20 }
+                    .trim()
+                    .trimStart('.')
+                    .ifBlank { "attachment_${a.id}" }
+                var safeAtt = cleaned
+                var suffix = 2
+                while (!usedNames.add(safeAtt.lowercase())) {
+                    val dot = cleaned.lastIndexOf('.')
+                    safeAtt = if (dot > 0) {
+                        "${cleaned.substring(0, dot)}_${suffix}${cleaned.substring(dot)}"
+                    } else {
+                        "${cleaned}_${suffix}"
+                    }
+                    suffix++
+                }
                 args += "${a.id}:$cleanOut/$safeAtt"
             }
         }
@@ -583,11 +612,17 @@ object MkvCommandBuilder {
 
             if (track.type == "video") {
                 val dispDims = track.displayDimensions?.trim().orEmpty()
-                if (DISPLAY_DIMS_REGEX.matches(dispDims) && dispDims != orig?.displayDimensions?.trim().orEmpty()) {
-                    val parts = dispDims.lowercase().split('x')
-                    if (parts.size == 2) {
-                        trackOps += listOf("--set", "display-width=${parts[0]}")
-                        trackOps += listOf("--set", "display-height=${parts[1]}")
+                val origDispDims = orig?.displayDimensions?.trim().orEmpty()
+                if (dispDims != origDispDims) {
+                    if (DISPLAY_DIMS_REGEX.matches(dispDims)) {
+                        val parts = dispDims.lowercase().split('x')
+                        if (parts.size == 2) {
+                            trackOps += listOf("--set", "display-width=${parts[0]}")
+                            trackOps += listOf("--set", "display-height=${parts[1]}")
+                        }
+                    } else if (dispDims.isEmpty() && origDispDims.isNotEmpty()) {
+                        trackOps += listOf("--delete", "display-width")
+                        trackOps += listOf("--delete", "display-height")
                     }
                 }
                 if (track.cropLeft != (orig?.cropLeft ?: 0)) {
@@ -602,32 +637,41 @@ object MkvCommandBuilder {
                 if (track.cropBottom != (orig?.cropBottom ?: 0)) {
                     trackOps += listOf("--set", "pixel-crop-bottom=${track.cropBottom}")
                 }
-                if (track.stereoMode != orig?.stereoMode && track.stereoMode != null) {
-                    trackOps += listOf("--set", "stereo-mode=${track.stereoMode}")
+                if (track.stereoMode != orig?.stereoMode) {
+                    if (track.stereoMode != null) trackOps += listOf("--set", "stereo-mode=${track.stereoMode}")
+                    else if (orig?.stereoMode != null) trackOps += listOf("--delete", "stereo-mode")
                 }
-                if (track.colourMatrix != orig?.colourMatrix && track.colourMatrix != null) {
-                    trackOps += listOf("--set", "colour-matrix-coefficients=${track.colourMatrix}")
+                if (track.colourMatrix != orig?.colourMatrix) {
+                    if (track.colourMatrix != null) trackOps += listOf("--set", "colour-matrix-coefficients=${track.colourMatrix}")
+                    else if (orig?.colourMatrix != null) trackOps += listOf("--delete", "colour-matrix-coefficients")
                 }
-                if (track.colourRange != orig?.colourRange && track.colourRange != null) {
-                    trackOps += listOf("--set", "colour-range=${track.colourRange}")
+                if (track.colourRange != orig?.colourRange) {
+                    if (track.colourRange != null) trackOps += listOf("--set", "colour-range=${track.colourRange}")
+                    else if (orig?.colourRange != null) trackOps += listOf("--delete", "colour-range")
                 }
-                if (track.colourTransfer != orig?.colourTransfer && track.colourTransfer != null) {
-                    trackOps += listOf("--set", "colour-transfer-characteristics=${track.colourTransfer}")
+                if (track.colourTransfer != orig?.colourTransfer) {
+                    if (track.colourTransfer != null) trackOps += listOf("--set", "colour-transfer-characteristics=${track.colourTransfer}")
+                    else if (orig?.colourTransfer != null) trackOps += listOf("--delete", "colour-transfer-characteristics")
                 }
-                if (track.colourPrimaries != orig?.colourPrimaries && track.colourPrimaries != null) {
-                    trackOps += listOf("--set", "colour-primaries=${track.colourPrimaries}")
+                if (track.colourPrimaries != orig?.colourPrimaries) {
+                    if (track.colourPrimaries != null) trackOps += listOf("--set", "colour-primaries=${track.colourPrimaries}")
+                    else if (orig?.colourPrimaries != null) trackOps += listOf("--delete", "colour-primaries")
                 }
-                if (track.maxCll != orig?.maxCll && track.maxCll != null) {
-                    trackOps += listOf("--set", "max-content-light=${track.maxCll}")
+                if (track.maxCll != orig?.maxCll) {
+                    if (track.maxCll != null) trackOps += listOf("--set", "max-content-light=${track.maxCll}")
+                    else if (orig?.maxCll != null) trackOps += listOf("--delete", "max-content-light")
                 }
-                if (track.maxFall != orig?.maxFall && track.maxFall != null) {
-                    trackOps += listOf("--set", "max-frame-light=${track.maxFall}")
+                if (track.maxFall != orig?.maxFall) {
+                    if (track.maxFall != null) trackOps += listOf("--set", "max-frame-light=${track.maxFall}")
+                    else if (orig?.maxFall != null) trackOps += listOf("--delete", "max-frame-light")
                 }
-                if (track.maxLuminance.isNotBlank() && track.maxLuminance != orig?.maxLuminance.orEmpty()) {
-                    trackOps += listOf("--set", "max-luminance=${track.maxLuminance.trim()}")
+                if (track.maxLuminance.trim() != orig?.maxLuminance.orEmpty().trim()) {
+                    if (track.maxLuminance.isNotBlank()) trackOps += listOf("--set", "max-luminance=${track.maxLuminance.trim()}")
+                    else if (!orig?.maxLuminance.isNullOrBlank()) trackOps += listOf("--delete", "max-luminance")
                 }
-                if (track.minLuminance.isNotBlank() && track.minLuminance != orig?.minLuminance.orEmpty()) {
-                    trackOps += listOf("--set", "min-luminance=${track.minLuminance.trim()}")
+                if (track.minLuminance.trim() != orig?.minLuminance.orEmpty().trim()) {
+                    if (track.minLuminance.isNotBlank()) trackOps += listOf("--set", "min-luminance=${track.minLuminance.trim()}")
+                    else if (!orig?.minLuminance.isNullOrBlank()) trackOps += listOf("--delete", "min-luminance")
                 }
             }
 
@@ -657,7 +701,8 @@ object MkvCommandBuilder {
                 PropEditAttachmentOpType.UPDATE -> {
                     val tid = op.targetAttachmentId ?: return@forEach
                     if (op.fileName.isNotBlank()) args += listOf("--attachment-name", op.fileName)
-                    if (op.description.isNotBlank()) args += listOf("--attachment-description", op.description)
+                    // Passing empty string clears an existing description in mkvpropedit
+                    args += listOf("--attachment-description", op.description)
                     args += listOf("--update-attachment", tid.toString())
                 }
             }
@@ -725,40 +770,88 @@ $simpleTags
 """
     }
 
-    fun parseGlobalTagsXml(xml: String): GlobalTagFields {
-        if (xml.isBlank()) return GlobalTagFields()
-        fun unesc(s: String): String = s
+    private fun escapeXml(s: String): String = s
+        .filter { ch -> ch == '\n' || ch == '\r' || ch == '\t' || ch.code >= 0x20 }
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+        .replace("'", "&apos;")
+
+    private fun unescapeXml(s: String): String {
+        val noCdata = s.replace(Regex("<!\\[CDATA\\[(.*?)\\]\\]>", RegexOption.DOT_MATCHES_ALL)) { it.groupValues[1] }
+        val decodedNums = noCdata.replace(Regex("&#(x[0-9a-fA-F]+|\\d+);")) { m ->
+            val raw = m.groupValues[1]
+            val cp = if (raw.startsWith("x", ignoreCase = true)) {
+                raw.substring(1).toIntOrNull(16)
+            } else {
+                raw.toIntOrNull(10)
+            }
+            if (cp != null && Character.isValidCodePoint(cp)) String(Character.toChars(cp)) else m.value
+        }
+        return decodedNums
             .replace("&apos;", "'")
             .replace("&quot;", "\"")
             .replace("&gt;", ">")
             .replace("&lt;", "<")
             .replace("&amp;", "&")
             .trim()
-        val tagBlockRegex = Regex("<Tag>(.*?)</Tag>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
-        val nonGlobalTargetRegex = Regex("<(?:TrackUID|ChapterUID|EditionUID|AttachmentUID)>", RegexOption.IGNORE_CASE)
-        val simpleRegex = Regex(
-            "<Simple>.*?<Name>(.*?)</Name>.*?<String>(.*?)</String>.*?</Simple>",
-            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
-        )
+    }
+
+    private val CHAPTER_TS_REGEX = Regex("""^(\d{1,3}):([0-5]?\d):([0-5]?\d)(?:\.(\d{1,9}))?$""")
+
+    fun isValidChapterTimestamp(raw: String): Boolean {
+        return CHAPTER_TS_REGEX.matches(raw.trim())
+    }
+
+    fun parseGlobalTagsXml(xml: String): GlobalTagFields {
+        if (xml.isBlank()) return GlobalTagFields()
+        val tagBlockRegex = Regex("<Tag(?:\\s[^>]*)?>(.*?)</Tag>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        val nonGlobalTargetRegex = Regex("<(?:TrackUID|ChapterUID|EditionUID|AttachmentUID)(?:\\s[^>]*)?>", RegexOption.IGNORE_CASE)
+        val nameRegex = Regex("<Name(?:\\s[^>]*)?>(.*?)</Name>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        val stringRegex = Regex("<String(?:\\s[^>]*)?>(.*?)</String>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        val simpleTokenRegex = Regex("</?Simple(?:\\s[^>]*)?>", RegexOption.IGNORE_CASE)
+
         var title = ""
         var director = ""
         var dateReleased = ""
         var imdb = ""
         var summary = ""
+
         for (tagMatch in tagBlockRegex.findAll(xml)) {
             val block = tagMatch.groupValues[1]
-            // Skip track-scoped / chapter-scoped / attachment-scoped tags (e.g. track statistics)
             if (nonGlobalTargetRegex.containsMatchIn(block)) continue
-            for (m in simpleRegex.findAll(block)) {
-                val name = unesc(m.groupValues[1]).uppercase()
-                val value = unesc(m.groupValues[2])
-                if (value.isBlank()) continue
-                when (name) {
-                    "TITLE" -> if (title.isBlank()) title = value
-                    "DIRECTOR" -> if (director.isBlank()) director = value
-                    "DATE_RELEASED" -> if (dateReleased.isBlank()) dateReleased = value
-                    "IMDB" -> if (imdb.isBlank()) imdb = value
-                    "SUMMARY" -> if (summary.isBlank()) summary = value
+            // Extract top-level <Simple>...</Simple> blocks safely even if nested
+            var depth = 0
+            var topStart = -1
+            for (tok in simpleTokenRegex.findAll(block)) {
+                val isClose = tok.value.startsWith("</")
+                if (!isClose) {
+                    if (depth == 0) topStart = tok.range.last + 1
+                    depth++
+                } else if (depth > 0) {
+                    depth--
+                    if (depth == 0 && topStart >= 0) {
+                        val simpleBody = block.substring(topStart, tok.range.first)
+                        // Remove any nested <Simple> sub-blocks before reading Name/String
+                        val flatBody = simpleBody.replace(
+                            Regex("<Simple(?:\\s[^>]*)?>.*?</Simple>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)),
+                            ""
+                        )
+                        val rawName = nameRegex.find(flatBody)?.groupValues?.get(1) ?: continue
+                        val rawVal = stringRegex.find(flatBody)?.groupValues?.get(1) ?: continue
+                        val name = unescapeXml(rawName).uppercase()
+                        val value = unescapeXml(rawVal)
+                        if (value.isBlank()) continue
+                        when (name) {
+                            "TITLE" -> if (title.isBlank()) title = value
+                            "DIRECTOR" -> if (director.isBlank()) director = value
+                            "DATE_RELEASED" -> if (dateReleased.isBlank()) dateReleased = value
+                            "IMDB" -> if (imdb.isBlank()) imdb = value
+                            "SUMMARY" -> if (summary.isBlank()) summary = value
+                        }
+                        topStart = -1
+                    }
                 }
             }
         }
@@ -818,8 +911,33 @@ $simpleTags
 
     fun normalizeChapterTimestamp(raw: String): String {
         val trimmed = raw.trim().ifBlank { "00:00:00.000" }
+        val m = CHAPTER_TS_REGEX.matchEntire(trimmed)
+        if (m != null) {
+            val h = (m.groupValues[1].toIntOrNull() ?: 0)
+            val min = (m.groupValues[2].toIntOrNull() ?: 0)
+            val sec = (m.groupValues[3].toIntOrNull() ?: 0)
+            val frac = m.groupValues[4].padEnd(9, '0').take(9)
+            return String.format(java.util.Locale.US, "%02d:%02d:%02d.%s", h, min, sec, frac)
+        }
+        // Handle MM:SS or MM:SS.mmm gracefully
         val parts = trimmed.split(".", limit = 2)
-        val hms = parts[0]
+        val segs = parts[0].split(":")
+        val hms = when (segs.size) {
+            2 -> String.format(
+                java.util.Locale.US,
+                "00:%02d:%02d",
+                (segs[0].toIntOrNull() ?: 0).coerceIn(0, 59),
+                (segs[1].toIntOrNull() ?: 0).coerceIn(0, 59)
+            )
+            3 -> String.format(
+                java.util.Locale.US,
+                "%02d:%02d:%02d",
+                (segs[0].toIntOrNull() ?: 0).coerceAtLeast(0),
+                (segs[1].toIntOrNull() ?: 0).coerceIn(0, 59),
+                (segs[2].toIntOrNull() ?: 0).coerceIn(0, 59)
+            )
+            else -> "00:00:00"
+        }
         val frac = if (parts.size == 2) {
             parts[1].filter { it.isDigit() }.take(9).padEnd(9, '0')
         } else {
@@ -830,15 +948,13 @@ $simpleTags
 
     fun serializeChaptersXml(chapters: List<EditableChapter>): String {
         val atoms = chapters.joinToString("\n") { ch ->
-            val escaped = ch.title
-                .replace("&", "&amp;")
-                .replace("<", "&lt;")
-                .replace(">", "&gt;")
+            val escaped = escapeXml(ch.title)
             val startTs = normalizeChapterTimestamp(ch.startTime)
             val endTs = normalizeChapterTimestamp(ch.endTime)
-            val lang = ch.language.trim().ifBlank { "eng" }
+            val lang = escapeXml(ch.language.trim().ifBlank { "eng" })
+            val uidUnsigned = ch.uid.toULong().toString()
             """    <ChapterAtom>
-      <ChapterUID>${ch.uid}</ChapterUID>
+      <ChapterUID>$uidUnsigned</ChapterUID>
       <ChapterTimeStart>$startTs</ChapterTimeStart>
       <ChapterTimeEnd>$endTs</ChapterTimeEnd>
       <ChapterFlagHidden>${if (ch.hidden) 1 else 0}</ChapterFlagHidden>
@@ -862,9 +978,9 @@ $atoms
 
     fun parseChaptersXml(xml: String): List<EditableChapter> {
         if (xml.isBlank()) return emptyList()
-        val atomRegex = Regex("""<ChapterAtom>(.*?)</ChapterAtom>""", setOf(RegexOption.DOT_MATCHES_ALL))
+        val atomTokenRegex = Regex("</?ChapterAtom(?:\\s[^>]*)?>", RegexOption.IGNORE_CASE)
         fun tagValue(block: String, tag: String): String? =
-            Regex("""<$tag>(.*?)</$tag>""", setOf(RegexOption.DOT_MATCHES_ALL))
+            Regex("""<$tag(?:\s[^>]*)?>(.*?)</$tag>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
                 .find(block)?.groupValues?.get(1)?.trim()
 
         fun shortenTs(raw: String?): String {
@@ -878,28 +994,48 @@ $atoms
             }
         }
 
-        return atomRegex.findAll(xml).mapIndexed { idx, match ->
-            val block = match.groupValues[1]
-            val uid = tagValue(block, "ChapterUID")?.toLongOrNull() ?: (System.currentTimeMillis() + idx)
-            val start = shortenTs(tagValue(block, "ChapterTimeStart"))
-            val end = shortenTs(tagValue(block, "ChapterTimeEnd") ?: start)
-            val title = (tagValue(block, "ChapterString") ?: "Chapter ${idx + 1}")
-                .replace("&amp;", "&")
-                .replace("&lt;", "<")
-                .replace("&gt;", ">")
-            val lang = tagValue(block, "ChapterLanguage")?.ifBlank { "eng" } ?: "eng"
-            val hidden = tagValue(block, "ChapterFlagHidden") == "1"
-            val enabled = tagValue(block, "ChapterFlagEnabled") != "0"
-            EditableChapter(
-                uid = uid,
-                startTime = start,
-                endTime = end,
-                title = title,
-                language = lang,
-                hidden = hidden,
-                enabled = enabled
-            )
-        }.toList()
+        val usedUids = mutableSetOf<Long>()
+        val result = mutableListOf<EditableChapter>()
+        var depth = 0
+        var topStart = -1
+        for (tok in atomTokenRegex.findAll(xml)) {
+            val isClose = tok.value.startsWith("</")
+            if (!isClose) {
+                if (depth == 0) topStart = tok.range.last + 1
+                depth++
+            } else if (depth > 0) {
+                depth--
+                if (depth == 0 && topStart >= 0) {
+                    val rawBlock = xml.substring(topStart, tok.range.first)
+                    val flatBlock = rawBlock.replace(
+                        Regex("<ChapterAtom(?:\\s[^>]*)?>.*?</ChapterAtom>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)),
+                        ""
+                    )
+                    val idx = result.size
+                    val rawUid = tagValue(flatBlock, "ChapterUID")
+                    var uid = rawUid?.toULongOrNull()?.toLong() ?: (System.currentTimeMillis() + idx)
+                    while (!usedUids.add(uid)) uid++
+                    val start = shortenTs(tagValue(flatBlock, "ChapterTimeStart"))
+                    val end = shortenTs(tagValue(flatBlock, "ChapterTimeEnd") ?: start)
+                    val title = unescapeXml(tagValue(flatBlock, "ChapterString") ?: "Chapter ${idx + 1}")
+                        .ifBlank { "Chapter ${idx + 1}" }
+                    val lang = unescapeXml(tagValue(flatBlock, "ChapterLanguage").orEmpty()).ifBlank { "eng" }
+                    val hidden = tagValue(flatBlock, "ChapterFlagHidden") == "1"
+                    val enabled = tagValue(flatBlock, "ChapterFlagEnabled") != "0"
+                    result += EditableChapter(
+                        uid = uid,
+                        startTime = start,
+                        endTime = end,
+                        title = title,
+                        language = lang,
+                        hidden = hidden,
+                        enabled = enabled
+                    )
+                    topStart = -1
+                }
+            }
+        }
+        return result
     }
 
     fun parseOgmChapters(text: String): List<EditableChapter> {

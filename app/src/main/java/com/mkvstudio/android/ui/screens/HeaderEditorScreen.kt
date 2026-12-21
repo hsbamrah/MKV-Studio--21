@@ -1,6 +1,7 @@
 package com.mkvstudio.android.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -21,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -84,9 +86,9 @@ fun HeaderEditorScreen(
     var globalTagsExpanded by remember { mutableStateOf(false) }
     var attachmentsExpanded by remember { mutableStateOf(true) }
     var expandedVideoIds by remember(state.activeFilePath) { mutableStateOf(emptySet<Int>()) }
-    var renamingAttId by remember { mutableStateOf<Int?>(null) }
-    var renameNameDraft by remember { mutableStateOf("") }
-    var renameDescDraft by remember { mutableStateOf("") }
+    var renamingAttId by remember(state.activeFilePath) { mutableStateOf<Int?>(null) }
+    var renameNameDraft by remember(state.activeFilePath) { mutableStateOf("") }
+    var renameDescDraft by remember(state.activeFilePath) { mutableStateOf("") }
     var copiedPropCli by remember { mutableStateOf(false) }
 
     LaunchedEffect(copiedPropCli) {
@@ -143,6 +145,7 @@ fun HeaderEditorScreen(
         (if (globalTagsDirty) 1 else 0) +
         (if (state.removeChaptersOnPropEdit) 1 else 0) +
         (if (state.removeTagsOnPropEdit) 1 else 0) +
+        (if (state.chaptersModified && !state.removeChaptersOnPropEdit) 1 else 0) +
         (if (state.customPropEditCliArgs.isNotBlank()) 1 else 0)
     val totalEdits = (if (segmentDirty) 1 else 0) + dirtyTrackIds.size + cleanupCount
 
@@ -182,8 +185,9 @@ fun HeaderEditorScreen(
             }
 
             // Zero-Copy Direct In-Place Status Banner (#33)
-            item(key = "hdr_zero_copy") {
-                val isZeroCopy = state.isDirectFilePath
+            if (state.isMatroskaContainer) {
+                item(key = "hdr_zero_copy") {
+                    val isZeroCopy = state.isDirectFilePath
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -241,6 +245,7 @@ fun HeaderEditorScreen(
                     }
                 }
             }
+            }
 
             // Overwrite toggle card
             item(key = "hdr_overwrite") {
@@ -264,6 +269,7 @@ fun HeaderEditorScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
                         .padding(bottom = 10.dp)
                         .clip(CardShape20)
                         .background(cs.surfaceContainer)
@@ -651,13 +657,24 @@ fun HeaderEditorScreen(
                     )
 
                     Column(modifier = Modifier.fillMaxWidth()) {
+                        val globalTagChevronRot by animateFloatAsState(
+                            targetValue = if (globalTagsExpanded) 180f else 0f,
+                            animationSpec = ExpressiveMotion.fastSpatial(),
+                            label = "GlobalTagsChevron"
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(if (globalTagsExpanded || globalTagsDirty || state.globalTagFields.hasAnyContent()) cs.secondaryContainer.copy(alpha = 0.45f) else cs.surfaceContainerLow)
+                                .background(
+                                    when {
+                                        state.removeTagsOnPropEdit -> cs.surfaceContainerLow.copy(alpha = 0.55f)
+                                        globalTagsExpanded || globalTagsDirty || state.globalTagFields.hasAnyContent() -> cs.secondaryContainer.copy(alpha = 0.45f)
+                                        else -> cs.surfaceContainerLow
+                                    }
+                                )
                                 .border(1.dp, cardHairlineColor(), RoundedCornerShape(12.dp))
-                                .clickable { globalTagsExpanded = !globalTagsExpanded }
+                                .clickable(enabled = !state.removeTagsOnPropEdit) { globalTagsExpanded = !globalTagsExpanded }
                                 .padding(horizontal = 11.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -666,28 +683,31 @@ fun HeaderEditorScreen(
                                 Text(
                                     text = "Patch Global XML Tags (--tags global:)",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = cs.onSurface
+                                    color = if (state.removeTagsOnPropEdit) cs.onSurfaceVariant else cs.onSurface
                                 )
                                 Text(
                                     text = when {
+                                        state.removeTagsOnPropEdit -> "Overridden by Strip All Tags"
                                         globalTagsDirty -> "Modified XML tag fields queued for in-place write"
                                         state.globalTagFields.hasAnyContent() -> "Existing global XML tags loaded from container"
                                         else -> "TITLE, DIRECTOR, DATE_RELEASED, IMDB, SUMMARY"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = cs.onSurfaceVariant
+                                    color = if (state.removeTagsOnPropEdit) cs.error.copy(alpha = 0.8f) else cs.onSurfaceVariant
                                 )
                             }
                             Icon(
                                 imageVector = StudioIcons.ChevronDown,
                                 contentDescription = null,
                                 tint = cs.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .rotate(globalTagChevronRot)
                             )
                         }
 
                         AnimatedVisibility(
-                            visible = globalTagsExpanded,
+                            visible = globalTagsExpanded && !state.removeTagsOnPropEdit,
                             enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(ExpressiveMotion.defaultEffects()),
                             exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(ExpressiveMotion.fastEffects())
                         ) {
@@ -760,6 +780,7 @@ fun HeaderEditorScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
                         .padding(top = if (idx == 0) 0.dp else 2.5.dp)
                         .clip(shape)
                         .background(cs.surfaceContainer)
@@ -969,7 +990,10 @@ fun HeaderEditorScreen(
                                                 useSecondary = true
                                             )
                                         }
-                                        val isHdr10 = track.colourPrimaries == 9 && track.colourTransfer == 16
+                                        val isHdr10 = track.colourPrimaries == 9 &&
+                                            track.colourTransfer == 16 &&
+                                            track.colourMatrix == 9 &&
+                                            track.colourRange == 1
                                         TonalTogglePill(
                                             label = if (isHdr10) "HDR10 PQ Active" else "HDR10 PQ Preset",
                                             selected = isHdr10,
@@ -1148,12 +1172,17 @@ fun HeaderEditorScreen(
         val isAtBottom = rememberIsAtEndOfList(listState)
         StickyActionBar(
             summaryTitle = if (totalEdits > 0) "$totalEdits pending change${if (totalEdits == 1) "" else "s"}" else "No unsaved changes",
-            summarySubtitle = if (effectiveOverwrite && state.isDirectFilePath) {
-                "Zero-copy EBML patch on disk"
-            } else if (effectiveOverwrite) {
-                "Instant in-place mkvpropedit"
-            } else {
-                "Writes to a new MKV copy"
+            summarySubtitle = when {
+                state.chaptersModified && !state.removeChaptersOnPropEdit && effectiveOverwrite && state.isDirectFilePath ->
+                    "Includes pending chapter changes · Zero-copy patch"
+                state.chaptersModified && !state.removeChaptersOnPropEdit ->
+                    "Includes pending chapter changes"
+                effectiveOverwrite && state.isDirectFilePath ->
+                    "Zero-copy EBML patch on disk"
+                effectiveOverwrite ->
+                    "Instant in-place mkvpropedit"
+                else ->
+                    "Writes to a new MKV copy"
             },
             buttonLabel = when {
                 effectiveOverwrite && state.isDirectFilePath -> "Patch In-Place"

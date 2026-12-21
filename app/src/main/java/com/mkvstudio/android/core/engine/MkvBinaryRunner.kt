@@ -7,10 +7,13 @@ import android.os.Build
 import com.mkvstudio.android.data.model.IdentifyResult
 import com.mkvstudio.android.data.model.MkvIdentifyResponse
 import com.mkvstudio.android.data.model.MkvTool
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
@@ -80,6 +83,7 @@ class MkvBinaryRunner(private val context: Context) {
                         }
                     } finally {
                         proc.destroyForcibly()
+                        runCatching { proc.waitFor() }
                     }
                     firstLine ?: "Installed"
                 }.getOrElse { "Installed" }
@@ -120,16 +124,27 @@ class MkvBinaryRunner(private val context: Context) {
                     redirectErrorStream(false)
                 }
                 val proc = pb.start()
-                val (stdout, stderr) = coroutineScope {
-                    val outDeferred = async(Dispatchers.IO) {
-                        proc.inputStream.bufferedReader().use { it.readText() }
+                val (stdout, stderr, code) = try {
+                    val outErr = coroutineScope {
+                        val outDeferred = async(Dispatchers.IO) {
+                            proc.inputStream.bufferedReader().use { it.readText() }
+                        }
+                        val errDeferred = async(Dispatchers.IO) {
+                            proc.errorStream.bufferedReader().use { it.readText() }
+                        }
+                        outDeferred.await() to errDeferred.await()
                     }
-                    val errDeferred = async(Dispatchers.IO) {
-                        proc.errorStream.bufferedReader().use { it.readText() }
+                    Triple(outErr.first, outErr.second, proc.waitFor())
+                } catch (ce: CancellationException) {
+                    proc.destroyForcibly()
+                    runCatching { proc.waitFor() }
+                    throw ce
+                } finally {
+                    if (proc.isAlive) {
+                        proc.destroyForcibly()
+                        runCatching { proc.waitFor() }
                     }
-                    outDeferred.await() to errDeferred.await()
                 }
-                val code = proc.waitFor()
                 val jsonStart = stdout.indexOf('{')
                 if (jsonStart < 0) {
                     val detail = stderr.ifBlank { stdout }.trim().take(300)
@@ -173,6 +188,7 @@ class MkvBinaryRunner(private val context: Context) {
                     }
                 } finally {
                     proc.destroyForcibly()
+                    runCatching { proc.waitFor() }
                 }
                 if (count >= maxLines) {
                     sb.appendLine("... (truncated at $maxLines EBML lines)")
@@ -201,8 +217,23 @@ class MkvBinaryRunner(private val context: Context) {
                     redirectErrorStream(true)
                 }
                 val proc = pb.start()
-                proc.inputStream.bufferedReader().use { it.readText() }
-                proc.waitFor()
+                val output = try {
+                    val text = proc.inputStream.bufferedReader().use { it.readText() }
+                    val code = proc.waitFor()
+                    code to text
+                } catch (ce: CancellationException) {
+                    proc.destroyForcibly()
+                    runCatching { proc.waitFor() }
+                    throw ce
+                } finally {
+                    if (proc.isAlive) {
+                        proc.destroyForcibly()
+                        runCatching { proc.waitFor() }
+                    }
+                }
+                if (output.first != 0 && (!outFile.exists() || outFile.length() == 0L)) {
+                    error("mkvextract chapters failed (exit ${output.first}): ${output.second.trim().take(200)}")
+                }
                 if (outFile.exists() && outFile.length() > 0L) {
                     outFile.readText(Charsets.UTF_8)
                 } else {
@@ -232,8 +263,23 @@ class MkvBinaryRunner(private val context: Context) {
                     redirectErrorStream(true)
                 }
                 val proc = pb.start()
-                proc.inputStream.bufferedReader().use { it.readText() }
-                proc.waitFor()
+                val output = try {
+                    val text = proc.inputStream.bufferedReader().use { it.readText() }
+                    val code = proc.waitFor()
+                    code to text
+                } catch (ce: CancellationException) {
+                    proc.destroyForcibly()
+                    runCatching { proc.waitFor() }
+                    throw ce
+                } finally {
+                    if (proc.isAlive) {
+                        proc.destroyForcibly()
+                        runCatching { proc.waitFor() }
+                    }
+                }
+                if (output.first != 0 && (!outFile.exists() || outFile.length() == 0L)) {
+                    error("mkvextract tags failed (exit ${output.first}): ${output.second.trim().take(200)}")
+                }
                 if (outFile.exists() && outFile.length() > 0L) {
                     outFile.readText(Charsets.UTF_8)
                 } else {
@@ -247,6 +293,7 @@ class MkvBinaryRunner(private val context: Context) {
             runCatching {
                 val binary = resolveBinary(MkvTool.MKVEXTRACT)
                 require(binary.exists()) { "mkvextract binary missing" }
+                outFile.parentFile?.mkdirs()
                 if (outFile.exists()) outFile.delete()
                 val pb = ProcessBuilder(
                     binary.absolutePath,
@@ -258,9 +305,23 @@ class MkvBinaryRunner(private val context: Context) {
                     redirectErrorStream(true)
                 }
                 val proc = pb.start()
-                proc.inputStream.bufferedReader().use { it.readText() }
-                proc.waitFor()
-                require(outFile.exists() && outFile.length() > 0L) { "Attachment extraction produced empty file" }
+                val output = try {
+                    val text = proc.inputStream.bufferedReader().use { it.readText() }
+                    val code = proc.waitFor()
+                    code to text
+                } catch (ce: CancellationException) {
+                    proc.destroyForcibly()
+                    runCatching { proc.waitFor() }
+                    throw ce
+                } finally {
+                    if (proc.isAlive) {
+                        proc.destroyForcibly()
+                        runCatching { proc.waitFor() }
+                    }
+                }
+                require(output.first == 0 && outFile.exists() && outFile.length() > 0L) {
+                    "Attachment extraction failed (exit ${output.first}): ${output.second.trim().take(160)}"
+                }
                 outFile
             }
         }
@@ -310,7 +371,8 @@ class MkvBinaryRunner(private val context: Context) {
 
     private fun hasEbmlMagic(file: File): Boolean = runCatching {
         val hdr = ByteArray(4)
-        file.inputStream().use { it.read(hdr) }
+        val n = file.inputStream().use { it.read(hdr) }
+        if (n < 4) return@runCatching false
         (hdr[0].toInt() and 0xFF) == 0x1A &&
             (hdr[1].toInt() and 0xFF) == 0x45 &&
             (hdr[2].toInt() and 0xFF) == 0xDF &&
@@ -325,7 +387,7 @@ class MkvBinaryRunner(private val context: Context) {
         boxType == "ftyp" || boxType == "moov" || boxType == "mdat" || boxType == "wide" || boxType == "free"
     }.getOrDefault(false)
 
-    private fun scanMatroskaTrackSizes(filePath: String): TrackSizeScanResult {
+    private suspend fun scanMatroskaTrackSizes(filePath: String): TrackSizeScanResult {
         val binary = resolveBinary(MkvTool.MKVINFO)
         if (!binary.exists()) return TrackSizeScanResult()
         val pb = ProcessBuilder(binary.absolutePath, "-s", filePath).apply {
@@ -336,8 +398,10 @@ class MkvBinaryRunner(private val context: Context) {
         val totals = HashMap<Int, Long>()
         val frameRegex = Regex("""track\s+(\d+).*?size\s+(\d+)""", RegexOption.IGNORE_CASE)
         try {
+            val ctx = currentCoroutineContext()
             BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
                 while (true) {
+                    ctx.ensureActive()
                     val line = reader.readLine() ?: break
                     if (!line.contains("size", ignoreCase = true)) continue
                     val match = frameRegex.find(line) ?: continue
@@ -349,6 +413,7 @@ class MkvBinaryRunner(private val context: Context) {
             proc.waitFor()
         } finally {
             proc.destroyForcibly()
+            runCatching { proc.waitFor() }
         }
         return TrackSizeScanResult(byTrackNumber = totals, isEstimated = false)
     }
@@ -538,7 +603,9 @@ class MkvBinaryRunner(private val context: Context) {
         val uniformSize = readUInt32BE(hdr, 4)
         val sampleCount = readUInt32BE(hdr, 8)
         if (sampleCount <= 0L) return 0L
-        if (uniformSize > 0L) return uniformSize * sampleCount
+        if (uniformSize > 0L) {
+            return if (sampleCount > Long.MAX_VALUE / uniformSize) 0L else uniformSize * sampleCount
+        }
 
         val maxEntries = (end - (start + 12L)) / 4L
         var remaining = minOf(sampleCount, maxEntries)
@@ -613,9 +680,10 @@ class MkvBinaryRunner(private val context: Context) {
         return sum
     }
 
-    private fun scanWithMediaExtractor(filePath: String): TrackSizeScanResult {
+    private suspend fun scanWithMediaExtractor(filePath: String): TrackSizeScanResult {
         val extractor = MediaExtractor()
         return try {
+            val ctx = currentCoroutineContext()
             extractor.setDataSource(filePath)
             val count = extractor.trackCount
             if (count <= 0) return TrackSizeScanResult()
@@ -638,7 +706,9 @@ class MkvBinaryRunner(private val context: Context) {
                 for (i in 0 until count) {
                     runCatching { extractor.selectTrack(i) }
                 }
+                var iter = 0
                 while (true) {
+                    if ((++iter and 0x3FF) == 0) ctx.ensureActive()
                     val idx = extractor.sampleTrackIndex
                     if (idx < 0) break
                     val sz = extractor.sampleSize
@@ -685,6 +755,8 @@ class MkvBinaryRunner(private val context: Context) {
                 byTypeOrder = byType,
                 isEstimated = true
             )
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Throwable) {
             TrackSizeScanResult()
         } finally {
@@ -710,14 +782,17 @@ class MkvBinaryRunner(private val context: Context) {
             redirectErrorStream(true)
         }
 
+        var process: Process? = null
         try {
-            val process = pb.start()
+            process = pb.start()
             activeProcesses[jobId] = process
 
             val progressRegex = Regex("""Progress:\s*(\d+)%""")
             var lastReportedPct = -1
+            val ctx = currentCoroutineContext()
             BufferedReader(InputStreamReader(process.inputStream)).use { reader ->
                 while (true) {
+                    ctx.ensureActive()
                     val raw = reader.readLine() ?: break
                     val text = raw.trim()
                     if (text.isEmpty()) continue
@@ -737,10 +812,20 @@ class MkvBinaryRunner(private val context: Context) {
             val exitCode = process.waitFor()
             activeProcesses.remove(jobId)
             trySend(ExecutionEvent.Completed(exitCode))
+        } catch (ce: CancellationException) {
+            cancel(jobId)
+            throw ce
         } catch (t: Throwable) {
-            activeProcesses.remove(jobId)
+            cancel(jobId)
             trySend(ExecutionEvent.Failed(t.message ?: "Process interrupted"))
         } finally {
+            activeProcesses.remove(jobId)
+            process?.let { p ->
+                if (p.isAlive) {
+                    p.destroyForcibly()
+                    runCatching { p.waitFor() }
+                }
+            }
             close()
         }
 
@@ -750,6 +835,9 @@ class MkvBinaryRunner(private val context: Context) {
     }.flowOn(Dispatchers.IO)
 
     fun cancel(jobId: String) {
-        activeProcesses.remove(jobId)?.destroyForcibly()
+        activeProcesses.remove(jobId)?.let { proc ->
+            proc.destroyForcibly()
+            runCatching { proc.waitFor() }
+        }
     }
 }

@@ -67,7 +67,7 @@ fun ChapterEditorScreen(
     bottomNavInset: Dp = 0.dp,
     onOpenFile: () -> Unit,
     onEnableDirectStorage: () -> Unit,
-    onAddChapter: (title: String, start: String, end: String, lang: String) -> Unit,
+    onAddChapter: (title: String, start: String, end: String, lang: String) -> Boolean,
     onImportChapters: () -> Unit,
     onImportTimestampsText: (String) -> Unit,
     onRemoveChapter: (Long) -> Unit,
@@ -95,8 +95,12 @@ fun ChapterEditorScreen(
     val suggestedEnd = remember(suggestedStart, state.durationSeconds) {
         val startSec = parseTimestampSeconds(suggestedStart)
         val rawEnd = startSec + 300L
-        val capped = if (state.durationSeconds > 0L) rawEnd.coerceAtMost(state.durationSeconds) else rawEnd
-        formatChapterTimestamp(capped.coerceAtLeast(startSec + 60L))
+        val endSec = if (state.durationSeconds > 0L && startSec < state.durationSeconds) {
+            rawEnd.coerceAtMost(state.durationSeconds)
+        } else {
+            rawEnd
+        }
+        formatChapterTimestamp(endSec)
     }
 
     var newTitle by remember(state.chapters.size) { mutableStateOf("Chapter ${state.chapters.size + 1}") }
@@ -138,48 +142,69 @@ fun ChapterEditorScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
-            // Zero-Copy Direct In-Place indicator
-            item(key = "ch_zero_copy") {
-                val isZeroCopy = state.isDirectFilePath
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 10.dp)
-                        .clip(CardShape18)
-                        .background(if (isZeroCopy) sp.successBg else cs.surfaceContainerHigh)
-                        .border(1.dp, if (isZeroCopy) sp.successFg.copy(alpha = 0.35f) else cardHairlineColor(), CardShape18)
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = if (isZeroCopy) StudioIcons.Zap else StudioIcons.Info,
-                        contentDescription = null,
-                        tint = if (isZeroCopy) sp.successFg else cs.primary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = if (isZeroCopy) {
-                            "Zero-Copy In-Place Active · Chapter updates patch directly on disk."
-                        } else {
-                            "Enable Direct Storage to write chapters in-place without copying the MKV."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isZeroCopy) sp.successFg else cs.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (!isZeroCopy) {
+            if (!state.isMatroskaContainer) {
+                item(key = "ch_non_mkv") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp)
+                            .clip(CardShape18)
+                            .background(cs.errorContainer)
+                            .padding(12.dp)
+                    ) {
                         Text(
-                            text = "Enable",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = cs.onPrimary,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(cs.primary)
-                                .clickable(onClick = onEnableDirectStorage)
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                            text = "mkvpropedit only edits Matroska / WebM chapters. Remux this ${state.containerType} file to MKV first.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onErrorContainer
                         )
+                    }
+                }
+            }
+
+            // Zero-Copy Direct In-Place indicator
+            if (state.isMatroskaContainer) {
+                item(key = "ch_zero_copy") {
+                    val isZeroCopy = state.isDirectFilePath
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp)
+                            .clip(CardShape18)
+                            .background(if (isZeroCopy) sp.successBg else cs.surfaceContainerHigh)
+                            .border(1.dp, if (isZeroCopy) sp.successFg.copy(alpha = 0.35f) else cardHairlineColor(), CardShape18)
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isZeroCopy) StudioIcons.Zap else StudioIcons.Info,
+                            contentDescription = null,
+                            tint = if (isZeroCopy) sp.successFg else cs.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (isZeroCopy) {
+                                "Zero-Copy In-Place Active · Chapter updates patch directly on disk."
+                            } else {
+                                "Enable Direct Storage to write chapters in-place without copying the MKV."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isZeroCopy) sp.successFg else cs.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!isZeroCopy) {
+                            Text(
+                                text = "Enable",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = cs.onPrimary,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(cs.primary)
+                                    .clickable(onClick = onEnableDirectStorage)
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
                     }
                 }
             }

@@ -10,8 +10,11 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 
 data class UriMeta(
     val displayName: String,
@@ -131,9 +134,22 @@ class SafStorageHelper(private val context: Context) {
         return null
     }
 
-    fun getAvailableOutputSpaceBytes(): Long = runCatching {
-        StatFs(outputDir.absolutePath).availableBytes
+    fun getAvailableOutputSpaceBytes(): Long = getAvailableSpaceForPath(outputDir.absolutePath)
+
+    fun getAvailableSpaceForPath(path: String): Long = runCatching {
+        var dir = File(path)
+        if (dir.isFile) dir = dir.parentFile ?: outputDir
+        while (!dir.exists() && dir.parentFile != null) {
+            dir = dir.parentFile!!
+        }
+        StatFs(dir.absolutePath).availableBytes
     }.getOrDefault(0L)
+
+    private fun isInsideDir(path: String, dir: File): Boolean = runCatching {
+        val target = File(path).canonicalPath
+        val root = dir.canonicalPath.trimEnd(File.separatorChar) + File.separator
+        target.startsWith(root) || target == dir.canonicalPath
+    }.getOrDefault(false)
 
     private fun fileTreeSize(file: File): Long {
         if (!file.exists()) return 0L
@@ -175,7 +191,7 @@ class SafStorageHelper(private val context: Context) {
         deletableOutputPaths.forEach { path ->
             if (path !in keepPaths) {
                 val f = File(path)
-                if (f.exists() && f.absolutePath.startsWith(outputDir.absolutePath)) {
+                if (f.exists() && isInsideDir(f.absolutePath, outputDir)) {
                     total += fileTreeSize(f)
                 }
             }
@@ -202,7 +218,7 @@ class SafStorageHelper(private val context: Context) {
         deletableOutputPaths.forEach { path ->
             if (path !in keepPaths) {
                 val f = File(path)
-                if (f.exists() && f.absolutePath.startsWith(outputDir.absolutePath)) {
+                if (f.exists() && isInsideDir(f.absolutePath, outputDir)) {
                     freed += deleteRecursivelyAndMeasure(f)
                 }
             }
@@ -213,7 +229,7 @@ class SafStorageHelper(private val context: Context) {
     fun deleteSavedOutputIfInternal(outputPath: String, protectedPaths: Set<String>): Long {
         if (outputPath in protectedPaths) return 0L
         val f = File(outputPath)
-        if (!f.exists() || !f.absolutePath.startsWith(outputDir.absolutePath)) return 0L
+        if (!f.exists() || !isInsideDir(f.absolutePath, outputDir)) return 0L
         return deleteRecursivelyAndMeasure(f)
     }
 
@@ -227,7 +243,7 @@ class SafStorageHelper(private val context: Context) {
     }
 
     fun isInsideStagingDir(path: String): Boolean {
-        return File(path).absolutePath.startsWith(stagingDir.absolutePath)
+        return isInsideDir(path, stagingDir)
     }
 
     suspend fun stageInputUri(
@@ -274,31 +290,43 @@ class SafStorageHelper(private val context: Context) {
         val prefix = if (isPrimaryContainer) "primary_" else "ext_"
         val target = File(stagingDir, "${prefix}${System.currentTimeMillis()}_$safeName")
 
+        val freeBytes = getAvailableSpaceForPath(stagingDir.absolutePath)
+        if (meta.sizeBytes > 0L && freeBytes > 0L && freeBytes < meta.sizeBytes + (32L * 1024L * 1024L)) {
+            error("Not enough free cache space to import ${meta.displayName}. Grant Direct Storage Access to open it zero-copy without copying.")
+        }
+
         val input = context.contentResolver.openInputStream(uri)
             ?: error("Android denied read access to ${meta.displayName}. Please pick the file via the system file picker.")
 
         var copied = 0L
         var lastPct = -1
         var lastReportMs = 0L
-        input.use { inp ->
-            target.outputStream().use { out ->
-                val buffer = ByteArray(1024 * 1024)
-                while (true) {
-                    val read = inp.read(buffer)
-                    if (read <= 0) break
-                    out.write(buffer, 0, read)
-                    copied += read
-                    if (meta.sizeBytes > 0) {
-                        val pct = ((copied * 100L) / meta.sizeBytes).toInt().coerceIn(0, 100)
-                        val nowMs = SystemClock.elapsedRealtime()
-                        if ((pct != lastPct && nowMs - lastReportMs >= 80L) || pct == 100) {
-                            lastPct = pct
-                            lastReportMs = nowMs
-                            onProgress?.invoke(pct)
+        try {
+            val ctx = currentCoroutineContext()
+            input.use { inp ->
+                target.outputStream().use { out ->
+                    val buffer = ByteArray(1024 * 1024)
+                    while (true) {
+                        ctx.ensureActive()
+                        val read = inp.read(buffer)
+                        if (read <= 0) break
+                        out.write(buffer, 0, read)
+                        copied += read
+                        if (meta.sizeBytes > 0) {
+                            val pct = ((copied * 100L) / meta.sizeBytes).toInt().coerceIn(0, 100)
+                            val nowMs = SystemClock.elapsedRealtime()
+                            if ((pct != lastPct && nowMs - lastReportMs >= 80L) || pct == 100) {
+                                lastPct = pct
+                                lastReportMs = nowMs
+                                onProgress?.invoke(pct)
+                            }
                         }
                     }
                 }
             }
+        } catch (t: Throwable) {
+            runCatching { target.delete() }
+            throw t
         }
         onProgress?.invoke(100)
         StagedFile(
@@ -395,30 +423,60 @@ class SafStorageHelper(private val context: Context) {
                         return@runCatching target.length()
                     }
 
-                    // Cross-filesystem stream copy truncating target cleanly
-                    val buffer = ByteArray(256 * 1024)
-                    var copied = 0L
-                    sourceFile.inputStream().use { inp ->
-                        target.outputStream().use { out ->
-                            while (true) {
-                                val read = inp.read(buffer)
-                                if (read <= 0) break
-                                out.write(buffer, 0, read)
-                                copied += read
-                                reportProgress(copied)
+                    // Safe cross-filesystem copy: write to sibling temp file, fsync, verify size, then atomic backup-swap
+                    val ctx = currentCoroutineContext()
+                    val parent = target.parentFile
+                    if (parent != null && parent.canWrite()) {
+                        val tmpSibling = File(parent, ".${target.name}.mkvstudio_tmp_${System.currentTimeMillis()}")
+                        try {
+                            val buffer = ByteArray(512 * 1024)
+                            var copied = 0L
+                            sourceFile.inputStream().use { inp ->
+                                FileOutputStream(tmpSibling).use { out ->
+                                    while (true) {
+                                        ctx.ensureActive()
+                                        val read = inp.read(buffer)
+                                        if (read <= 0) break
+                                        out.write(buffer, 0, read)
+                                        copied += read
+                                        reportProgress(copied)
+                                    }
+                                    out.flush()
+                                    runCatching { out.fd.sync() }
+                                }
                             }
-                            out.flush()
+                            if (copied != totalBytes) {
+                                error("Incomplete write during overwrite (copied $copied of $totalBytes bytes). Original file was kept safe.")
+                            }
+                            if (backup.exists()) backup.delete()
+                            if (target.renameTo(backup)) {
+                                if (tmpSibling.renameTo(target)) {
+                                    backup.delete()
+                                    onProgress?.invoke(100, 0L)
+                                    return@runCatching target.length()
+                                } else {
+                                    backup.renameTo(target)
+                                    error("Could not finalize file swap. Original file was restored safely.")
+                                }
+                            } else {
+                                error("Could not replace original file safely. Your output is still preserved.")
+                            }
+                        } catch (t: Throwable) {
+                            runCatching { tmpSibling.delete() }
+                            throw t
                         }
+                    } else {
+                        error("Target folder does not allow safe temporary file creation. Tap the job card to save a copy instead.")
                     }
-                    onProgress?.invoke(100, 0L)
-                    return@runCatching target.length()
                 }
             }
 
-            // Path B: Android SAF content:// URI write-back with truncation ("wt" -> "w" fallback)
+            // Path B: Android SAF content:// URI write-back with cancellation & verification guards
             val uriStr = originalUriString
                 ?: error("Original file URI is unavailable. Tap the job card to save a copy instead.")
             val uri = Uri.parse(uriStr)
+            val ctx = currentCoroutineContext()
+            ctx.ensureActive()
             val outStream = runCatching {
                 context.contentResolver.openOutputStream(uri, "wt")
             }.getOrNull()
@@ -432,6 +490,7 @@ class SafStorageHelper(private val context: Context) {
             outStream.use { out ->
                 sourceFile.inputStream().use { inp ->
                     while (true) {
+                        ctx.ensureActive()
                         val read = inp.read(buffer)
                         if (read <= 0) break
                         out.write(buffer, 0, read)
@@ -439,7 +498,13 @@ class SafStorageHelper(private val context: Context) {
                         reportProgress(copied)
                     }
                     out.flush()
+                    if (out is FileOutputStream) {
+                        runCatching { out.fd.sync() }
+                    }
                 }
+            }
+            if (copied != totalBytes) {
+                error("Incomplete SAF write (copied $copied of $totalBytes bytes). Completed temp output was preserved.")
             }
             onProgress?.invoke(100, 0L)
             copied
@@ -516,44 +581,62 @@ class SafStorageHelper(private val context: Context) {
                     else -> "application/octet-stream"
                 }
 
-                // Overwrite existing file in the chosen folder instead of creating "movie (1).mkv" duplicates
                 val existingDoc = if (overwriteExisting) tree.findFile(cleanName) else null
                 var outStream = if (existingDoc != null && existingDoc.isFile) {
                     runCatching { context.contentResolver.openOutputStream(existingDoc.uri, "wt") }.getOrNull()
                 } else null
 
+                var createdDoc: DocumentFile? = null
                 if (outStream == null) {
-                    if (existingDoc != null && existingDoc.isFile) {
-                        runCatching { existingDoc.delete() }
-                    }
-                    val doc = tree.createFile(mime, cleanName) ?: return@forEach
+                    // Create and finish writing the new file BEFORE deleting any existing document
+                    val tempName = if (existingDoc != null && existingDoc.isFile) ".tmp_${System.currentTimeMillis()}_$cleanName" else cleanName
+                    val doc = tree.createFile(mime, tempName) ?: return@forEach
+                    createdDoc = doc
                     outStream = context.contentResolver.openOutputStream(doc.uri)
+                    if (outStream == null) {
+                        runCatching { doc.delete() }
+                        return@forEach
+                    }
                 }
 
-                outStream?.use { out ->
-                    f.inputStream().use { inp ->
-                        while (true) {
-                            val read = inp.read(buffer)
-                            if (read <= 0) break
-                            out.write(buffer, 0, read)
-                            copiedBytes += read
-                            val nowMs = SystemClock.elapsedRealtime()
-                            val pct = ((copiedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
-                            if (pct != lastPct || nowMs - lastReportMs >= 250L) {
-                                lastPct = pct
-                                lastReportMs = nowMs
-                                val elapsedSec = (nowMs - startMs) / 1000.0
-                                val etaSec = if (elapsedSec >= 0.25 && copiedBytes > 0L) {
-                                    val bytesPerSec = copiedBytes / elapsedSec
-                                    val remaining = (totalBytes - copiedBytes).coerceAtLeast(0L)
-                                    if (remaining == 0L) 0L
-                                    else (remaining / bytesPerSec).toLong().coerceAtLeast(1L)
-                                } else null
-                                onProgress?.invoke(pct, etaSec)
+                val ctx = currentCoroutineContext()
+                var fileWritten = 0L
+                try {
+                    outStream.use { out ->
+                        f.inputStream().use { inp ->
+                            while (true) {
+                                ctx.ensureActive()
+                                val read = inp.read(buffer)
+                                if (read <= 0) break
+                                out.write(buffer, 0, read)
+                                fileWritten += read
+                                copiedBytes += read
+                                val nowMs = SystemClock.elapsedRealtime()
+                                val pct = ((copiedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                                if (pct != lastPct || nowMs - lastReportMs >= 250L) {
+                                    lastPct = pct
+                                    lastReportMs = nowMs
+                                    val elapsedSec = (nowMs - startMs) / 1000.0
+                                    val etaSec = if (elapsedSec >= 0.25 && copiedBytes > 0L) {
+                                        val bytesPerSec = copiedBytes / elapsedSec
+                                        val remaining = (totalBytes - copiedBytes).coerceAtLeast(0L)
+                                        if (remaining == 0L) 0L
+                                        else (remaining / bytesPerSec).toLong().coerceAtLeast(1L)
+                                    } else null
+                                    onProgress?.invoke(pct, etaSec)
+                                }
                             }
                         }
+                        out.flush()
                     }
-                    exported++
+                    if (createdDoc != null && existingDoc != null && existingDoc.isFile) {
+                        runCatching { existingDoc.delete() }
+                        runCatching { createdDoc.renameTo(cleanName) }
+                    }
+                    if (fileWritten == f.length()) exported++
+                } catch (t: Throwable) {
+                    if (createdDoc != null) runCatching { createdDoc.delete() }
+                    throw t
                 }
             }
             if (exported > 0) {
@@ -562,10 +645,11 @@ class SafStorageHelper(private val context: Context) {
             exported
         }
 
-    fun writeChaptersXml(xmlContent: String, fileName: String = "chapters_${System.currentTimeMillis()}.xml"): File {
-        stagingDir.mkdirs()
-        return File(stagingDir, fileName).apply { writeText(xmlContent, Charsets.UTF_8) }
-    }
+    suspend fun writeChaptersXml(xmlContent: String, fileName: String = "chapters_${System.currentTimeMillis()}.xml"): File =
+        withContext(Dispatchers.IO) {
+            stagingDir.mkdirs()
+            File(stagingDir, fileName).apply { writeText(xmlContent, Charsets.UTF_8) }
+        }
 
     suspend fun writeTagsXml(xmlContent: String, fileName: String = "global_tags_${System.currentTimeMillis()}.xml"): File =
         withContext(Dispatchers.IO) {

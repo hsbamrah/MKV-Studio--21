@@ -19,7 +19,7 @@
 
     <application
         android:name=".MkvStudioApp"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:enableOnBackInvokedCallback="true"
         android:fullBackupContent="@xml/backup_rules"
@@ -47,7 +47,27 @@
                 <data android:mimeType="audio/x-matroska" />
                 <data android:mimeType="video/webm" />
                 <data android:mimeType="video/mp4" />
+                <data android:mimeType="video/quicktime" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
                 <data android:mimeType="application/octet-stream" />
+                <data android:pathPattern=".*\.mkv" />
+                <data android:pathPattern=".*\.MKV" />
+                <data android:pathPattern=".*\.mka" />
+                <data android:pathPattern=".*\.mks" />
+                <data android:pathPattern=".*\.webm" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="video/x-matroska" />
+                <data android:mimeType="audio/x-matroska" />
+                <data android:mimeType="video/webm" />
+                <data android:mimeType="video/mp4" />
             </intent-filter>
         </activity>
 

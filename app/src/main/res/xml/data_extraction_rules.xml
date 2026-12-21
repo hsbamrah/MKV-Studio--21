@@ -2,8 +2,10 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="mkv_staging" />
+        <exclude domain="sharedpref" path="mkv_studio_prefs.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="mkv_staging" />
+        <exclude domain="sharedpref" path="mkv_studio_prefs.xml" />
     </device-transfer>
 </data-extraction-rules>

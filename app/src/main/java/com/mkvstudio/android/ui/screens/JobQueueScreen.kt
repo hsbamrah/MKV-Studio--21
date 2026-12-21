@@ -20,9 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -48,7 +46,7 @@ fun JobQueueScreen(
     onSaveToFolder: (jobId: String, outputPath: String) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
+    val fireHaptic = rememberStudioHaptic()
     val finishedCount = state.jobs.count {
         it.status == JobStatus.COMPLETED || it.status == JobStatus.FAILED || it.status == JobStatus.CANCELLED
     }
@@ -115,7 +113,7 @@ fun JobQueueScreen(
                             .background(cs.surfaceContainerHigh)
                             .border(1.dp, cardHairlineColor(), PillShape12)
                             .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                fireHaptic(StudioHaptic.TICK)
                                 onClearFinished()
                             }
                             .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -156,9 +154,10 @@ private fun JobCard(
 ) {
     val cs = MaterialTheme.colorScheme
     val sp = LocalStreamPalette.current
-    val haptic = LocalHapticFeedback.current
+    val fireHaptic = rememberStudioHaptic()
 
     val isRunning = job.status == JobStatus.RUNNING
+    val isQueued = job.status == JobStatus.QUEUED
     val isSaving = job.saveStatus == JobSaveStatus.SAVING
     val isActive = isRunning || isSaving
 
@@ -175,6 +174,11 @@ private fun JobCard(
                 if (job.overwriteOriginal) "Overwritten" else "Saved",
                 sp.successBg,
                 sp.successFg
+            )
+            JobSaveStatus.FAILED -> Triple(
+                if (job.overwriteOriginal) "Overwrite Failed" else "Save Failed",
+                cs.errorContainer,
+                cs.onErrorContainer
             )
             else -> Triple("Completed", sp.successBg, sp.successFg)
         }
@@ -297,7 +301,7 @@ private fun JobCard(
         }
 
         // Size delta & action row (Command & Logs removed for clean Job Queue cards)
-        val hasActionRow = deltaText != null || isRunning ||
+        val hasActionRow = deltaText != null || isRunning || isQueued ||
             (job.status == JobStatus.COMPLETED && !job.outputPath.isNullOrBlank() && job.saveStatus != JobSaveStatus.SAVING) ||
             job.saveStatus == JobSaveStatus.SAVED
         if (hasActionRow) {
@@ -317,13 +321,13 @@ private fun JobCard(
 
                 Spacer(modifier = Modifier.weight(1f))
 
-                if (isRunning) {
+                if (isRunning || isQueued) {
                     Row(
                         modifier = Modifier
                             .clip(PillShape12)
                             .background(cs.errorContainer)
                             .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                fireHaptic(StudioHaptic.REJECT)
                                 onCancel()
                             }
                             .padding(horizontal = 11.dp, vertical = 6.dp),
@@ -343,7 +347,7 @@ private fun JobCard(
                             .clip(PillShape12)
                             .background(cs.primary)
                             .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                fireHaptic(StudioHaptic.TICK)
                                 onSaveToFolder(job.outputPath)
                             }
                             .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -369,7 +373,7 @@ private fun JobCard(
             }
         }
 
-        if (job.status == JobStatus.FAILED && job.logs.isNotEmpty()) {
+        if ((job.status == JobStatus.FAILED || job.saveStatus == JobSaveStatus.FAILED) && job.logs.isNotEmpty()) {
             val summaryErr = job.logs.lastOrNull { it.contains("Error", ignoreCase = true) || it.contains("fail", ignoreCase = true) }
                 ?: job.logs.last()
             Text(

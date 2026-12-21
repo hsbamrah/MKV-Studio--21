@@ -927,9 +927,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -1926,7 +1924,7 @@ fun StudioAccordionCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
+    val fireHaptic = rememberStudioHaptic()
     val rotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = ExpressiveMotion.fastSpatial(),
@@ -1943,7 +1941,7 @@ fun StudioAccordionCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    fireHaptic(StudioHaptic.TICK)
                     onToggle()
                 }
                 .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -2053,6 +2051,7 @@ fun StickyActionBar(
         label = "CtaMorphScale"
     )
     val ctaShape = RoundedCornerShape(ctaCorner)
+    val showFullDock = expanded || isError
 
     Box(
         modifier = modifier
@@ -2064,22 +2063,26 @@ fun StickyActionBar(
             modifier = Modifier
                 .animateContentSize(animationSpec = ExpressiveMotion.expandCollapse())
                 .then(
-                    if (expanded) {
+                    if (showFullDock) {
                         Modifier
                             .fillMaxWidth()
                             .shadow(elevation = 8.dp, shape = CardShape24)
                             .clip(CardShape24)
                             .background(cs.surfaceContainerHigh)
-                            .border(1.dp, cardHairlineColor(), CardShape24)
+                            .border(
+                                1.dp,
+                                if (isError) cs.error.copy(alpha = 0.45f) else cardHairlineColor(),
+                                CardShape24
+                            )
                             .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
                     } else {
                         Modifier
                     }
                 ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (expanded) 10.dp else 0.dp, Alignment.End)
+            horizontalArrangement = Arrangement.spacedBy(if (showFullDock) 10.dp else 0.dp, Alignment.End)
         ) {
-            if (expanded) {
+            if (showFullDock) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = summaryTitle,
@@ -2092,7 +2095,7 @@ fun StickyActionBar(
                         text = summarySubtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = if (isError) cs.error.copy(alpha = 0.85f) else cs.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = if (isError) 2 else 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -2104,7 +2107,7 @@ fun StickyActionBar(
                         scaleY = ctaScale
                     }
                     .then(
-                        if (!expanded) Modifier.shadow(elevation = 8.dp, shape = ctaShape)
+                        if (!showFullDock) Modifier.shadow(elevation = 8.dp, shape = ctaShape)
                         else Modifier
                     )
                     .clip(ctaShape)
@@ -2491,7 +2494,7 @@ fun OverwriteOriginalRow(
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
+    val fireHaptic = rememberStudioHaptic()
     val active = checked && enabled
     val bg by animateColorAsState(
         targetValue = if (active) cs.primaryContainer.copy(alpha = 0.48f) else cs.surfaceContainerLow,
@@ -2512,7 +2515,7 @@ fun OverwriteOriginalRow(
                 shape = RoundedCornerShape(14.dp)
             )
             .clickable(enabled = enabled) {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                fireHaptic(if (!checked) StudioHaptic.TOGGLE_ON else StudioHaptic.TOGGLE_OFF)
                 onCheckedChange(!checked)
             }
             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -3253,8 +3256,20 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        val data: Uri = intent?.data ?: return
-        if (intent.action == Intent.ACTION_VIEW || intent.action == Intent.ACTION_SEND) {
+        if (intent == null) return
+        val data: Uri? = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> {
+                intent.data ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+            }
+            else -> null
+        }
+        if (data != null) {
             studioViewModel.loadPrimaryContainer(data)
         }
     }
@@ -4105,8 +4120,9 @@ fun MkvStudioRoot(
                                                 onCustomCliArgsChange = vm::updateCustomPropEditCliArgs,
                                                 liveCommandPreview = if (state.advancedSettings.proCliModeEnabled) vm.buildLivePropEditCommandPreview(state) else "",
                                                 onApplyInPlace = {
-                                                    vm.applyHeaderEditsInPlace()
-                                                    currentTab = StudioDestination.JOBS
+                                                    vm.applyHeaderEditsInPlace {
+                                                        currentTab = StudioDestination.JOBS
+                                                    }
                                                 }
                                             )
                                         } else {
@@ -4122,8 +4138,9 @@ fun MkvStudioRoot(
                                                 onRemoveChapter = vm::removeChapter,
                                                 onToggleOverwriteOriginal = vm::setOverwriteOriginal,
                                                 onWriteChapters = {
-                                                    vm.applyChaptersOnly()
-                                                    currentTab = StudioDestination.JOBS
+                                                    vm.applyChaptersOnly {
+                                                        currentTab = StudioDestination.JOBS
+                                                    }
                                                 }
                                             )
                                         }
@@ -4882,9 +4899,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -4950,7 +4965,7 @@ fun MultiplexerScreen(
 ) {
     val cs = MaterialTheme.colorScheme
     val sp = LocalStreamPalette.current
-    val haptic = LocalHapticFeedback.current
+    val fireHaptic = rememberStudioHaptic()
     val clipboard = LocalClipboardManager.current
 
     // Welcome Canvas empty state when no container is loaded
@@ -4965,8 +4980,8 @@ fun MultiplexerScreen(
         return
     }
 
-    var editingTrackId by remember { mutableStateOf<Int?>(null) }
-    var trackFilter by remember { mutableStateOf<String?>(null) }
+    var editingTrackId by remember(state.activeFilePath) { mutableStateOf<Int?>(null) }
+    var trackFilter by remember(state.activeFilePath) { mutableStateOf<String?>(null) }
     var titleDrawerOpen by remember { mutableStateOf(false) }
     var appendExpanded by remember { mutableStateOf(false) }
     var attachmentsExpanded by remember { mutableStateOf(false) }
@@ -5131,7 +5146,7 @@ fun MultiplexerScreen(
                                             PillShape12
                                         )
                                         .clickable(enabled = canOverwrite) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            fireHaptic(if (!state.overwriteOriginal) StudioHaptic.TOGGLE_ON else StudioHaptic.TOGGLE_OFF)
                                             onToggleOverwriteOriginal(!state.overwriteOriginal)
                                         }
                                         .padding(horizontal = 10.dp, vertical = 7.dp),
@@ -5162,7 +5177,7 @@ fun MultiplexerScreen(
                                         .background(if (titleDrawerOpen) cs.secondaryContainer else cs.surfaceContainerHigh)
                                         .border(1.dp, cardHairlineColor(), PillShape12)
                                         .clickable {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            fireHaptic(StudioHaptic.TICK)
                                             titleDrawerOpen = !titleDrawerOpen
                                         }
                                         .padding(horizontal = 10.dp, vertical = 7.dp),
@@ -5555,7 +5570,7 @@ fun MultiplexerScreen(
                                     modifier = Modifier
                                         .size(width = 24.dp, height = 20.dp)
                                         .clickable(enabled = fullIdx > 0) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            fireHaptic(StudioHaptic.TICK)
                                             onMoveTrack(track.id, -1)
                                         },
                                     contentAlignment = Alignment.Center
@@ -5571,7 +5586,7 @@ fun MultiplexerScreen(
                                     modifier = Modifier
                                         .size(width = 24.dp, height = 20.dp)
                                         .clickable(enabled = fullIdx >= 0 && fullIdx < state.tracks.lastIndex) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            fireHaptic(StudioHaptic.TICK)
                                             onMoveTrack(track.id, 1)
                                         },
                                     contentAlignment = Alignment.Center
@@ -6291,16 +6306,24 @@ fun MultiplexerScreen(
                         sheetTitle = "Language Code (ISO 639-2)",
                         modifier = Modifier.weight(1.15f)
                     )
+                    var delayDraft by remember(trackToEdit.id) { mutableStateOf(trackToEdit.delayMs.toString()) }
                     StudioTextField(
-                        value = trackToEdit.delayMs.toString(),
-                        onValueChange = { v ->
-                            val parsed = v.toIntOrNull() ?: 0
-                            onUpdateTrack(trackToEdit.id) { it.copy(delayMs = parsed) }
+                        value = delayDraft,
+                        onValueChange = { raw ->
+                            val filtered = buildString {
+                                raw.forEachIndexed { idx, ch ->
+                                    if (ch.isDigit() || (ch == '-' && idx == 0)) append(ch)
+                                }
+                            }
+                            delayDraft = filtered
+                            val parsed = if (filtered.isEmpty() || filtered == "-") 0 else filtered.toIntOrNull()
+                            if (parsed != null) {
+                                onUpdateTrack(trackToEdit.id) { it.copy(delayMs = parsed) }
+                            }
                         },
                         label = "Delay (ms)",
-                        placeholder = "0",
+                        placeholder = "0 or -150",
                         monospace = true,
-                        numeric = true,
                         modifier = Modifier.weight(0.85f)
                     )
                 }
@@ -6487,7 +6510,10 @@ fun MultiplexerScreen(
                                 useSecondary = true
                             )
                         }
-                        val isHdr10Preset = trackToEdit.colourPrimaries == 9 && trackToEdit.colourTransfer == 16
+                        val isHdr10Preset = trackToEdit.colourPrimaries == 9 &&
+                            trackToEdit.colourTransfer == 16 &&
+                            trackToEdit.colourMatrix == 9 &&
+                            trackToEdit.colourRange == 1
                         TonalTogglePill(
                             label = if (isHdr10Preset) "HDR10 PQ Active" else "Apply HDR10 PQ",
                             selected = isHdr10Preset,
@@ -6539,6 +6565,13 @@ fun MultiplexerScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                }
+                if (trackToEdit.type != "subtitles" && trackToEdit.compression == "zlib") {
+                    Text(
+                        text = "Warning: zlib header compression on \${trackToEdit.type} tracks breaks many hardware players and TVs.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.error
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -6593,7 +6626,6 @@ private fun WelcomeCanvas(
     onRemoveRecent: (String) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val fireHaptic = rememberExpressiveHaptic()
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -7206,6 +7238,7 @@ fun EmptyToolPlaceholder(
   const headerEditorScreenKt = `package ${pkg}.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -7226,6 +7259,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -7289,9 +7323,9 @@ fun HeaderEditorScreen(
     var globalTagsExpanded by remember { mutableStateOf(false) }
     var attachmentsExpanded by remember { mutableStateOf(true) }
     var expandedVideoIds by remember(state.activeFilePath) { mutableStateOf(emptySet<Int>()) }
-    var renamingAttId by remember { mutableStateOf<Int?>(null) }
-    var renameNameDraft by remember { mutableStateOf("") }
-    var renameDescDraft by remember { mutableStateOf("") }
+    var renamingAttId by remember(state.activeFilePath) { mutableStateOf<Int?>(null) }
+    var renameNameDraft by remember(state.activeFilePath) { mutableStateOf("") }
+    var renameDescDraft by remember(state.activeFilePath) { mutableStateOf("") }
     var copiedPropCli by remember { mutableStateOf(false) }
 
     LaunchedEffect(copiedPropCli) {
@@ -7348,6 +7382,7 @@ fun HeaderEditorScreen(
         (if (globalTagsDirty) 1 else 0) +
         (if (state.removeChaptersOnPropEdit) 1 else 0) +
         (if (state.removeTagsOnPropEdit) 1 else 0) +
+        (if (state.chaptersModified && !state.removeChaptersOnPropEdit) 1 else 0) +
         (if (state.customPropEditCliArgs.isNotBlank()) 1 else 0)
     val totalEdits = (if (segmentDirty) 1 else 0) + dirtyTrackIds.size + cleanupCount
 
@@ -7387,8 +7422,9 @@ fun HeaderEditorScreen(
             }
 
             // Zero-Copy Direct In-Place Status Banner (#33)
-            item(key = "hdr_zero_copy") {
-                val isZeroCopy = state.isDirectFilePath
+            if (state.isMatroskaContainer) {
+                item(key = "hdr_zero_copy") {
+                    val isZeroCopy = state.isDirectFilePath
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -7446,6 +7482,7 @@ fun HeaderEditorScreen(
                     }
                 }
             }
+            }
 
             // Overwrite toggle card
             item(key = "hdr_overwrite") {
@@ -7469,6 +7506,7 @@ fun HeaderEditorScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
                         .padding(bottom = 10.dp)
                         .clip(CardShape20)
                         .background(cs.surfaceContainer)
@@ -7856,13 +7894,24 @@ fun HeaderEditorScreen(
                     )
 
                     Column(modifier = Modifier.fillMaxWidth()) {
+                        val globalTagChevronRot by animateFloatAsState(
+                            targetValue = if (globalTagsExpanded) 180f else 0f,
+                            animationSpec = ExpressiveMotion.fastSpatial(),
+                            label = "GlobalTagsChevron"
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(if (globalTagsExpanded || globalTagsDirty || state.globalTagFields.hasAnyContent()) cs.secondaryContainer.copy(alpha = 0.45f) else cs.surfaceContainerLow)
+                                .background(
+                                    when {
+                                        state.removeTagsOnPropEdit -> cs.surfaceContainerLow.copy(alpha = 0.55f)
+                                        globalTagsExpanded || globalTagsDirty || state.globalTagFields.hasAnyContent() -> cs.secondaryContainer.copy(alpha = 0.45f)
+                                        else -> cs.surfaceContainerLow
+                                    }
+                                )
                                 .border(1.dp, cardHairlineColor(), RoundedCornerShape(12.dp))
-                                .clickable { globalTagsExpanded = !globalTagsExpanded }
+                                .clickable(enabled = !state.removeTagsOnPropEdit) { globalTagsExpanded = !globalTagsExpanded }
                                 .padding(horizontal = 11.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -7871,28 +7920,31 @@ fun HeaderEditorScreen(
                                 Text(
                                     text = "Patch Global XML Tags (--tags global:)",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = cs.onSurface
+                                    color = if (state.removeTagsOnPropEdit) cs.onSurfaceVariant else cs.onSurface
                                 )
                                 Text(
                                     text = when {
+                                        state.removeTagsOnPropEdit -> "Overridden by Strip All Tags"
                                         globalTagsDirty -> "Modified XML tag fields queued for in-place write"
                                         state.globalTagFields.hasAnyContent() -> "Existing global XML tags loaded from container"
                                         else -> "TITLE, DIRECTOR, DATE_RELEASED, IMDB, SUMMARY"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = cs.onSurfaceVariant
+                                    color = if (state.removeTagsOnPropEdit) cs.error.copy(alpha = 0.8f) else cs.onSurfaceVariant
                                 )
                             }
                             Icon(
                                 imageVector = StudioIcons.ChevronDown,
                                 contentDescription = null,
                                 tint = cs.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .rotate(globalTagChevronRot)
                             )
                         }
 
                         AnimatedVisibility(
-                            visible = globalTagsExpanded,
+                            visible = globalTagsExpanded && !state.removeTagsOnPropEdit,
                             enter = expandVertically(ExpressiveMotion.expandCollapse()) + fadeIn(ExpressiveMotion.defaultEffects()),
                             exit = shrinkVertically(ExpressiveMotion.expandCollapse()) + fadeOut(ExpressiveMotion.fastEffects())
                         ) {
@@ -7965,6 +8017,7 @@ fun HeaderEditorScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
                         .padding(top = if (idx == 0) 0.dp else 2.5.dp)
                         .clip(shape)
                         .background(cs.surfaceContainer)
@@ -8174,7 +8227,10 @@ fun HeaderEditorScreen(
                                                 useSecondary = true
                                             )
                                         }
-                                        val isHdr10 = track.colourPrimaries == 9 && track.colourTransfer == 16
+                                        val isHdr10 = track.colourPrimaries == 9 &&
+                                            track.colourTransfer == 16 &&
+                                            track.colourMatrix == 9 &&
+                                            track.colourRange == 1
                                         TonalTogglePill(
                                             label = if (isHdr10) "HDR10 PQ Active" else "HDR10 PQ Preset",
                                             selected = isHdr10,
@@ -8353,12 +8409,17 @@ fun HeaderEditorScreen(
         val isAtBottom = rememberIsAtEndOfList(listState)
         StickyActionBar(
             summaryTitle = if (totalEdits > 0) "$totalEdits pending change\${if (totalEdits == 1) "" else "s"}" else "No unsaved changes",
-            summarySubtitle = if (effectiveOverwrite && state.isDirectFilePath) {
-                "Zero-copy EBML patch on disk"
-            } else if (effectiveOverwrite) {
-                "Instant in-place mkvpropedit"
-            } else {
-                "Writes to a new MKV copy"
+            summarySubtitle = when {
+                state.chaptersModified && !state.removeChaptersOnPropEdit && effectiveOverwrite && state.isDirectFilePath ->
+                    "Includes pending chapter changes · Zero-copy patch"
+                state.chaptersModified && !state.removeChaptersOnPropEdit ->
+                    "Includes pending chapter changes"
+                effectiveOverwrite && state.isDirectFilePath ->
+                    "Zero-copy EBML patch on disk"
+                effectiveOverwrite ->
+                    "Instant in-place mkvpropedit"
+                else ->
+                    "Writes to a new MKV copy"
             },
             buttonLabel = when {
                 effectiveOverwrite && state.isDirectFilePath -> "Patch In-Place"
@@ -8445,7 +8506,7 @@ fun ChapterEditorScreen(
     bottomNavInset: Dp = 0.dp,
     onOpenFile: () -> Unit,
     onEnableDirectStorage: () -> Unit,
-    onAddChapter: (title: String, start: String, end: String, lang: String) -> Unit,
+    onAddChapter: (title: String, start: String, end: String, lang: String) -> Boolean,
     onImportChapters: () -> Unit,
     onImportTimestampsText: (String) -> Unit,
     onRemoveChapter: (Long) -> Unit,
@@ -8473,8 +8534,12 @@ fun ChapterEditorScreen(
     val suggestedEnd = remember(suggestedStart, state.durationSeconds) {
         val startSec = parseTimestampSeconds(suggestedStart)
         val rawEnd = startSec + 300L
-        val capped = if (state.durationSeconds > 0L) rawEnd.coerceAtMost(state.durationSeconds) else rawEnd
-        formatChapterTimestamp(capped.coerceAtLeast(startSec + 60L))
+        val endSec = if (state.durationSeconds > 0L && startSec < state.durationSeconds) {
+            rawEnd.coerceAtMost(state.durationSeconds)
+        } else {
+            rawEnd
+        }
+        formatChapterTimestamp(endSec)
     }
 
     var newTitle by remember(state.chapters.size) { mutableStateOf("Chapter \${state.chapters.size + 1}") }
@@ -8516,48 +8581,69 @@ fun ChapterEditorScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
-            // Zero-Copy Direct In-Place indicator
-            item(key = "ch_zero_copy") {
-                val isZeroCopy = state.isDirectFilePath
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 10.dp)
-                        .clip(CardShape18)
-                        .background(if (isZeroCopy) sp.successBg else cs.surfaceContainerHigh)
-                        .border(1.dp, if (isZeroCopy) sp.successFg.copy(alpha = 0.35f) else cardHairlineColor(), CardShape18)
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = if (isZeroCopy) StudioIcons.Zap else StudioIcons.Info,
-                        contentDescription = null,
-                        tint = if (isZeroCopy) sp.successFg else cs.primary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = if (isZeroCopy) {
-                            "Zero-Copy In-Place Active · Chapter updates patch directly on disk."
-                        } else {
-                            "Enable Direct Storage to write chapters in-place without copying the MKV."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isZeroCopy) sp.successFg else cs.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (!isZeroCopy) {
+            if (!state.isMatroskaContainer) {
+                item(key = "ch_non_mkv") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp)
+                            .clip(CardShape18)
+                            .background(cs.errorContainer)
+                            .padding(12.dp)
+                    ) {
                         Text(
-                            text = "Enable",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = cs.onPrimary,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(cs.primary)
-                                .clickable(onClick = onEnableDirectStorage)
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                            text = "mkvpropedit only edits Matroska / WebM chapters. Remux this \${state.containerType} file to MKV first.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onErrorContainer
                         )
+                    }
+                }
+            }
+
+            // Zero-Copy Direct In-Place indicator
+            if (state.isMatroskaContainer) {
+                item(key = "ch_zero_copy") {
+                    val isZeroCopy = state.isDirectFilePath
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp)
+                            .clip(CardShape18)
+                            .background(if (isZeroCopy) sp.successBg else cs.surfaceContainerHigh)
+                            .border(1.dp, if (isZeroCopy) sp.successFg.copy(alpha = 0.35f) else cardHairlineColor(), CardShape18)
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isZeroCopy) StudioIcons.Zap else StudioIcons.Info,
+                            contentDescription = null,
+                            tint = if (isZeroCopy) sp.successFg else cs.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (isZeroCopy) {
+                                "Zero-Copy In-Place Active · Chapter updates patch directly on disk."
+                            } else {
+                                "Enable Direct Storage to write chapters in-place without copying the MKV."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isZeroCopy) sp.successFg else cs.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!isZeroCopy) {
+                            Text(
+                                text = "Enable",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = cs.onPrimary,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(cs.primary)
+                                    .clickable(onClick = onEnableDirectStorage)
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -9208,7 +9294,11 @@ fun InspectorScreen(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SpecTile("Tracks", state.tracks.size.toString(), Modifier.weight(1f))
                 SpecTile("Attachments", state.attachments.size.toString(), Modifier.weight(1f))
-                SpecTile("Chapters", maxOf(state.sourceChapterCount, state.chapters.size).toString(), Modifier.weight(1f))
+                SpecTile(
+                    "Chapters",
+                    (if (state.chaptersModified) state.chapters.size else maxOf(state.sourceChapterCount, state.chapters.size)).toString(),
+                    Modifier.weight(1f)
+                )
             }
             ContainerCompositionBar(
                 videoBytes = videoBytes,
@@ -9720,9 +9810,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -9748,7 +9836,7 @@ fun JobQueueScreen(
     onSaveToFolder: (jobId: String, outputPath: String) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
+    val fireHaptic = rememberStudioHaptic()
     val finishedCount = state.jobs.count {
         it.status == JobStatus.COMPLETED || it.status == JobStatus.FAILED || it.status == JobStatus.CANCELLED
     }
@@ -9815,7 +9903,7 @@ fun JobQueueScreen(
                             .background(cs.surfaceContainerHigh)
                             .border(1.dp, cardHairlineColor(), PillShape12)
                             .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                fireHaptic(StudioHaptic.TICK)
                                 onClearFinished()
                             }
                             .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -9856,9 +9944,10 @@ private fun JobCard(
 ) {
     val cs = MaterialTheme.colorScheme
     val sp = LocalStreamPalette.current
-    val haptic = LocalHapticFeedback.current
+    val fireHaptic = rememberStudioHaptic()
 
     val isRunning = job.status == JobStatus.RUNNING
+    val isQueued = job.status == JobStatus.QUEUED
     val isSaving = job.saveStatus == JobSaveStatus.SAVING
     val isActive = isRunning || isSaving
 
@@ -9875,6 +9964,11 @@ private fun JobCard(
                 if (job.overwriteOriginal) "Overwritten" else "Saved",
                 sp.successBg,
                 sp.successFg
+            )
+            JobSaveStatus.FAILED -> Triple(
+                if (job.overwriteOriginal) "Overwrite Failed" else "Save Failed",
+                cs.errorContainer,
+                cs.onErrorContainer
             )
             else -> Triple("Completed", sp.successBg, sp.successFg)
         }
@@ -9997,7 +10091,7 @@ private fun JobCard(
         }
 
         // Size delta & action row (Command & Logs removed for clean Job Queue cards)
-        val hasActionRow = deltaText != null || isRunning ||
+        val hasActionRow = deltaText != null || isRunning || isQueued ||
             (job.status == JobStatus.COMPLETED && !job.outputPath.isNullOrBlank() && job.saveStatus != JobSaveStatus.SAVING) ||
             job.saveStatus == JobSaveStatus.SAVED
         if (hasActionRow) {
@@ -10017,13 +10111,13 @@ private fun JobCard(
 
                 Spacer(modifier = Modifier.weight(1f))
 
-                if (isRunning) {
+                if (isRunning || isQueued) {
                     Row(
                         modifier = Modifier
                             .clip(PillShape12)
                             .background(cs.errorContainer)
                             .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                fireHaptic(StudioHaptic.REJECT)
                                 onCancel()
                             }
                             .padding(horizontal = 11.dp, vertical = 6.dp),
@@ -10043,7 +10137,7 @@ private fun JobCard(
                             .clip(PillShape12)
                             .background(cs.primary)
                             .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                fireHaptic(StudioHaptic.TICK)
                                 onSaveToFolder(job.outputPath)
                             }
                             .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -10069,7 +10163,7 @@ private fun JobCard(
             }
         }
 
-        if (job.status == JobStatus.FAILED && job.logs.isNotEmpty()) {
+        if ((job.status == JobStatus.FAILED || job.saveStatus == JobSaveStatus.FAILED) && job.logs.isNotEmpty()) {
             val summaryErr = job.logs.lastOrNull { it.contains("Error", ignoreCase = true) || it.contains("fail", ignoreCase = true) }
                 ?: job.logs.last()
             Text(

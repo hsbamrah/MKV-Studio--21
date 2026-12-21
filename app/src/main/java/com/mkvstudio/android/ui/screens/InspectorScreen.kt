@@ -214,7 +214,11 @@ fun InspectorScreen(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SpecTile("Tracks", state.tracks.size.toString(), Modifier.weight(1f))
                 SpecTile("Attachments", state.attachments.size.toString(), Modifier.weight(1f))
-                SpecTile("Chapters", maxOf(state.sourceChapterCount, state.chapters.size).toString(), Modifier.weight(1f))
+                SpecTile(
+                    "Chapters",
+                    (if (state.chaptersModified) state.chapters.size else maxOf(state.sourceChapterCount, state.chapters.size)).toString(),
+                    Modifier.weight(1f)
+                )
             }
             ContainerCompositionBar(
                 videoBytes = videoBytes,

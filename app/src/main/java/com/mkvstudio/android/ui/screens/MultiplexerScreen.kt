@@ -31,9 +31,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -99,7 +97,7 @@ fun MultiplexerScreen(
 ) {
     val cs = MaterialTheme.colorScheme
     val sp = LocalStreamPalette.current
-    val haptic = LocalHapticFeedback.current
+    val fireHaptic = rememberStudioHaptic()
     val clipboard = LocalClipboardManager.current
 
     // Welcome Canvas empty state when no container is loaded
@@ -114,8 +112,8 @@ fun MultiplexerScreen(
         return
     }
 
-    var editingTrackId by remember { mutableStateOf<Int?>(null) }
-    var trackFilter by remember { mutableStateOf<String?>(null) }
+    var editingTrackId by remember(state.activeFilePath) { mutableStateOf<Int?>(null) }
+    var trackFilter by remember(state.activeFilePath) { mutableStateOf<String?>(null) }
     var titleDrawerOpen by remember { mutableStateOf(false) }
     var appendExpanded by remember { mutableStateOf(false) }
     var attachmentsExpanded by remember { mutableStateOf(false) }
@@ -280,7 +278,7 @@ fun MultiplexerScreen(
                                             PillShape12
                                         )
                                         .clickable(enabled = canOverwrite) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            fireHaptic(if (!state.overwriteOriginal) StudioHaptic.TOGGLE_ON else StudioHaptic.TOGGLE_OFF)
                                             onToggleOverwriteOriginal(!state.overwriteOriginal)
                                         }
                                         .padding(horizontal = 10.dp, vertical = 7.dp),
@@ -311,7 +309,7 @@ fun MultiplexerScreen(
                                         .background(if (titleDrawerOpen) cs.secondaryContainer else cs.surfaceContainerHigh)
                                         .border(1.dp, cardHairlineColor(), PillShape12)
                                         .clickable {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            fireHaptic(StudioHaptic.TICK)
                                             titleDrawerOpen = !titleDrawerOpen
                                         }
                                         .padding(horizontal = 10.dp, vertical = 7.dp),
@@ -704,7 +702,7 @@ fun MultiplexerScreen(
                                     modifier = Modifier
                                         .size(width = 24.dp, height = 20.dp)
                                         .clickable(enabled = fullIdx > 0) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            fireHaptic(StudioHaptic.TICK)
                                             onMoveTrack(track.id, -1)
                                         },
                                     contentAlignment = Alignment.Center
@@ -720,7 +718,7 @@ fun MultiplexerScreen(
                                     modifier = Modifier
                                         .size(width = 24.dp, height = 20.dp)
                                         .clickable(enabled = fullIdx >= 0 && fullIdx < state.tracks.lastIndex) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            fireHaptic(StudioHaptic.TICK)
                                             onMoveTrack(track.id, 1)
                                         },
                                     contentAlignment = Alignment.Center
@@ -1440,16 +1438,24 @@ fun MultiplexerScreen(
                         sheetTitle = "Language Code (ISO 639-2)",
                         modifier = Modifier.weight(1.15f)
                     )
+                    var delayDraft by remember(trackToEdit.id) { mutableStateOf(trackToEdit.delayMs.toString()) }
                     StudioTextField(
-                        value = trackToEdit.delayMs.toString(),
-                        onValueChange = { v ->
-                            val parsed = v.toIntOrNull() ?: 0
-                            onUpdateTrack(trackToEdit.id) { it.copy(delayMs = parsed) }
+                        value = delayDraft,
+                        onValueChange = { raw ->
+                            val filtered = buildString {
+                                raw.forEachIndexed { idx, ch ->
+                                    if (ch.isDigit() || (ch == '-' && idx == 0)) append(ch)
+                                }
+                            }
+                            delayDraft = filtered
+                            val parsed = if (filtered.isEmpty() || filtered == "-") 0 else filtered.toIntOrNull()
+                            if (parsed != null) {
+                                onUpdateTrack(trackToEdit.id) { it.copy(delayMs = parsed) }
+                            }
                         },
                         label = "Delay (ms)",
-                        placeholder = "0",
+                        placeholder = "0 or -150",
                         monospace = true,
-                        numeric = true,
                         modifier = Modifier.weight(0.85f)
                     )
                 }
@@ -1636,7 +1642,10 @@ fun MultiplexerScreen(
                                 useSecondary = true
                             )
                         }
-                        val isHdr10Preset = trackToEdit.colourPrimaries == 9 && trackToEdit.colourTransfer == 16
+                        val isHdr10Preset = trackToEdit.colourPrimaries == 9 &&
+                            trackToEdit.colourTransfer == 16 &&
+                            trackToEdit.colourMatrix == 9 &&
+                            trackToEdit.colourRange == 1
                         TonalTogglePill(
                             label = if (isHdr10Preset) "HDR10 PQ Active" else "Apply HDR10 PQ",
                             selected = isHdr10Preset,
@@ -1688,6 +1697,13 @@ fun MultiplexerScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                }
+                if (trackToEdit.type != "subtitles" && trackToEdit.compression == "zlib") {
+                    Text(
+                        text = "Warning: zlib header compression on ${trackToEdit.type} tracks breaks many hardware players and TVs.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.error
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -1742,7 +1758,6 @@ private fun WelcomeCanvas(
     onRemoveRecent: (String) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val fireHaptic = rememberExpressiveHaptic()
     Column(
         modifier = Modifier
             .fillMaxSize()

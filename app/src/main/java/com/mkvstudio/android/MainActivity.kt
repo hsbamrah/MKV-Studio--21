@@ -259,8 +259,20 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        val data: Uri = intent?.data ?: return
-        if (intent.action == Intent.ACTION_VIEW || intent.action == Intent.ACTION_SEND) {
+        if (intent == null) return
+        val data: Uri? = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> {
+                intent.data ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+            }
+            else -> null
+        }
+        if (data != null) {
             studioViewModel.loadPrimaryContainer(data)
         }
     }
@@ -1111,8 +1123,9 @@ fun MkvStudioRoot(
                                                 onCustomCliArgsChange = vm::updateCustomPropEditCliArgs,
                                                 liveCommandPreview = if (state.advancedSettings.proCliModeEnabled) vm.buildLivePropEditCommandPreview(state) else "",
                                                 onApplyInPlace = {
-                                                    vm.applyHeaderEditsInPlace()
-                                                    currentTab = StudioDestination.JOBS
+                                                    vm.applyHeaderEditsInPlace {
+                                                        currentTab = StudioDestination.JOBS
+                                                    }
                                                 }
                                             )
                                         } else {
@@ -1128,8 +1141,9 @@ fun MkvStudioRoot(
                                                 onRemoveChapter = vm::removeChapter,
                                                 onToggleOverwriteOriginal = vm::setOverwriteOriginal,
                                                 onWriteChapters = {
-                                                    vm.applyChaptersOnly()
-                                                    currentTab = StudioDestination.JOBS
+                                                    vm.applyChaptersOnly {
+                                                        currentTab = StudioDestination.JOBS
+                                                    }
                                                 }
                                             )
                                         }

@@ -77,9 +77,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -1076,7 +1074,7 @@ fun StudioAccordionCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
+    val fireHaptic = rememberStudioHaptic()
     val rotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = ExpressiveMotion.fastSpatial(),
@@ -1093,7 +1091,7 @@ fun StudioAccordionCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    fireHaptic(StudioHaptic.TICK)
                     onToggle()
                 }
                 .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -1203,6 +1201,7 @@ fun StickyActionBar(
         label = "CtaMorphScale"
     )
     val ctaShape = RoundedCornerShape(ctaCorner)
+    val showFullDock = expanded || isError
 
     Box(
         modifier = modifier
@@ -1214,22 +1213,26 @@ fun StickyActionBar(
             modifier = Modifier
                 .animateContentSize(animationSpec = ExpressiveMotion.expandCollapse())
                 .then(
-                    if (expanded) {
+                    if (showFullDock) {
                         Modifier
                             .fillMaxWidth()
                             .shadow(elevation = 8.dp, shape = CardShape24)
                             .clip(CardShape24)
                             .background(cs.surfaceContainerHigh)
-                            .border(1.dp, cardHairlineColor(), CardShape24)
+                            .border(
+                                1.dp,
+                                if (isError) cs.error.copy(alpha = 0.45f) else cardHairlineColor(),
+                                CardShape24
+                            )
                             .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
                     } else {
                         Modifier
                     }
                 ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (expanded) 10.dp else 0.dp, Alignment.End)
+            horizontalArrangement = Arrangement.spacedBy(if (showFullDock) 10.dp else 0.dp, Alignment.End)
         ) {
-            if (expanded) {
+            if (showFullDock) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = summaryTitle,
@@ -1242,7 +1245,7 @@ fun StickyActionBar(
                         text = summarySubtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = if (isError) cs.error.copy(alpha = 0.85f) else cs.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = if (isError) 2 else 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -1254,7 +1257,7 @@ fun StickyActionBar(
                         scaleY = ctaScale
                     }
                     .then(
-                        if (!expanded) Modifier.shadow(elevation = 8.dp, shape = ctaShape)
+                        if (!showFullDock) Modifier.shadow(elevation = 8.dp, shape = ctaShape)
                         else Modifier
                     )
                     .clip(ctaShape)
@@ -1641,7 +1644,7 @@ fun OverwriteOriginalRow(
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
+    val fireHaptic = rememberStudioHaptic()
     val active = checked && enabled
     val bg by animateColorAsState(
         targetValue = if (active) cs.primaryContainer.copy(alpha = 0.48f) else cs.surfaceContainerLow,
@@ -1662,7 +1665,7 @@ fun OverwriteOriginalRow(
                 shape = RoundedCornerShape(14.dp)
             )
             .clickable(enabled = enabled) {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                fireHaptic(if (!checked) StudioHaptic.TOGGLE_ON else StudioHaptic.TOGGLE_OFF)
                 onCheckedChange(!checked)
             }
             .padding(horizontal = 12.dp, vertical = 8.dp),
