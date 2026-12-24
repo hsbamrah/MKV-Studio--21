@@ -4990,12 +4990,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -5011,10 +5013,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -5033,6 +5037,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import ${pkg}.data.model.EditableTrack
 import ${pkg}.data.model.RecentFileEntry
 import ${pkg}.data.model.SplitConfig
@@ -7171,7 +7176,6 @@ private fun ReorderTracksDialog(
     onSaveOrder: (List<Int>) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val sp = LocalStreamPalette.current
     val fireHaptic = rememberStudioHaptic()
     val density = LocalDensity.current
 
@@ -7182,16 +7186,19 @@ private fun ReorderTracksDialog(
     }
 
     val reorderListState = rememberLazyListState()
+    var boxHeightPx by remember { mutableFloatStateOf(0f) }
     var draggingId by remember { mutableStateOf<Int?>(null) }
-    var desiredTopY by remember { mutableFloatStateOf(0f) }
+    var desiredTopInBox by remember { mutableFloatStateOf(0f) }
+    var grabOffsetY by remember { mutableFloatStateOf(0f) }
     var draggedHeight by remember { mutableFloatStateOf(0f) }
-    var swapPendingFromIdx by remember { mutableStateOf<Int?>(null) }
-    var activeEdgeDir by remember { mutableFloatStateOf(0f) }
     val latestDraft by rememberUpdatedState(draft)
     val latestFireHaptic by rememberUpdatedState(fireHaptic)
 
-    val edgeZonePx = remember(density) { with(density) { 88.dp.toPx() } }
-    val maxAutoScrollPx = remember(density) { with(density) { 30.dp.toPx() } }
+    val edgeZonePx = remember(density) { with(density) { 96.dp.toPx() } }
+    val maxAutoScrollPx = remember(density) { with(density) { 26.dp.toPx() } }
+    val gripZoneWidthPx = remember(density) { with(density) { 58.dp.toPx() } }
+    val upDownZoneWidthPx = remember(density) { with(density) { 128.dp.toPx() } }
+    val defaultRowHeightPx = remember(density) { with(density) { 58.dp.toPx() } }
 
     fun moveDraftItem(fromIdx: Int, toIdx: Int) {
         if (fromIdx !in draft.indices || toIdx !in draft.indices || fromIdx == toIdx) return
@@ -7201,113 +7208,95 @@ private fun ReorderTracksDialog(
         draft = copy
     }
 
-    fun trySwapActive(activeId: Int, directionY: Float) {
-        val visibleItems = reorderListState.layoutInfo.visibleItemsInfo
-        val curInfo = visibleItems.firstOrNull { it.key == "reorder_\$activeId" } ?: return
+    fun moveActiveToFinger(activeId: Int) {
+        val info = reorderListState.layoutInfo
+        val visible = info.visibleItemsInfo
+        if (visible.isEmpty()) return
         val list = latestDraft
         val curIdx = list.indexOfFirst { it.id == activeId }
         if (curIdx < 0) return
-        if (swapPendingFromIdx != null) {
-            if (curIdx == swapPendingFromIdx) return
-            swapPendingFromIdx = null
-        }
-        val desiredBottomY = desiredTopY + curInfo.size.toFloat()
-        if (directionY >= 0f && curIdx < list.lastIndex) {
-            val next = list[curIdx + 1]
-            val nextInfo = visibleItems.firstOrNull { it.key == "reorder_\${next.id}" }
-            if (nextInfo != null && desiredBottomY > nextInfo.offset + nextInfo.size * 0.50f) {
-                val firstIdx = reorderListState.firstVisibleItemIndex
-                val firstOff = reorderListState.firstVisibleItemScrollOffset
-                swapPendingFromIdx = curIdx
-                val copy = list.toMutableList()
-                val item = copy.removeAt(curIdx)
-                copy.add(curIdx + 1, item)
-                draft = copy
-                reorderListState.requestScrollToItem(firstIdx, firstOff)
-                latestFireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
-                return
+
+        val itemCenterInBox = desiredTopInBox + draggedHeight / 2f
+        val contentCenterY = itemCenterInBox + info.viewportStartOffset.toFloat()
+
+        val targetItem = visible.firstOrNull { item ->
+            contentCenterY >= item.offset && contentCenterY <= item.offset + item.size
+        } ?: run {
+            val first = visible.first()
+            val last = visible.last()
+            when {
+                contentCenterY < first.offset -> first
+                contentCenterY > last.offset + last.size -> last
+                else -> null
             }
+        } ?: return
+
+        val targetIdx = targetItem.index
+        if (targetIdx == curIdx || targetIdx !in list.indices) return
+
+        val firstIdx = reorderListState.firstVisibleItemIndex
+        val firstOff = reorderListState.firstVisibleItemScrollOffset
+        val copy = list.toMutableList()
+        val moved = copy.removeAt(curIdx)
+        copy.add(targetIdx, moved)
+        draft = copy
+        val anchorIdx = if (curIdx < firstIdx && targetIdx >= firstIdx) {
+            (firstIdx - 1).coerceAtLeast(0)
+        } else {
+            firstIdx
         }
-        if (directionY <= 0f && curIdx > 0) {
-            val prev = list[curIdx - 1]
-            val prevInfo = visibleItems.firstOrNull { it.key == "reorder_\${prev.id}" }
-            if (prevInfo != null && desiredTopY < prevInfo.offset + prevInfo.size * 0.50f) {
-                val firstIdx = reorderListState.firstVisibleItemIndex
-                val firstOff = reorderListState.firstVisibleItemScrollOffset
-                swapPendingFromIdx = curIdx
-                val copy = list.toMutableList()
-                val item = copy.removeAt(curIdx)
-                copy.add(curIdx - 1, item)
-                draft = copy
-                reorderListState.requestScrollToItem(firstIdx, firstOff)
-                latestFireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
-            }
-        }
+        reorderListState.requestScrollToItem(anchorIdx, firstOff)
+        latestFireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
     }
 
-    fun startReorderDrag(trackId: Int) {
+    fun startReorderDrag(trackId: Int, hitItem: LazyListItemInfo, downBoxY: Float) {
         if (latestDraft.size < 2 || draggingId != null) return
-        val curInfo = reorderListState.layoutInfo.visibleItemsInfo
-            .firstOrNull { it.key == "reorder_\$trackId" }
-            ?: return
+        val info = reorderListState.layoutInfo
+        val h = hitItem.size.toFloat().coerceAtLeast(defaultRowHeightPx)
+        val itemTopInBox = hitItem.offset.toFloat() - info.viewportStartOffset.toFloat()
+        val maxTop = (boxHeightPx - h).coerceAtLeast(0f)
+        val clampedTop = itemTopInBox.coerceIn(0f, maxTop)
         draggingId = trackId
-        draggedHeight = curInfo.size.toFloat()
-        desiredTopY = curInfo.offset.toFloat()
-        swapPendingFromIdx = null
-        activeEdgeDir = 0f
+        draggedHeight = h
+        desiredTopInBox = clampedTop
+        grabOffsetY = (downBoxY - clampedTop).coerceIn(0f, h)
         latestFireHaptic(StudioHaptic.GESTURE_ACTIVATE)
     }
 
-    fun updateReorderDrag(trackId: Int, dragAmountY: Float) {
+    fun updateReorderDrag(trackId: Int, pointerBoxY: Float) {
         if (draggingId != trackId) return
-        val info = reorderListState.layoutInfo
-        val minTop = info.viewportStartOffset.toFloat()
-        val maxTop = (info.viewportEndOffset.toFloat() - draggedHeight).coerceAtLeast(minTop)
-        desiredTopY = (desiredTopY + dragAmountY).coerceIn(minTop, maxTop)
-        val center = desiredTopY + draggedHeight / 2f
-        activeEdgeDir = when {
-            center < minTop + edgeZonePx -> -1f
-            center > info.viewportEndOffset.toFloat() - edgeZonePx -> 1f
-            else -> 0f
-        }
-        trySwapActive(trackId, dragAmountY)
+        val maxTop = (boxHeightPx - draggedHeight).coerceAtLeast(0f)
+        desiredTopInBox = (pointerBoxY - grabOffsetY).coerceIn(0f, maxTop)
+        moveActiveToFinger(trackId)
     }
 
     fun endReorderDrag() {
         draggingId = null
-        desiredTopY = 0f
-        swapPendingFromIdx = null
-        activeEdgeDir = 0f
+        desiredTopInBox = 0f
+        grabOffsetY = 0f
     }
 
-    // Continuous auto-scroll + swap when holding a track near top or bottom (e.g. #45 -> #1)
+    // Continuous auto-scroll + direct slot tracking when holding near top/bottom (e.g. #45 -> #1)
     LaunchedEffect(draggingId) {
         val activeId = draggingId ?: return@LaunchedEffect
         while (draggingId == activeId) {
-            val info = reorderListState.layoutInfo
-            val vpStart = info.viewportStartOffset.toFloat()
-            val vpEnd = info.viewportEndOffset.toFloat()
-            val itemCenter = desiredTopY + draggedHeight / 2f
+            val vpHeight = boxHeightPx
+            val itemCenterInBox = desiredTopInBox + draggedHeight / 2f
             val scrollDelta = when {
-                itemCenter < vpStart + edgeZonePx && reorderListState.canScrollBackward -> {
-                    val ratio = ((vpStart + edgeZonePx - itemCenter) / edgeZonePx).coerceIn(0.15f, 1f)
+                vpHeight > 0f && itemCenterInBox < edgeZonePx && reorderListState.canScrollBackward -> {
+                    val ratio = ((edgeZonePx - itemCenterInBox) / edgeZonePx).coerceIn(0.20f, 1f)
                     -maxAutoScrollPx * ratio
                 }
-                itemCenter > vpEnd - edgeZonePx && reorderListState.canScrollForward -> {
-                    val ratio = ((itemCenter - (vpEnd - edgeZonePx)) / edgeZonePx).coerceIn(0.15f, 1f)
+                vpHeight > 0f && itemCenterInBox > vpHeight - edgeZonePx && reorderListState.canScrollForward -> {
+                    val ratio = ((itemCenterInBox - (vpHeight - edgeZonePx)) / edgeZonePx).coerceIn(0.20f, 1f)
                     maxAutoScrollPx * ratio
                 }
                 else -> 0f
             }
             if (scrollDelta != 0f) {
-                val consumed = reorderListState.scrollBy(scrollDelta)
-                if (consumed != 0f) {
-                    trySwapActive(activeId, if (consumed > 0f) 1f else -1f)
-                }
-            } else if (activeEdgeDir != 0f) {
-                // Keep swapping into position #1 or the last slot even after scroll hits the boundary
-                trySwapActive(activeId, activeEdgeDir)
+                reorderListState.scrollBy(scrollDelta)
             }
+            moveActiveToFinger(activeId)
             delay(16L)
         }
     }
@@ -7463,223 +7452,320 @@ private fun ReorderTracksDialog(
                     HorizontalDivider(color = cardHairlineColor(), thickness = 1.dp)
                 }
 
-                // Compact uniform-height track list for effortless reordering (10-14 rows visible at once)
-                LazyColumn(
-                    state = reorderListState,
-                    userScrollEnabled = draggingId == null,
+                // Drag handler lives on this permanent outer Box (never disposed by LazyColumn recycling)
+                Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .navigationBarsPadding(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    itemsIndexed(
-                        items = draft,
-                        key = { _, track -> "reorder_\${track.id}" },
-                        contentType = { _, _ -> "reorder_row" }
-                    ) { idx, track ->
-                        val isDragging = draggingId == track.id
-                        val shape = segmentedItemShape(idx, draft.size, outer = 18.dp, inner = 5.dp)
-                        val iconTint = when (track.type) {
-                            "video" -> sp.videoFg
-                            "audio" -> sp.audioFg
-                            else -> sp.subtitleFg
-                        }
-                        val iconBg = when (track.type) {
-                            "video" -> sp.videoBg
-                            "audio" -> sp.audioBg
-                            else -> sp.subtitleBg
-                        }
-                        val iconVec = when (track.type) {
-                            "video" -> StudioIcons.Video
-                            "audio" -> StudioIcons.Audio
-                            else -> StudioIcons.Subtitles
-                        }
-                        val shortCodec = remember(track.codec) {
-                            val c = track.codec.trim()
-                            val u = c.uppercase()
-                            when {
-                                "HEVC" in u || "H.265" in u -> "HEVC"
-                                "AVC" in u || "H.264" in u -> "H.264"
-                                "SUBSTATION" in u -> "SSA"
-                                "SUBRIP" in u || u == "SRT" -> "SRT"
-                                "HDMV PGS" in u || "PGS" in u -> "PGS"
-                                "MPEG-4P2" in u -> "MPEG-4"
-                                else -> c.substringBefore('/').trim().take(10)
-                            }
-                        }
-                        val flagsText = buildString {
-                            append(shortCodec)
-                            append(" · ")
-                            append(track.language.uppercase())
-                            if (track.defaultTrack) append(" · DEFAULT")
-                            else if (track.forcedTrack) append(" · FORCED")
-                            if (track.isExternal) append(" · EXT")
-                        }
+                        .navigationBarsPadding()
+                        .onSizeChanged { boxHeightPx = it.height.toFloat() }
+                        .pointerInput(Unit) {
+                            val touchSlopSq = viewConfiguration.touchSlop * viewConfiguration.touchSlop
+                            val longPressTimeout = viewConfiguration.longPressTimeoutMillis
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                if (latestDraft.size < 2) return@awaitEachGesture
+                                val info = reorderListState.layoutInfo
+                                val downContentY = down.position.y + info.viewportStartOffset.toFloat()
+                                val hitItem = info.visibleItemsInfo.firstOrNull { item ->
+                                    downContentY >= item.offset - 2f && downContentY <= item.offset + item.size + 2f
+                                } ?: return@awaitEachGesture
+                                val hitTrack = latestDraft.getOrNull(hitItem.index) ?: return@awaitEachGesture
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(58.dp)
-                                .zIndex(if (isDragging) 2f else 0f)
-                                .graphicsLayer {
-                                    if (isDragging) {
-                                        val curItem = reorderListState.layoutInfo.visibleItemsInfo
-                                            .firstOrNull { it.key == "reorder_\${track.id}" }
-                                        translationY = if (curItem != null) {
-                                            desiredTopY - curItem.offset.toFloat()
-                                        } else 0f
-                                        scaleX = 1.015f
-                                        scaleY = 1.015f
+                                val distFromRight = size.width - down.position.x
+                                val isOnGrip = distFromRight in 0f..gripZoneWidthPx
+                                val isOnArrows = distFromRight > gripZoneWidthPx && distFromRight <= upDownZoneWidthPx
+
+                                var startedDrag = false
+                                if (isOnGrip) {
+                                    down.consume()
+                                    startReorderDrag(hitTrack.id, hitItem, down.position.y)
+                                    startedDrag = true
+                                } else if (!isOnArrows) {
+                                    val cancelled = withTimeoutOrNull(longPressTimeout) {
+                                        var waiting = true
+                                        var cancelledEarly = false
+                                        while (waiting) {
+                                            val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                            val change = event.changes.firstOrNull { it.id == down.id }
+                                            if (change == null || !change.pressed) {
+                                                cancelledEarly = true
+                                                waiting = false
+                                            } else {
+                                                val dx = change.position.x - down.position.x
+                                                val dy = change.position.y - down.position.y
+                                                if (dx * dx + dy * dy > touchSlopSq) {
+                                                    cancelledEarly = true
+                                                    waiting = false
+                                                }
+                                            }
+                                        }
+                                        cancelledEarly
+                                    }
+                                    if (cancelled == null) {
+                                        val latestInfo = reorderListState.layoutInfo
+                                        val currentHit = latestInfo.visibleItemsInfo
+                                            .firstOrNull { it.key == "reorder_\${hitTrack.id}" }
+                                            ?: hitItem
+                                        startReorderDrag(hitTrack.id, currentHit, down.position.y)
+                                        startedDrag = true
                                     }
                                 }
-                                .alpha(if (track.selectedForMux) 1f else 0.58f)
-                                .clip(shape)
-                                .background(if (isDragging) cs.surfaceContainerHighest else cs.surfaceContainer)
-                                .border(
-                                    width = if (isDragging) 1.5.dp else 1.dp,
-                                    color = if (isDragging) cs.primary else cardHairlineColor(),
-                                    shape = shape
-                                )
-                                .pointerInput(track.id) {
-                                    detectDragGesturesAfterLongPress(
-                                        onDragStart = { startReorderDrag(track.id) },
-                                        onDragEnd = { endReorderDrag() },
-                                        onDragCancel = { endReorderDrag() },
-                                        onDrag = { change, dragAmount ->
-                                            change.consume()
-                                            updateReorderDrag(track.id, dragAmount.y)
-                                        }
-                                    )
+
+                                if (!startedDrag) return@awaitEachGesture
+
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                        change.consume()
+                                        if (!change.pressed) break
+                                        updateReorderDrag(hitTrack.id, change.position.y)
+                                    }
+                                } finally {
+                                    endReorderDrag()
                                 }
-                                .padding(start = 8.dp, end = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(26.dp)
-                                    .height(26.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(cs.surfaceContainerHigh),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "\${idx + 1}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = StudioMonoFont,
-                                    fontWeight = FontWeight.Bold,
-                                    color = cs.onSurface
-                                )
                             }
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(iconBg),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = iconVec,
-                                    contentDescription = null,
-                                    tint = iconTint,
-                                    modifier = Modifier.size(15.dp)
+                        }
+                ) {
+                    LazyColumn(
+                        state = reorderListState,
+                        userScrollEnabled = draggingId == null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        itemsIndexed(
+                            items = draft,
+                            key = { _, track -> "reorder_\${track.id}" },
+                            contentType = { _, _ -> "reorder_row" }
+                        ) { idx, track ->
+                            val isDraggingSlot = draggingId == track.id
+                            val shape = segmentedItemShape(idx, draft.size, outer = 18.dp, inner = 5.dp)
+                            if (isDraggingSlot) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(58.dp)
+                                        .clip(shape)
+                                        .background(cs.primary.copy(alpha = 0.08f))
+                                        .border(1.dp, cs.primary.copy(alpha = 0.45f), shape)
                                 )
-                            }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(1.dp)
-                            ) {
-                                Text(
-                                    text = track.name.ifBlank { "\${shortCodec} #\${track.sourceTrackId}" },
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = cs.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = flagsText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = StudioMonoFont,
-                                    color = cs.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .background(if (idx > 0) cs.surfaceContainerHigh else Color.Transparent)
-                                    .then(
-                                        if (idx > 0) {
-                                            Modifier.clickable {
-                                                moveDraftItem(idx, idx - 1)
-                                                fireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
-                                            }
-                                        } else Modifier
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = StudioIcons.ArrowUp,
-                                    contentDescription = "Move up",
-                                    tint = if (idx > 0) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.28f),
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .background(if (idx < draft.lastIndex) cs.surfaceContainerHigh else Color.Transparent)
-                                    .then(
-                                        if (idx < draft.lastIndex) {
-                                            Modifier.clickable {
-                                                moveDraftItem(idx, idx + 1)
-                                                fireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
-                                            }
-                                        } else Modifier
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = StudioIcons.ArrowDown,
-                                    contentDescription = "Move down",
-                                    tint = if (idx < draft.lastIndex) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.28f),
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 34.dp, height = 42.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isDragging) cs.primaryContainer else cs.surfaceContainerHigh)
-                                    .pointerInput(track.id) {
-                                        detectDragGestures(
-                                            onDragStart = { startReorderDrag(track.id) },
-                                            onDragEnd = { endReorderDrag() },
-                                            onDragCancel = { endReorderDrag() },
-                                            onDrag = { change, dragAmount ->
-                                                change.consume()
-                                                updateReorderDrag(track.id, dragAmount.y)
-                                            }
-                                        )
+                            } else {
+                                ReorderTrackRowContent(
+                                    idx = idx,
+                                    totalCount = draft.size,
+                                    track = track,
+                                    shape = shape,
+                                    isFloating = false,
+                                    onMoveUp = {
+                                        moveDraftItem(idx, idx - 1)
+                                        fireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
                                     },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = StudioIcons.DragHandle,
-                                    contentDescription = "Drag to reorder",
-                                    tint = if (isDragging) cs.onPrimaryContainer else cs.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
+                                    onMoveDown = {
+                                        moveDraftItem(idx, idx + 1)
+                                        fireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
+                                    }
                                 )
                             }
                         }
                     }
+
+                    val activeDragId = draggingId
+                    val activeDragIdx = if (activeDragId != null) draft.indexOfFirst { it.id == activeDragId } else -1
+                    val activeDragTrack = if (activeDragIdx >= 0) draft[activeDragIdx] else null
+                    if (activeDragTrack != null) {
+                        val overlayShape = RoundedCornerShape(14.dp)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp)
+                                .graphicsLayer {
+                                    translationY = desiredTopInBox
+                                    scaleX = 1.02f
+                                    scaleY = 1.02f
+                                }
+                                .shadow(elevation = 10.dp, shape = overlayShape)
+                        ) {
+                            ReorderTrackRowContent(
+                                idx = activeDragIdx,
+                                totalCount = draft.size,
+                                track = activeDragTrack,
+                                shape = overlayShape,
+                                isFloating = true,
+                                onMoveUp = {},
+                                onMoveDown = {}
+                            )
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ReorderTrackRowContent(
+    idx: Int,
+    totalCount: Int,
+    track: EditableTrack,
+    shape: RoundedCornerShape,
+    isFloating: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val sp = LocalStreamPalette.current
+    val iconTint = when (track.type) {
+        "video" -> sp.videoFg
+        "audio" -> sp.audioFg
+        else -> sp.subtitleFg
+    }
+    val iconBg = when (track.type) {
+        "video" -> sp.videoBg
+        "audio" -> sp.audioBg
+        else -> sp.subtitleBg
+    }
+    val iconVec = when (track.type) {
+        "video" -> StudioIcons.Video
+        "audio" -> StudioIcons.Audio
+        else -> StudioIcons.Subtitles
+    }
+    val shortCodec = remember(track.codec) {
+        val c = track.codec.trim()
+        val u = c.uppercase()
+        when {
+            "HEVC" in u || "H.265" in u -> "HEVC"
+            "AVC" in u || "H.264" in u -> "H.264"
+            "SUBSTATION" in u -> "SSA"
+            "SUBRIP" in u || u == "SRT" -> "SRT"
+            "HDMV PGS" in u || "PGS" in u -> "PGS"
+            "MPEG-4P2" in u -> "MPEG-4"
+            else -> c.substringBefore('/').trim().take(10)
+        }
+    }
+    val flagsText = buildString {
+        append(shortCodec)
+        append(" · ")
+        append(track.language.uppercase())
+        if (track.defaultTrack) append(" · DEFAULT")
+        else if (track.forcedTrack) append(" · FORCED")
+        if (track.isExternal) append(" · EXT")
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(58.dp)
+            .alpha(if (isFloating || track.selectedForMux) 1f else 0.58f)
+            .clip(shape)
+            .background(if (isFloating) cs.surfaceContainerHighest else cs.surfaceContainer)
+            .border(
+                width = if (isFloating) 1.5.dp else 1.dp,
+                color = if (isFloating) cs.primary else cardHairlineColor(),
+                shape = shape
+            )
+            .padding(start = 8.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .width(26.dp)
+                .height(26.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (isFloating) cs.primaryContainer else cs.surfaceContainerHigh),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "\${idx + 1}",
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = StudioMonoFont,
+                fontWeight = FontWeight.Bold,
+                color = if (isFloating) cs.onPrimaryContainer else cs.onSurface
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(iconBg),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = iconVec,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(15.dp)
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            Text(
+                text = track.name.ifBlank { "\${shortCodec} #\${track.sourceTrackId}" },
+                style = MaterialTheme.typography.labelLarge,
+                color = cs.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = flagsText,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = StudioMonoFont,
+                color = cs.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(if (idx > 0) cs.surfaceContainerHigh else Color.Transparent)
+                .then(
+                    if (!isFloating && idx > 0) Modifier.clickable(onClick = onMoveUp) else Modifier
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = StudioIcons.ArrowUp,
+                contentDescription = "Move up",
+                tint = if (idx > 0) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.28f),
+                modifier = Modifier.size(14.dp)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(if (idx < totalCount - 1) cs.surfaceContainerHigh else Color.Transparent)
+                .then(
+                    if (!isFloating && idx < totalCount - 1) Modifier.clickable(onClick = onMoveDown) else Modifier
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = StudioIcons.ArrowDown,
+                contentDescription = "Move down",
+                tint = if (idx < totalCount - 1) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.28f),
+                modifier = Modifier.size(14.dp)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(width = 34.dp, height = 42.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (isFloating) cs.primaryContainer else cs.surfaceContainerHigh),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = StudioIcons.DragHandle,
+                contentDescription = "Drag to reorder",
+                tint = if (isFloating) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }
