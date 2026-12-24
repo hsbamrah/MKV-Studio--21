@@ -74,6 +74,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -104,6 +105,7 @@ val CardShape18 = RoundedCornerShape(18.dp)
 val PillShape16 = RoundedCornerShape(16.dp)
 val PillShape12 = RoundedCornerShape(12.dp)
 val ChipShape10 = RoundedCornerShape(8.dp)
+val MicroChipShape = RoundedCornerShape(6.dp)
 val CheckBoxShape = RoundedCornerShape(6.dp)
 
 /**
@@ -150,19 +152,18 @@ fun Modifier.heroAccentCard(
     val topAlpha = if (sp.isDark) 0.16f else 0.11f
     val midAlpha = if (sp.isDark) 0.07f else 0.04f
     val borderAlpha = if (sp.isDark) 0.28f else 0.22f
-    val topColor = accentColor.copy(alpha = topAlpha)
-    val midColor = primaryContainer.copy(alpha = midAlpha)
+    val topColor = accentColor.copy(alpha = topAlpha).compositeOver(baseColor)
+    val midColor = primaryContainer.copy(alpha = midAlpha).compositeOver(baseColor)
     val borderColor = accentColor.copy(alpha = borderAlpha)
     return this
         .clip(shape)
         .drawWithCache {
             val gradient = Brush.linearGradient(
-                colors = listOf(topColor, midColor, Color.Transparent),
+                colors = listOf(topColor, midColor, baseColor),
                 start = Offset.Zero,
                 end = Offset(size.width * 0.85f, size.height * 0.95f)
             )
             onDrawBehind {
-                drawRect(color = baseColor)
                 drawRect(brush = gradient)
             }
         }
@@ -713,8 +714,7 @@ fun MicroChip(
     val fg = tintFg ?: if (emphasized) cs.onPrimaryContainer else cs.onSurfaceVariant
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(bg)
+            .background(bg, MicroChipShape)
             .padding(horizontal = 6.dp, vertical = 2.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -1211,14 +1211,14 @@ fun StickyActionBar(
     ) {
         Row(
             modifier = Modifier
-                .animateContentSize(animationSpec = ExpressiveMotion.expandCollapse())
+                .animateContentSize(animationSpec = tween(durationMillis = 160))
                 .then(
                     if (showFullDock) {
                         Modifier
                             .fillMaxWidth()
-                            .shadow(elevation = 8.dp, shape = CardShape24)
+                            .shadow(elevation = 2.dp, shape = CardShape24)
                             .clip(CardShape24)
-                            .background(cs.surfaceContainerHigh)
+                            .background(cs.surfaceContainerHighest)
                             .border(
                                 1.dp,
                                 if (isError) cs.error.copy(alpha = 0.45f) else cardHairlineColor(),
@@ -1257,7 +1257,7 @@ fun StickyActionBar(
                         scaleY = ctaScale
                     }
                     .then(
-                        if (!showFullDock) Modifier.shadow(elevation = 8.dp, shape = ctaShape)
+                        if (!showFullDock) Modifier.shadow(elevation = 3.dp, shape = ctaShape)
                         else Modifier
                     )
                     .clip(ctaShape)

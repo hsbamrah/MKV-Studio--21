@@ -800,9 +800,9 @@ fun MkvStudioRoot(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .shadow(elevation = 10.dp, shape = CircleShape)
+                                .shadow(elevation = 3.dp, shape = CircleShape)
                                 .clip(CircleShape)
-                                .background(cs.surfaceContainerHigh)
+                                .background(cs.surfaceContainerHighest)
                                 .border(1.dp, cardHairlineColor(), CircleShape)
                                 .padding(horizontal = 6.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1025,6 +1025,7 @@ fun MkvStudioRoot(
                                     onAppendFile = { appendContainerLauncher.launch(arrayOf("*/*")) },
                                     onRemoveAppendedFile = vm::removeAppendedFile,
                                     onMoveAppendedFile = vm::moveAppendedFile,
+                                    onReorderAppendedFile = vm::reorderAppendedFile,
                                     onAddAttachment = { addAttachmentLauncher.launch(arrayOf("*/*")) },
                                     onAddCover = {
                                         addCoverLauncher.launch(
@@ -1039,6 +1040,7 @@ fun MkvStudioRoot(
                                     onUpdateTrack = vm::updateTrackById,
                                     onRemoveTrack = vm::removeTrackById,
                                     onMoveTrack = vm::moveTrackById,
+                                    onReorderTrack = vm::reorderTrackById,
                                     onBulkSelectTracks = vm::bulkSetTrackSelection,
                                     onKeepDefaultTracks = vm::keepDefaultTracksOnly,
                                     onMeasureTrackSize = vm::calculateTrackSize,

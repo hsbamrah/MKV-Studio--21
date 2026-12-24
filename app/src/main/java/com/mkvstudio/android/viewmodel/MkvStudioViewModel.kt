@@ -1057,6 +1057,19 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun reorderTrackById(fromTrackId: Int, toTrackId: Int) {
+        if (fromTrackId == toTrackId) return
+        _uiState.update { state ->
+            val fromIdx = state.tracks.indexOfFirst { it.id == fromTrackId }
+            val toIdx = state.tracks.indexOfFirst { it.id == toTrackId }
+            if (fromIdx !in state.tracks.indices || toIdx !in state.tracks.indices || fromIdx == toIdx) return@update state
+            val list = state.tracks.toMutableList()
+            val item = list.removeAt(fromIdx)
+            list.add(toIdx, item)
+            state.copy(tracks = list)
+        }
+    }
+
     fun bulkSetTrackSelection(filterType: String?, selected: Boolean) {
         _uiState.update { state ->
             state.copy(
@@ -1138,6 +1151,19 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
             val list = state.appendedFiles.toMutableList()
             val item = list.removeAt(index)
             list.add(target, item)
+            state.copy(appendedFiles = list)
+        }
+    }
+
+    fun reorderAppendedFile(fromId: String, toId: String) {
+        if (fromId == toId) return
+        _uiState.update { state ->
+            val fromIdx = state.appendedFiles.indexOfFirst { it.id == fromId }
+            val toIdx = state.appendedFiles.indexOfFirst { it.id == toId }
+            if (fromIdx !in state.appendedFiles.indices || toIdx !in state.appendedFiles.indices || fromIdx == toIdx) return@update state
+            val list = state.appendedFiles.toMutableList()
+            val item = list.removeAt(fromIdx)
+            list.add(toIdx, item)
             state.copy(appendedFiles = list)
         }
     }
@@ -1523,19 +1549,23 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 it.copy(
                     saveStatus = JobSaveStatus.SAVING,
                     saveProgress = 0,
-                    saveEtaSeconds = null
+                    saveEtaSeconds = null,
+                    saveStageLabel = "Preparing destination folder...",
+                    saveIndeterminate = true
                 )
             }
             runCatching {
                 val count = storage.exportToTreeUri(
                     sourcePath = outputPath,
                     treeUri = treeUri,
-                    onProgress = { pct, etaSec ->
+                    onProgress = { pct, etaSec, stageLabel, indeterminate ->
                         updateJob(jobId) {
                             it.copy(
                                 saveStatus = JobSaveStatus.SAVING,
                                 saveProgress = pct,
-                                saveEtaSeconds = etaSec
+                                saveEtaSeconds = etaSec,
+                                saveStageLabel = stageLabel,
+                                saveIndeterminate = indeterminate
                             )
                         }
                     }
@@ -1543,10 +1573,11 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 if (count > 0) {
                     updateJob(jobId) {
                         it.copy(
-                            saveStatus = JobSaveStatus.SAVED,
-                            saveProgress = 100,
+                            saveStatus = JobSaveStatus.SAVING,
+                            saveProgress = 98,
                             saveEtaSeconds = null,
-                            savedCount = count
+                            saveStageLabel = "Cleaning temp output...",
+                            saveIndeterminate = true
                         )
                     }
                     // Free the internal staging output copy once safely saved to the user's device folder
@@ -1554,13 +1585,25 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                     withContext(Dispatchers.IO) {
                         storage.deleteSavedOutputIfInternal(outputPath, protectedNow)
                     }
+                    updateJob(jobId) {
+                        it.copy(
+                            saveStatus = JobSaveStatus.SAVED,
+                            saveProgress = 100,
+                            saveEtaSeconds = null,
+                            saveStageLabel = "Saved",
+                            saveIndeterminate = false,
+                            savedCount = count
+                        )
+                    }
                     refreshAvailableStorage()
                 } else {
                     updateJob(jobId) {
                         it.copy(
                             saveStatus = JobSaveStatus.FAILED,
                             saveProgress = 0,
-                            saveEtaSeconds = null
+                            saveEtaSeconds = null,
+                            saveStageLabel = "",
+                            saveIndeterminate = false
                         )
                     }
                     _uiState.update {
@@ -1572,7 +1615,9 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                     it.copy(
                         saveStatus = JobSaveStatus.FAILED,
                         saveProgress = 0,
-                        saveEtaSeconds = null
+                        saveEtaSeconds = null,
+                        saveStageLabel = "",
+                        saveIndeterminate = false
                     )
                 }
                 _uiState.update { it.copy(errorMessage = "Save failed: ${err.message}") }
@@ -2573,6 +2618,8 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                                             saveStatus = JobSaveStatus.SAVING,
                                             saveProgress = 0,
                                             saveEtaSeconds = null,
+                                            saveStageLabel = "Preparing target file...",
+                                            saveIndeterminate = true,
                                             durationMs = elapsedMs,
                                             outputSizeBytes = measuredOutBytes
                                         )
@@ -2581,40 +2628,77 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                                         sourceFile = File(outputPath),
                                         originalDirectPath = overwriteTarget.directPath,
                                         originalUriString = overwriteTarget.uriString,
-                                        onProgress = { pct, etaSec ->
+                                        onProgress = { pct, etaSec, stageLabel, indeterminate ->
                                             updateJob(jobId) {
                                                 it.copy(
                                                     saveStatus = JobSaveStatus.SAVING,
                                                     saveProgress = pct,
-                                                    saveEtaSeconds = etaSec
+                                                    saveEtaSeconds = etaSec,
+                                                    saveStageLabel = stageLabel,
+                                                    saveIndeterminate = indeterminate
                                                 )
                                             }
                                         }
                                     )
                                     overwriteResult.onSuccess { writtenBytes ->
+                                        val srcFile = File(outputPath)
+                                        if (!overwriteTarget.stagedPathToSync.isNullOrBlank() &&
+                                            outputPath != overwriteTarget.stagedPathToSync
+                                        ) {
+                                            updateJob(jobId) {
+                                                it.copy(
+                                                    saveStatus = JobSaveStatus.SAVING,
+                                                    saveProgress = 97,
+                                                    saveEtaSeconds = null,
+                                                    saveStageLabel = "Syncing session cache...",
+                                                    saveIndeterminate = false
+                                                )
+                                            }
+                                            storage.replaceStagedFileAndDeleteSource(
+                                                srcFile,
+                                                overwriteTarget.stagedPathToSync,
+                                                onProgress = { cachePct ->
+                                                    val mapped = 96 + (cachePct * 3) / 100
+                                                    updateJob(jobId) {
+                                                        it.copy(
+                                                            saveStatus = JobSaveStatus.SAVING,
+                                                            saveProgress = mapped.coerceIn(96, 99),
+                                                            saveEtaSeconds = null,
+                                                            saveStageLabel = "Syncing session cache ($cachePct%)",
+                                                            saveIndeterminate = false
+                                                        )
+                                                    }
+                                                }
+                                            )
+                                        } else if (outputPath != overwriteTarget.directPath &&
+                                            outputPath != overwriteTarget.stagedPathToSync
+                                        ) {
+                                            updateJob(jobId) {
+                                                it.copy(
+                                                    saveStatus = JobSaveStatus.SAVING,
+                                                    saveProgress = 98,
+                                                    saveEtaSeconds = null,
+                                                    saveStageLabel = "Cleaning temp output...",
+                                                    saveIndeterminate = true
+                                                )
+                                            }
+                                            val protectedNow = activeProtectedPaths(_uiState.value)
+                                            withContext(Dispatchers.IO) {
+                                                storage.deleteSavedOutputIfInternal(outputPath, protectedNow)
+                                            }
+                                        }
                                         val totalElapsedMs = (SystemClock.elapsedRealtime() - jobStartMs).coerceAtLeast(100L)
                                         updateJob(jobId) {
                                             it.copy(
                                                 saveStatus = JobSaveStatus.SAVED,
                                                 saveProgress = 100,
                                                 saveEtaSeconds = null,
+                                                saveStageLabel = "Overwritten",
+                                                saveIndeterminate = false,
                                                 savedCount = 1,
                                                 durationMs = totalElapsedMs,
                                                 outputSizeBytes = if (writtenBytes > 0L) writtenBytes else it.outputSizeBytes
                                             )
-                                        }
-                                        val srcFile = File(outputPath)
-                                        if (!overwriteTarget.stagedPathToSync.isNullOrBlank() &&
-                                            outputPath != overwriteTarget.stagedPathToSync
-                                        ) {
-                                            storage.replaceStagedFileAndDeleteSource(srcFile, overwriteTarget.stagedPathToSync)
-                                        } else if (outputPath != overwriteTarget.directPath &&
-                                            outputPath != overwriteTarget.stagedPathToSync
-                                        ) {
-                                            val protectedNow = activeProtectedPaths(_uiState.value)
-                                            withContext(Dispatchers.IO) {
-                                                storage.deleteSavedOutputIfInternal(outputPath, protectedNow)
-                                            }
                                         }
                                         _uiState.update { s ->
                                             val isSameContainer = (overwriteTarget.uriString != null && s.activeFileUri == overwriteTarget.uriString) ||
@@ -2651,6 +2735,8 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                                                 saveStatus = JobSaveStatus.FAILED,
                                                 saveProgress = 0,
                                                 saveEtaSeconds = null,
+                                                saveStageLabel = "",
+                                                saveIndeterminate = false,
                                                 logs = it.logs + "Overwrite blocked: ${err.message ?: "Write permission denied"}"
                                             )
                                         }

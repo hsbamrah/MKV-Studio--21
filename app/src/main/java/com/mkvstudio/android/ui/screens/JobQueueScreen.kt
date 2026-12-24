@@ -131,7 +131,11 @@ fun JobQueueScreen(
             }
         }
 
-        itemsIndexed(items = state.jobs, key = { _, it -> it.id }) { idx, job ->
+        itemsIndexed(
+            items = state.jobs,
+            key = { _, it -> it.id },
+            contentType = { _, _ -> "job_card" }
+        ) { idx, job ->
             val shape = segmentedItemShape(idx, state.jobs.size, outer = 22.dp, inner = 5.dp)
             JobCard(
                 job = job,
@@ -190,6 +194,14 @@ private fun JobCard(
         isRunning && job.tool == MkvTool.MKVMERGE -> "Muxing streams... ${job.progress}%"
         isRunning && job.tool == MkvTool.MKVEXTRACT -> "Extracting assets... ${job.progress}%"
         isRunning && job.tool == MkvTool.MKVPROPEDIT -> "Patching Matroska headers..."
+        isSaving && job.saveStageLabel.isNotBlank() -> {
+            if (job.saveIndeterminate) {
+                job.saveStageLabel
+            } else {
+                val eta = job.saveEtaSeconds?.let { " · ETA ${it}s" } ?: ""
+                "${job.saveStageLabel} · ${job.saveProgress}%$eta"
+            }
+        }
         isSaving && job.overwriteOriginal -> {
             val eta = job.saveEtaSeconds?.let { " · ETA ${it}s" } ?: ""
             "Overwriting original... ${job.saveProgress}%$eta"
@@ -292,9 +304,13 @@ private fun JobCard(
 
         // Material 3 Expressive Wavy Progress Bar ONLY while running or saving (hidden once finished!)
         if (isActive) {
-            val targetProg = if (isSaving) job.saveProgress else job.progress
+            val waveProgress = when {
+                isSaving && job.saveIndeterminate -> null
+                isSaving -> job.saveProgress.coerceIn(0, 100) / 100f
+                else -> job.progress.coerceIn(0, 100) / 100f
+            }
             ExpressiveWavyProgressIndicator(
-                progress = targetProg.coerceIn(0, 100) / 100f,
+                progress = waveProgress,
                 color = cs.primary,
                 trackColor = cs.surfaceContainerHigh
             )

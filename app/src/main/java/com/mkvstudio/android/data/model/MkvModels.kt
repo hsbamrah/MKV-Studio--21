@@ -336,6 +336,8 @@ data class MkvJobRecord(
     val saveStatus: JobSaveStatus = JobSaveStatus.NOT_SAVED,
     val saveProgress: Int = 0,
     val saveEtaSeconds: Long? = null,
+    val saveStageLabel: String = "",
+    val saveIndeterminate: Boolean = false,
     val savedCount: Int = 0,
     val startedAtMs: Long = 0L,
     val durationMs: Long? = null,

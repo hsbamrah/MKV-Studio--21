@@ -364,7 +364,7 @@ class SafStorageHelper(private val context: Context) {
         sourceFile: File,
         originalDirectPath: String?,
         originalUriString: String?,
-        onProgress: ((percent: Int, etaSeconds: Long?) -> Unit)? = null
+        onProgress: ((percent: Int, etaSeconds: Long?, stageLabel: String, indeterminate: Boolean) -> Unit)? = null
     ): Result<Long> = withContext(Dispatchers.IO) {
         runCatching {
             require(sourceFile.exists() && sourceFile.length() > 0L) {
@@ -374,11 +374,11 @@ class SafStorageHelper(private val context: Context) {
             val startMs = SystemClock.elapsedRealtime()
             var lastPct = -1
             var lastReportMs = 0L
-            onProgress?.invoke(0, null)
+            onProgress?.invoke(0, null, "Preparing target file...", true)
 
-            fun reportProgress(copied: Long) {
+            fun reportCopyProgress(copied: Long, stageLabel: String, maxPct: Int) {
                 val nowMs = SystemClock.elapsedRealtime()
-                val pct = ((copied * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                val pct = ((copied * maxPct.toLong()) / totalBytes).toInt().coerceIn(0, maxPct)
                 if (pct != lastPct || nowMs - lastReportMs >= 200L) {
                     lastPct = pct
                     lastReportMs = nowMs
@@ -389,7 +389,7 @@ class SafStorageHelper(private val context: Context) {
                         if (remaining == 0L) 0L
                         else (remaining / bytesPerSec).toLong().coerceAtLeast(1L)
                     } else null
-                    onProgress?.invoke(pct, etaSec)
+                    onProgress?.invoke(pct, etaSec, stageLabel, false)
                 }
             }
 
@@ -397,16 +397,18 @@ class SafStorageHelper(private val context: Context) {
             if (!originalDirectPath.isNullOrBlank()) {
                 val target = File(originalDirectPath)
                 if (target.absolutePath == sourceFile.absolutePath) {
-                    onProgress?.invoke(100, 0L)
+                    onProgress?.invoke(100, 0L, "Already in place", false)
                     return@runCatching totalBytes
                 }
                 if (target.exists() && target.canWrite() && !isInsideStagingDir(target.absolutePath)) {
                     // Attempt fast same-filesystem atomic swap first
+                    onProgress?.invoke(25, null, "Attempting instant file swap...", true)
                     val backup = File(target.parentFile, ".${target.name}.mkvstudio_bak")
                     val swapped = runCatching {
                         if (backup.exists()) backup.delete()
                         if (target.renameTo(backup)) {
                             if (sourceFile.renameTo(target)) {
+                                onProgress?.invoke(90, null, "Removing backup copy...", true)
                                 backup.delete()
                                 true
                             } else {
@@ -419,7 +421,7 @@ class SafStorageHelper(private val context: Context) {
                     }.getOrDefault(false)
 
                     if (swapped) {
-                        onProgress?.invoke(100, 0L)
+                        onProgress?.invoke(96, 0L, "Swap complete", false)
                         return@runCatching target.length()
                     }
 
@@ -431,6 +433,7 @@ class SafStorageHelper(private val context: Context) {
                         try {
                             val buffer = ByteArray(512 * 1024)
                             var copied = 0L
+                            onProgress?.invoke(0, null, "Step 1/4 · Copying temp file", false)
                             sourceFile.inputStream().use { inp ->
                                 FileOutputStream(tmpSibling).use { out ->
                                     while (true) {
@@ -439,20 +442,24 @@ class SafStorageHelper(private val context: Context) {
                                         if (read <= 0) break
                                         out.write(buffer, 0, read)
                                         copied += read
-                                        reportProgress(copied)
+                                        reportCopyProgress(copied, "Step 1/4 · Copying temp file", 82)
                                     }
+                                    onProgress?.invoke(85, null, "Step 2/4 · Flushing to storage...", true)
                                     out.flush()
                                     runCatching { out.fd.sync() }
                                 }
                             }
+                            ctx.ensureActive()
+                            onProgress?.invoke(90, null, "Step 3/4 · Verifying integrity...", true)
                             if (copied != totalBytes) {
                                 error("Incomplete write during overwrite (copied $copied of $totalBytes bytes). Original file was kept safe.")
                             }
+                            onProgress?.invoke(94, null, "Step 4/4 · Replacing original...", true)
                             if (backup.exists()) backup.delete()
                             if (target.renameTo(backup)) {
                                 if (tmpSibling.renameTo(target)) {
                                     backup.delete()
-                                    onProgress?.invoke(100, 0L)
+                                    onProgress?.invoke(96, 0L, "Finalizing overwrite...", true)
                                     return@runCatching target.length()
                                 } else {
                                     backup.renameTo(target)
@@ -477,6 +484,7 @@ class SafStorageHelper(private val context: Context) {
             val uri = Uri.parse(uriStr)
             val ctx = currentCoroutineContext()
             ctx.ensureActive()
+            onProgress?.invoke(0, null, "Opening original file for write...", true)
             val outStream = runCatching {
                 context.contentResolver.openOutputStream(uri, "wt")
             }.getOrNull()
@@ -487,6 +495,7 @@ class SafStorageHelper(private val context: Context) {
 
             val buffer = ByteArray(256 * 1024)
             var copied = 0L
+            onProgress?.invoke(0, null, "Step 1/3 · Writing original", false)
             outStream.use { out ->
                 sourceFile.inputStream().use { inp ->
                     while (true) {
@@ -495,18 +504,21 @@ class SafStorageHelper(private val context: Context) {
                         if (read <= 0) break
                         out.write(buffer, 0, read)
                         copied += read
-                        reportProgress(copied)
+                        reportCopyProgress(copied, "Step 1/3 · Writing original", 84)
                     }
+                    onProgress?.invoke(88, null, "Step 2/3 · Flushing to storage...", true)
                     out.flush()
                     if (out is FileOutputStream) {
                         runCatching { out.fd.sync() }
                     }
                 }
             }
+            ctx.ensureActive()
+            onProgress?.invoke(93, null, "Step 3/3 · Verifying bytes...", true)
             if (copied != totalBytes) {
                 error("Incomplete SAF write (copied $copied of $totalBytes bytes). Completed temp output was preserved.")
             }
-            onProgress?.invoke(100, 0L)
+            onProgress?.invoke(96, 0L, "Finalizing overwrite...", true)
             copied
         }
     }
@@ -515,20 +527,45 @@ class SafStorageHelper(private val context: Context) {
      * Replaces an active staged cache file with the freshly muxed output so subsequent
      * edits in the same session see the updated MKV without keeping two copies on disk.
      */
-    suspend fun replaceStagedFileAndDeleteSource(sourceFile: File, stagedPath: String): Boolean =
+    suspend fun replaceStagedFileAndDeleteSource(
+        sourceFile: File,
+        stagedPath: String,
+        onProgress: ((percent: Int) -> Unit)? = null
+    ): Boolean =
         withContext(Dispatchers.IO) {
             if (!sourceFile.exists() || sourceFile.absolutePath == stagedPath) return@withContext true
             val staged = File(stagedPath)
             if (!isInsideStagingDir(staged.absolutePath)) return@withContext false
             runCatching {
                 if (staged.exists()) staged.delete()
-                if (sourceFile.renameTo(staged)) return@runCatching true
+                if (sourceFile.renameTo(staged)) {
+                    onProgress?.invoke(100)
+                    return@runCatching true
+                }
+                val total = sourceFile.length().coerceAtLeast(1L)
+                val buffer = ByteArray(512 * 1024)
+                var copied = 0L
+                var lastPct = -1
+                val ctx = currentCoroutineContext()
                 sourceFile.inputStream().use { inp ->
                     staged.outputStream().use { out ->
-                        inp.copyTo(out, bufferSize = 512 * 1024)
+                        while (true) {
+                            ctx.ensureActive()
+                            val read = inp.read(buffer)
+                            if (read <= 0) break
+                            out.write(buffer, 0, read)
+                            copied += read
+                            val pct = ((copied * 100L) / total).toInt().coerceIn(0, 100)
+                            if (pct != lastPct) {
+                                lastPct = pct
+                                onProgress?.invoke(pct)
+                            }
+                        }
+                        out.flush()
                     }
                 }
                 sourceFile.delete()
+                onProgress?.invoke(100)
                 true
             }.getOrDefault(false)
         }
@@ -537,7 +574,7 @@ class SafStorageHelper(private val context: Context) {
         sourcePath: String,
         treeUri: Uri,
         overwriteExisting: Boolean = true,
-        onProgress: ((percent: Int, etaSeconds: Long?) -> Unit)? = null
+        onProgress: ((percent: Int, etaSeconds: Long?, stageLabel: String, indeterminate: Boolean) -> Unit)? = null
     ): Int =
         withContext(Dispatchers.IO) {
             val tree = DocumentFile.fromTreeUri(context, treeUri) ?: return@withContext 0
@@ -556,7 +593,7 @@ class SafStorageHelper(private val context: Context) {
             val startMs = SystemClock.elapsedRealtime()
             var lastPct = -1
             var lastReportMs = 0L
-            onProgress?.invoke(0, null)
+            onProgress?.invoke(0, null, "Preparing destination folder...", true)
 
             var exported = 0
             val buffer = ByteArray(256 * 1024)
@@ -612,7 +649,7 @@ class SafStorageHelper(private val context: Context) {
                                 fileWritten += read
                                 copiedBytes += read
                                 val nowMs = SystemClock.elapsedRealtime()
-                                val pct = ((copiedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                                val pct = ((copiedBytes * 90L) / totalBytes).toInt().coerceIn(0, 90)
                                 if (pct != lastPct || nowMs - lastReportMs >= 250L) {
                                     lastPct = pct
                                     lastReportMs = nowMs
@@ -623,13 +660,15 @@ class SafStorageHelper(private val context: Context) {
                                         if (remaining == 0L) 0L
                                         else (remaining / bytesPerSec).toLong().coerceAtLeast(1L)
                                     } else null
-                                    onProgress?.invoke(pct, etaSec)
+                                    onProgress?.invoke(pct, etaSec, "Copying to folder", false)
                                 }
                             }
                         }
+                        onProgress?.invoke(94, null, "Flushing buffers to folder...", true)
                         out.flush()
                     }
                     if (createdDoc != null && existingDoc != null && existingDoc.isFile) {
+                        onProgress?.invoke(97, null, "Replacing existing file...", true)
                         runCatching { existingDoc.delete() }
                         runCatching { createdDoc.renameTo(cleanName) }
                     }
@@ -640,7 +679,7 @@ class SafStorageHelper(private val context: Context) {
                 }
             }
             if (exported > 0) {
-                onProgress?.invoke(100, 0L)
+                onProgress?.invoke(100, 0L, "Saved", false)
             }
             exported
         }

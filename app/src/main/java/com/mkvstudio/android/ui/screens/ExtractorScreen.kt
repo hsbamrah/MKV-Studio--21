@@ -153,7 +153,11 @@ fun ExtractorScreen(
                 }
             }
 
-            itemsIndexed(items = visibleTracks, key = { _, it -> "ext_track_${it.id}" }) { idx, track ->
+            itemsIndexed(
+                items = visibleTracks,
+                key = { _, it -> "ext_track_${it.id}" },
+                contentType = { _, _ -> "ext_track_card" }
+            ) { idx, track ->
                 val checked = track.id in selectedTrackIds
                 val ext = remember(track.codecId, track.codec) {
                     ".${MkvCommandBuilder.codecToExtension(track.codecId, track.codec)}"
@@ -232,7 +236,11 @@ fun ExtractorScreen(
                         modifier = Modifier.padding(top = 12.dp, bottom = 6.dp)
                     )
                 }
-                itemsIndexed(items = internalAttachments, key = { _, it -> "ext_att_${it.id}" }) { idx, att ->
+                itemsIndexed(
+                    items = internalAttachments,
+                    key = { _, it -> "ext_att_${it.id}" },
+                    contentType = { _, _ -> "ext_att_card" }
+                ) { idx, att ->
                     val checked = att.id in selectedAttIds
                     val shape = segmentedItemShape(idx, internalAttachments.size, outer = 20.dp, inner = 5.dp)
                     Row(

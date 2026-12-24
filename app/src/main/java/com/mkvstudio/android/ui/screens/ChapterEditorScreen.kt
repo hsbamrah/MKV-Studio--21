@@ -572,7 +572,8 @@ fun ChapterEditorScreen(
             // Android 16 Segmented Chapter Stack
             itemsIndexed(
                 items = state.chapters,
-                key = { _, ch -> "chapter_${ch.uid}" }
+                key = { _, ch -> "chapter_${ch.uid}" },
+                contentType = { _, _ -> "chapter_row" }
             ) { idx, ch ->
                 val shape = segmentedItemShape(idx, state.chapters.size, outer = 20.dp, inner = 5.dp)
                 val highlighted = selectedChapterUid == ch.uid

@@ -11,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,7 +32,13 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -39,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.mkvstudio.android.data.model.EditableTrack
 import com.mkvstudio.android.data.model.RecentFileEntry
 import com.mkvstudio.android.data.model.SplitConfig
@@ -71,6 +79,7 @@ fun MultiplexerScreen(
     onAppendFile: () -> Unit,
     onRemoveAppendedFile: (String) -> Unit,
     onMoveAppendedFile: (Int, Int) -> Unit,
+    onReorderAppendedFile: (String, String) -> Unit,
     onAddAttachment: () -> Unit,
     onAddCover: () -> Unit,
     onToggleAttachment: (Int) -> Unit,
@@ -81,6 +90,7 @@ fun MultiplexerScreen(
     onUpdateTrack: (Int, (EditableTrack) -> EditableTrack) -> Unit,
     onRemoveTrack: (Int) -> Unit,
     onMoveTrack: (Int, Int) -> Unit,
+    onReorderTrack: (Int, Int) -> Unit,
     onBulkSelectTracks: (String?, Boolean) -> Unit,
     onKeepDefaultTracks: (String?) -> Unit,
     onMeasureTrackSize: (Int) -> Unit,
@@ -130,13 +140,33 @@ fun MultiplexerScreen(
         }
     }
 
-    val selectedCount = state.tracks.count { it.selectedForMux }
-    val videoCount = state.tracks.count { it.type == "video" }
-    val audioCount = state.tracks.count { it.type == "audio" }
-    val subCount = state.tracks.count { it.type == "subtitles" }
+    val (selectedCount, videoCount, audioCount, subCount) = remember(state.tracks) {
+        var sel = 0; var v = 0; var a = 0; var s = 0
+        for (t in state.tracks) {
+            if (t.selectedForMux) sel++
+            when (t.type) {
+                "video" -> v++
+                "audio" -> a++
+                "subtitles" -> s++
+            }
+        }
+        intArrayOf(sel, v, a, s)
+    }
     val filteredTracks = remember(state.tracks, trackFilter) {
         if (trackFilter == null) state.tracks else state.tracks.filter { it.type == trackFilter }
     }
+    var draggingTrackId by remember(state.activeFilePath) { mutableStateOf<Int?>(null) }
+    var trackDragOffsetY by remember(state.activeFilePath) { mutableFloatStateOf(0f) }
+    val trackItemHeights = remember(state.activeFilePath) { HashMap<Int, Int>() }
+    val latestFilteredTracks by rememberUpdatedState(filteredTracks)
+    val latestOnReorderTrack by rememberUpdatedState(onReorderTrack)
+
+    var draggingAppendId by remember(state.activeFilePath) { mutableStateOf<String?>(null) }
+    var appendDragOffsetY by remember(state.activeFilePath) { mutableFloatStateOf(0f) }
+    val appendItemHeights = remember(state.activeFilePath) { HashMap<String, Int>() }
+    val latestAppendedFiles by rememberUpdatedState(state.appendedFiles)
+    val latestOnReorderAppendedFile by rememberUpdatedState(onReorderAppendedFile)
+    val latestFireHaptic by rememberUpdatedState(fireHaptic)
     val hasInputLoaded = state.activeFilePath != null || state.tracks.isNotEmpty()
     val isSplitActive = state.splitConfig.mode != SplitMode.NONE
     val canOverwrite = state.activeFilePath != null &&
@@ -579,6 +609,7 @@ fun MultiplexerScreen(
                 contentType = { _, _ -> "mux_track_card" }
             ) { idx, track ->
                 val fullIdx = fullIndexById[track.id] ?: -1
+                val isDragging = draggingTrackId == track.id
                 val proportion = if (track.sizeBytes != null && track.sizeBytes > 0L && totalRefBytes > 0L) {
                     (track.sizeBytes.toFloat() / totalRefBytes.toFloat()).coerceIn(0.015f, 1f)
                 } else 0f
@@ -587,12 +618,25 @@ fun MultiplexerScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .zIndex(if (isDragging) 1f else 0f)
+                        .onSizeChanged { trackItemHeights[track.id] = it.height }
+                        .graphicsLayer {
+                            if (isDragging) {
+                                translationY = trackDragOffsetY
+                                scaleX = 1.02f
+                                scaleY = 1.02f
+                            }
+                        }
                         .padding(top = if (idx == 0) 0.dp else 2.5.dp)
                         .alpha(if (track.selectedForMux) 1f else 0.56f)
                         .clip(cardShape)
-                        .background(cs.surfaceContainer)
-                        .border(1.dp, cardHairlineColor(), cardShape)
-                        .clickable { editingTrackId = track.id }
+                        .background(if (isDragging) cs.surfaceContainerHighest else cs.surfaceContainer)
+                        .border(
+                            width = if (isDragging) 1.5.dp else 1.dp,
+                            color = if (isDragging) cs.primary else cardHairlineColor(),
+                            shape = cardShape
+                        )
+                        .clickable { if (draggingTrackId == null) editingTrackId = track.id }
                 ) {
                     Row(
                         modifier = Modifier
@@ -686,55 +730,88 @@ fun MultiplexerScreen(
                             }
                         }
 
-                        // Compact reorder pill + remove for external tracks
+                        // Tactile drag-to-reorder handle (+ remove for external tracks)
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Column(
+                            Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(cs.surfaceContainerHigh)
-                                    .border(1.dp, cardHairlineColor(), RoundedCornerShape(8.dp)),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                                    .size(width = 32.dp, height = 40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isDragging) cs.primaryContainer else cs.surfaceContainerHigh)
+                                    .semantics {
+                                        val actions = mutableListOf<CustomAccessibilityAction>()
+                                        if (fullIdx > 0) {
+                                            actions.add(CustomAccessibilityAction("Move up") {
+                                                onMoveTrack(track.id, -1)
+                                                true
+                                            })
+                                        }
+                                        if (fullIdx >= 0 && fullIdx < state.tracks.lastIndex) {
+                                            actions.add(CustomAccessibilityAction("Move down") {
+                                                onMoveTrack(track.id, 1)
+                                                true
+                                            })
+                                        }
+                                        customActions = actions
+                                    }
+                                    .pointerInput(track.id) {
+                                        detectDragGestures(
+                                            onDragStart = {
+                                                draggingTrackId = track.id
+                                                trackDragOffsetY = 0f
+                                                latestFireHaptic(StudioHaptic.GESTURE_ACTIVATE)
+                                            },
+                                            onDragEnd = {
+                                                draggingTrackId = null
+                                                trackDragOffsetY = 0f
+                                            },
+                                            onDragCancel = {
+                                                draggingTrackId = null
+                                                trackDragOffsetY = 0f
+                                            },
+                                            onDrag = { change, dragAmount ->
+                                                change.consume()
+                                                trackDragOffsetY += dragAmount.y
+                                                val list = latestFilteredTracks
+                                                val curIdx = list.indexOfFirst { it.id == track.id }
+                                                if (curIdx >= 0) {
+                                                    val curH = (trackItemHeights[track.id] ?: 160).toFloat()
+                                                    if (trackDragOffsetY > 0f && curIdx < list.lastIndex) {
+                                                        val next = list[curIdx + 1]
+                                                        val nextH = (trackItemHeights[next.id] ?: curH.toInt()).toFloat()
+                                                        if (trackDragOffsetY > nextH * 0.52f) {
+                                                            latestOnReorderTrack(track.id, next.id)
+                                                            latestFireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
+                                                            trackDragOffsetY -= nextH
+                                                        }
+                                                    } else if (trackDragOffsetY < 0f && curIdx > 0) {
+                                                        val prev = list[curIdx - 1]
+                                                        val prevH = (trackItemHeights[prev.id] ?: curH.toInt()).toFloat()
+                                                        if (trackDragOffsetY < -prevH * 0.52f) {
+                                                            latestOnReorderTrack(track.id, prev.id)
+                                                            latestFireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
+                                                            trackDragOffsetY += prevH
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    },
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(width = 24.dp, height = 20.dp)
-                                        .clickable(enabled = fullIdx > 0) {
-                                            fireHaptic(StudioHaptic.TICK)
-                                            onMoveTrack(track.id, -1)
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = StudioIcons.ArrowUp,
-                                        contentDescription = "Move up",
-                                        tint = if (fullIdx > 0) cs.onSurfaceVariant else cs.outlineVariant.copy(alpha = 0.4f),
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(width = 24.dp, height = 20.dp)
-                                        .clickable(enabled = fullIdx >= 0 && fullIdx < state.tracks.lastIndex) {
-                                            fireHaptic(StudioHaptic.TICK)
-                                            onMoveTrack(track.id, 1)
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = StudioIcons.ArrowDown,
-                                        contentDescription = "Move down",
-                                        tint = if (fullIdx >= 0 && fullIdx < state.tracks.lastIndex) cs.onSurfaceVariant else cs.outlineVariant.copy(alpha = 0.4f),
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                }
+                                Icon(
+                                    imageVector = StudioIcons.DragHandle,
+                                    contentDescription = "Drag to reorder track",
+                                    tint = if (isDragging) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                             if (track.isExternal) {
                                 Box(
                                     modifier = Modifier
-                                        .size(22.dp)
+                                        .size(24.dp)
                                         .clip(CircleShape)
                                         .clickable { onRemoveTrack(track.id) },
                                     contentAlignment = Alignment.Center
@@ -807,74 +884,129 @@ fun MultiplexerScreen(
                     if (state.appendedFiles.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
                             state.appendedFiles.forEachIndexed { idx, part ->
+                                val isPartDragging = draggingAppendId == part.id
                                 val shape = segmentedItemShape(idx, state.appendedFiles.size, outer = 16.dp, inner = 4.dp)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(shape)
-                                        .background(cs.surfaceContainerLow)
-                                        .border(1.dp, cardHairlineColor(), shape)
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    MicroChip(label = "+${idx + 1}", emphasized = true, monospace = true)
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = part.displayName,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = cs.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = formatBytes(part.sizeBytes),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = cs.onSurfaceVariant
-                                        )
-                                    }
-                                    Box(
+                                key(part.id) {
+                                    Row(
                                         modifier = Modifier
-                                            .size(26.dp)
-                                            .clip(CircleShape)
-                                            .expressivePressClickable(enabled = idx > 0, pressedScale = 0.90f) {
-                                                onMoveAppendedFile(idx, -1)
-                                            },
-                                        contentAlignment = Alignment.Center
+                                            .fillMaxWidth()
+                                            .zIndex(if (isPartDragging) 1f else 0f)
+                                            .onSizeChanged { appendItemHeights[part.id] = it.height }
+                                            .graphicsLayer {
+                                                if (isPartDragging) {
+                                                    translationY = appendDragOffsetY
+                                                    scaleX = 1.02f
+                                                    scaleY = 1.02f
+                                                }
+                                            }
+                                            .clip(shape)
+                                            .background(if (isPartDragging) cs.surfaceContainerHighest else cs.surfaceContainerLow)
+                                            .border(
+                                                width = if (isPartDragging) 1.5.dp else 1.dp,
+                                                color = if (isPartDragging) cs.primary else cardHairlineColor(),
+                                                shape = shape
+                                            )
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(
-                                            StudioIcons.ArrowUp,
-                                            "Up",
-                                            tint = if (idx > 0) cs.onSurfaceVariant else cs.onSurfaceVariant.copy(alpha = 0.35f),
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(26.dp)
-                                            .clip(CircleShape)
-                                            .expressivePressClickable(enabled = idx < state.appendedFiles.lastIndex, pressedScale = 0.90f) {
-                                                onMoveAppendedFile(idx, 1)
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            StudioIcons.ArrowDown,
-                                            "Down",
-                                            tint = if (idx < state.appendedFiles.lastIndex) cs.onSurfaceVariant else cs.onSurfaceVariant.copy(alpha = 0.35f),
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(26.dp)
-                                            .clip(CircleShape)
-                                            .expressivePressClickable(pressedScale = 0.90f) {
-                                                onRemoveAppendedFile(part.id)
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(StudioIcons.Trash, "Remove", tint = cs.error, modifier = Modifier.size(14.dp))
+                                        MicroChip(label = "+${idx + 1}", emphasized = true, monospace = true)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = part.displayName,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = cs.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = formatBytes(part.sizeBytes),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = cs.onSurfaceVariant
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(width = 30.dp, height = 32.dp)
+                                                .clip(RoundedCornerShape(9.dp))
+                                                .background(if (isPartDragging) cs.primaryContainer else cs.surfaceContainerHigh)
+                                                .semantics {
+                                                    val actions = mutableListOf<CustomAccessibilityAction>()
+                                                    if (idx > 0) {
+                                                        actions.add(CustomAccessibilityAction("Move up") {
+                                                            onMoveAppendedFile(idx, -1)
+                                                            true
+                                                        })
+                                                    }
+                                                    if (idx < state.appendedFiles.lastIndex) {
+                                                        actions.add(CustomAccessibilityAction("Move down") {
+                                                            onMoveAppendedFile(idx, 1)
+                                                            true
+                                                        })
+                                                    }
+                                                    customActions = actions
+                                                }
+                                                .pointerInput(part.id) {
+                                                    detectDragGestures(
+                                                        onDragStart = {
+                                                            draggingAppendId = part.id
+                                                            appendDragOffsetY = 0f
+                                                            latestFireHaptic(StudioHaptic.GESTURE_ACTIVATE)
+                                                        },
+                                                        onDragEnd = {
+                                                            draggingAppendId = null
+                                                            appendDragOffsetY = 0f
+                                                        },
+                                                        onDragCancel = {
+                                                            draggingAppendId = null
+                                                            appendDragOffsetY = 0f
+                                                        },
+                                                        onDrag = { change, dragAmount ->
+                                                            change.consume()
+                                                            appendDragOffsetY += dragAmount.y
+                                                            val list = latestAppendedFiles
+                                                            val curIdx = list.indexOfFirst { it.id == part.id }
+                                                            if (curIdx >= 0) {
+                                                                val curH = (appendItemHeights[part.id] ?: 96).toFloat()
+                                                                if (appendDragOffsetY > 0f && curIdx < list.lastIndex) {
+                                                                    val next = list[curIdx + 1]
+                                                                    val nextH = (appendItemHeights[next.id] ?: curH.toInt()).toFloat()
+                                                                    if (appendDragOffsetY > nextH * 0.52f) {
+                                                                        latestOnReorderAppendedFile(part.id, next.id)
+                                                                        latestFireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
+                                                                        appendDragOffsetY -= nextH
+                                                                    }
+                                                                } else if (appendDragOffsetY < 0f && curIdx > 0) {
+                                                                    val prev = list[curIdx - 1]
+                                                                    val prevH = (appendItemHeights[prev.id] ?: curH.toInt()).toFloat()
+                                                                    if (appendDragOffsetY < -prevH * 0.52f) {
+                                                                        latestOnReorderAppendedFile(part.id, prev.id)
+                                                                        latestFireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
+                                                                        appendDragOffsetY += prevH
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    )
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                StudioIcons.DragHandle,
+                                                "Drag to reorder appended file",
+                                                tint = if (isPartDragging) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .clickable { onRemoveAppendedFile(part.id) },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(StudioIcons.Trash, "Remove", tint = cs.error, modifier = Modifier.size(14.dp))
+                                        }
                                     }
                                 }
                             }

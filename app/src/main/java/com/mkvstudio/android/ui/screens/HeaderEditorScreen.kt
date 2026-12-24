@@ -773,7 +773,11 @@ fun HeaderEditorScreen(
             }
 
             // 4. Android 16 Segmented Stack of Track Header Cards (Matroska v4 Flags #20 + Video Geometry/HDR10 #17)
-            itemsIndexed(items = internalTracks, key = { _, it -> "hdr_track_${it.id}" }) { idx, track ->
+            itemsIndexed(
+                items = internalTracks,
+                key = { _, it -> "hdr_track_${it.id}" },
+                contentType = { _, _ -> "hdr_track_card" }
+            ) { idx, track ->
                 val isDirty = track.id in dirtyTrackIds
                 val shape = segmentedItemShape(idx, internalTracks.size, outer = 22.dp, inner = 5.dp)
                 val videoExpanded = track.id in expandedVideoIds

@@ -302,4 +302,16 @@ object StudioIcons {
             "M12 4v16"
         )
     }
+
+    val DragHandle: ImageVector by lazy {
+        lucideIcon(
+            "DragHandle",
+            "M9 5h0.01",
+            "M9 12h0.01",
+            "M9 19h0.01",
+            "M15 5h0.01",
+            "M15 12h0.01",
+            "M15 19h0.01"
+        )
+    }
 }
