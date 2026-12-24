@@ -2314,6 +2314,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 
 data class UriMeta(
@@ -2529,7 +2530,9 @@ class SafStorageHelper(private val context: Context) {
     fun deleteSavedOutputIfInternal(outputPath: String, protectedPaths: Set<String>): Long {
         if (outputPath in protectedPaths) return 0L
         val f = File(outputPath)
-        if (!f.exists() || !isInsideDir(f.absolutePath, outputDir)) return 0L
+        if (!f.exists()) return 0L
+        val isTempSibling = f.name.startsWith(".tmp_overwrite_")
+        if (!isInsideDir(f.absolutePath, outputDir) && !isTempSibling) return 0L
         return deleteRecursivelyAndMeasure(f)
     }
 
@@ -2725,41 +2728,46 @@ class SafStorageHelper(private val context: Context) {
                         return@runCatching target.length()
                     }
 
-                    // Safe cross-filesystem copy: write to sibling temp file, fsync, verify size, then atomic backup-swap
+                    // Safe cross-filesystem copy using zero-copy FileChannel.transferTo (4MB chunks)
                     val ctx = currentCoroutineContext()
                     val parent = target.parentFile
                     if (parent != null && parent.canWrite()) {
                         val tmpSibling = File(parent, ".\${target.name}.mkvstudio_tmp_\${System.currentTimeMillis()}")
                         try {
-                            val buffer = ByteArray(512 * 1024)
                             var copied = 0L
-                            onProgress?.invoke(0, null, "Step 1/4 · Copying temp file", false)
-                            sourceFile.inputStream().use { inp ->
+                            onProgress?.invoke(0, null, "Step 1/4 · Fast copying temp file", false)
+                            FileInputStream(sourceFile).use { inp ->
                                 FileOutputStream(tmpSibling).use { out ->
-                                    while (true) {
+                                    val srcCh = inp.channel
+                                    val dstCh = out.channel
+                                    val chunkSize = 4L * 1024L * 1024L
+                                    while (copied < totalBytes) {
                                         ctx.ensureActive()
-                                        val read = inp.read(buffer)
-                                        if (read <= 0) break
-                                        out.write(buffer, 0, read)
-                                        copied += read
-                                        reportCopyProgress(copied, "Step 1/4 · Copying temp file", 82)
+                                        val transferred = srcCh.transferTo(
+                                            copied,
+                                            minOf(chunkSize, totalBytes - copied),
+                                            dstCh
+                                        )
+                                        if (transferred <= 0L) break
+                                        copied += transferred
+                                        reportCopyProgress(copied, "Step 1/4 · Fast copying temp file", 82)
                                     }
-                                    onProgress?.invoke(85, null, "Step 2/4 · Flushing to storage...", true)
+                                    onProgress?.invoke(86, null, "Step 2/4 · Flushing to storage...", true)
                                     out.flush()
                                     runCatching { out.fd.sync() }
                                 }
                             }
                             ctx.ensureActive()
-                            onProgress?.invoke(90, null, "Step 3/4 · Verifying integrity...", true)
+                            onProgress?.invoke(91, null, "Step 3/4 · Verifying integrity...", true)
                             if (copied != totalBytes) {
                                 error("Incomplete write during overwrite (copied $copied of $totalBytes bytes). Original file was kept safe.")
                             }
-                            onProgress?.invoke(94, null, "Step 4/4 · Replacing original...", true)
+                            onProgress?.invoke(95, null, "Step 4/4 · Replacing original...", true)
                             if (backup.exists()) backup.delete()
                             if (target.renameTo(backup)) {
                                 if (tmpSibling.renameTo(target)) {
                                     backup.delete()
-                                    onProgress?.invoke(96, 0L, "Finalizing overwrite...", true)
+                                    onProgress?.invoke(97, 0L, "Finalizing overwrite...", true)
                                     return@runCatching target.length()
                                 } else {
                                     backup.renameTo(target)
@@ -2778,7 +2786,7 @@ class SafStorageHelper(private val context: Context) {
                 }
             }
 
-            // Path B: Android SAF content:// URI write-back with cancellation & verification guards
+            // Path B: Android SAF content:// URI write-back with FileChannel fast path (4MB chunks)
             val uriStr = originalUriString
                 ?: error("Original file URI is unavailable. Tap the job card to save a copy instead.")
             val uri = Uri.parse(uriStr)
@@ -2793,20 +2801,54 @@ class SafStorageHelper(private val context: Context) {
                 }.getOrNull()
                 ?: error("Android denied write permission to overwrite the original file. Tap the job card to save a copy to a folder instead.")
 
-            val buffer = ByteArray(256 * 1024)
             var copied = 0L
             onProgress?.invoke(0, null, "Step 1/3 · Writing original", false)
             outStream.use { out ->
-                sourceFile.inputStream().use { inp ->
-                    while (true) {
-                        ctx.ensureActive()
-                        val read = inp.read(buffer)
-                        if (read <= 0) break
-                        out.write(buffer, 0, read)
-                        copied += read
-                        reportCopyProgress(copied, "Step 1/3 · Writing original", 84)
+                FileInputStream(sourceFile).use { inp ->
+                    if (out is FileOutputStream) {
+                        val srcCh = inp.channel
+                        val dstCh = out.channel
+                        val chunkSize = 4L * 1024L * 1024L
+                        var usedChannel = true
+                        while (copied < totalBytes) {
+                            ctx.ensureActive()
+                            val transferred = runCatching {
+                                srcCh.transferTo(copied, minOf(chunkSize, totalBytes - copied), dstCh)
+                            }.getOrElse {
+                                usedChannel = false
+                                -1L
+                            }
+                            if (!usedChannel) break
+                            if (transferred <= 0L) break
+                            copied += transferred
+                            reportCopyProgress(copied, "Step 1/3 · Writing original", 86)
+                        }
+                        if (!usedChannel) {
+                            // Seek back to start and fall back to 4MB stream copy if provider rejects sendfile
+                            runCatching { srcCh.position(0L); dstCh.position(0L) }
+                            copied = 0L
+                            val buffer = ByteArray(4 * 1024 * 1024)
+                            while (true) {
+                                ctx.ensureActive()
+                                val read = inp.read(buffer)
+                                if (read <= 0) break
+                                out.write(buffer, 0, read)
+                                copied += read
+                                reportCopyProgress(copied, "Step 1/3 · Writing original", 86)
+                            }
+                        }
+                    } else {
+                        val buffer = ByteArray(4 * 1024 * 1024)
+                        while (true) {
+                            ctx.ensureActive()
+                            val read = inp.read(buffer)
+                            if (read <= 0) break
+                            out.write(buffer, 0, read)
+                            copied += read
+                            reportCopyProgress(copied, "Step 1/3 · Writing original", 86)
+                        }
                     }
-                    onProgress?.invoke(88, null, "Step 2/3 · Flushing to storage...", true)
+                    onProgress?.invoke(90, null, "Step 2/3 · Flushing to storage...", true)
                     out.flush()
                     if (out is FileOutputStream) {
                         runCatching { out.fd.sync() }
@@ -2814,7 +2856,7 @@ class SafStorageHelper(private val context: Context) {
                 }
             }
             ctx.ensureActive()
-            onProgress?.invoke(93, null, "Step 3/3 · Verifying bytes...", true)
+            onProgress?.invoke(94, null, "Step 3/3 · Verifying bytes...", true)
             if (copied != totalBytes) {
                 error("Incomplete SAF write (copied $copied of $totalBytes bytes). Completed temp output was preserved.")
             }
@@ -2843,18 +2885,19 @@ class SafStorageHelper(private val context: Context) {
                     return@runCatching true
                 }
                 val total = sourceFile.length().coerceAtLeast(1L)
-                val buffer = ByteArray(512 * 1024)
                 var copied = 0L
                 var lastPct = -1
                 val ctx = currentCoroutineContext()
-                sourceFile.inputStream().use { inp ->
-                    staged.outputStream().use { out ->
-                        while (true) {
+                FileInputStream(sourceFile).use { inp ->
+                    FileOutputStream(staged).use { out ->
+                        val srcCh = inp.channel
+                        val dstCh = out.channel
+                        val chunkSize = 4L * 1024L * 1024L
+                        while (copied < total) {
                             ctx.ensureActive()
-                            val read = inp.read(buffer)
-                            if (read <= 0) break
-                            out.write(buffer, 0, read)
-                            copied += read
+                            val transferred = srcCh.transferTo(copied, minOf(chunkSize, total - copied), dstCh)
+                            if (transferred <= 0L) break
+                            copied += transferred
                             val pct = ((copied * 100L) / total).toInt().coerceIn(0, 100)
                             if (pct != lastPct) {
                                 lastPct = pct
@@ -2896,7 +2939,7 @@ class SafStorageHelper(private val context: Context) {
             onProgress?.invoke(0, null, "Preparing destination folder...", true)
 
             var exported = 0
-            val buffer = ByteArray(256 * 1024)
+            val buffer = ByteArray(2 * 1024 * 1024)
             filesToCopy.forEach { f ->
                 val cleanName = f.name.removePrefix(".tmp_overwrite_")
                     .let { n ->
@@ -5277,10 +5320,16 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             ) rawOutName else "$rawOutName$defaultExt"
 
-            val targetDir = if (isSplit) {
-                File(storage.outputDir, "split_\${System.currentTimeMillis()}").apply { mkdirs() }
-            } else {
-                storage.outputDir.apply { mkdirs() }
+            val directOrigParent = if (shouldOverwrite && state.isDirectFilePath && !state.activeFilePath.isNullOrBlank()) {
+                val origFile = File(state.activeFilePath)
+                origFile.parentFile?.takeIf {
+                    it.exists() && it.canWrite() && !storage.isInsideStagingDir(origFile.absolutePath)
+                }
+            } else null
+            val targetDir = when {
+                isSplit -> File(storage.outputDir, "split_\${System.currentTimeMillis()}").apply { mkdirs() }
+                directOrigParent != null -> directOrigParent
+                else -> storage.outputDir.apply { mkdirs() }
             }
             var outFile = if (shouldOverwrite) {
                 val safeOrig = state.activeFileName

@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -2204,15 +2205,14 @@ private fun ReorderTracksDialog(
     val reorderListState = rememberLazyListState()
     var draggingId by remember { mutableStateOf<Int?>(null) }
     var desiredTopY by remember { mutableFloatStateOf(0f) }
-    var fingerStartTopY by remember { mutableFloatStateOf(0f) }
-    var fingerDeltaY by remember { mutableFloatStateOf(0f) }
     var draggedHeight by remember { mutableFloatStateOf(0f) }
-    var swapPendingFromOffset by remember { mutableStateOf<Int?>(null) }
+    var swapPendingFromIdx by remember { mutableStateOf<Int?>(null) }
+    var activeEdgeDir by remember { mutableFloatStateOf(0f) }
     val latestDraft by rememberUpdatedState(draft)
     val latestFireHaptic by rememberUpdatedState(fireHaptic)
 
-    val edgeZonePx = remember(density) { with(density) { 76.dp.toPx() } }
-    val maxAutoScrollPx = remember(density) { with(density) { 18.dp.toPx() } }
+    val edgeZonePx = remember(density) { with(density) { 88.dp.toPx() } }
+    val maxAutoScrollPx = remember(density) { with(density) { 30.dp.toPx() } }
 
     fun moveDraftItem(fromIdx: Int, toIdx: Int) {
         if (fromIdx !in draft.indices || toIdx !in draft.indices || fromIdx == toIdx) return
@@ -2225,21 +2225,21 @@ private fun ReorderTracksDialog(
     fun trySwapActive(activeId: Int, directionY: Float) {
         val visibleItems = reorderListState.layoutInfo.visibleItemsInfo
         val curInfo = visibleItems.firstOrNull { it.key == "reorder_$activeId" } ?: return
-        if (swapPendingFromOffset != null) {
-            if (curInfo.offset == swapPendingFromOffset) return
-            swapPendingFromOffset = null
-        }
         val list = latestDraft
         val curIdx = list.indexOfFirst { it.id == activeId }
         if (curIdx < 0) return
+        if (swapPendingFromIdx != null) {
+            if (curIdx == swapPendingFromIdx) return
+            swapPendingFromIdx = null
+        }
         val desiredBottomY = desiredTopY + curInfo.size.toFloat()
         if (directionY >= 0f && curIdx < list.lastIndex) {
             val next = list[curIdx + 1]
             val nextInfo = visibleItems.firstOrNull { it.key == "reorder_${next.id}" }
-            if (nextInfo != null && desiredBottomY > nextInfo.offset + nextInfo.size * 0.55f) {
+            if (nextInfo != null && desiredBottomY > nextInfo.offset + nextInfo.size * 0.50f) {
                 val firstIdx = reorderListState.firstVisibleItemIndex
                 val firstOff = reorderListState.firstVisibleItemScrollOffset
-                swapPendingFromOffset = curInfo.offset
+                swapPendingFromIdx = curIdx
                 val copy = list.toMutableList()
                 val item = copy.removeAt(curIdx)
                 copy.add(curIdx + 1, item)
@@ -2252,10 +2252,10 @@ private fun ReorderTracksDialog(
         if (directionY <= 0f && curIdx > 0) {
             val prev = list[curIdx - 1]
             val prevInfo = visibleItems.firstOrNull { it.key == "reorder_${prev.id}" }
-            if (prevInfo != null && desiredTopY < prevInfo.offset + prevInfo.size * 0.45f) {
+            if (prevInfo != null && desiredTopY < prevInfo.offset + prevInfo.size * 0.50f) {
                 val firstIdx = reorderListState.firstVisibleItemIndex
                 val firstOff = reorderListState.firstVisibleItemScrollOffset
-                swapPendingFromOffset = curInfo.offset
+                swapPendingFromIdx = curIdx
                 val copy = list.toMutableList()
                 val item = copy.removeAt(curIdx)
                 copy.add(curIdx - 1, item)
@@ -2266,7 +2266,42 @@ private fun ReorderTracksDialog(
         }
     }
 
-    // Smooth auto-scroll while dragging near top or bottom of a long track list
+    fun startReorderDrag(trackId: Int) {
+        if (latestDraft.size < 2 || draggingId != null) return
+        val curInfo = reorderListState.layoutInfo.visibleItemsInfo
+            .firstOrNull { it.key == "reorder_$trackId" }
+            ?: return
+        draggingId = trackId
+        draggedHeight = curInfo.size.toFloat()
+        desiredTopY = curInfo.offset.toFloat()
+        swapPendingFromIdx = null
+        activeEdgeDir = 0f
+        latestFireHaptic(StudioHaptic.GESTURE_ACTIVATE)
+    }
+
+    fun updateReorderDrag(trackId: Int, dragAmountY: Float) {
+        if (draggingId != trackId) return
+        val info = reorderListState.layoutInfo
+        val minTop = info.viewportStartOffset.toFloat()
+        val maxTop = (info.viewportEndOffset.toFloat() - draggedHeight).coerceAtLeast(minTop)
+        desiredTopY = (desiredTopY + dragAmountY).coerceIn(minTop, maxTop)
+        val center = desiredTopY + draggedHeight / 2f
+        activeEdgeDir = when {
+            center < minTop + edgeZonePx -> -1f
+            center > info.viewportEndOffset.toFloat() - edgeZonePx -> 1f
+            else -> 0f
+        }
+        trySwapActive(trackId, dragAmountY)
+    }
+
+    fun endReorderDrag() {
+        draggingId = null
+        desiredTopY = 0f
+        swapPendingFromIdx = null
+        activeEdgeDir = 0f
+    }
+
+    // Continuous auto-scroll + swap when holding a track near top or bottom (e.g. #45 -> #1)
     LaunchedEffect(draggingId) {
         val activeId = draggingId ?: return@LaunchedEffect
         while (draggingId == activeId) {
@@ -2276,11 +2311,11 @@ private fun ReorderTracksDialog(
             val itemCenter = desiredTopY + draggedHeight / 2f
             val scrollDelta = when {
                 itemCenter < vpStart + edgeZonePx && reorderListState.canScrollBackward -> {
-                    val ratio = ((vpStart + edgeZonePx - itemCenter) / edgeZonePx).coerceIn(0f, 1f)
+                    val ratio = ((vpStart + edgeZonePx - itemCenter) / edgeZonePx).coerceIn(0.15f, 1f)
                     -maxAutoScrollPx * ratio
                 }
                 itemCenter > vpEnd - edgeZonePx && reorderListState.canScrollForward -> {
-                    val ratio = ((itemCenter - (vpEnd - edgeZonePx)) / edgeZonePx).coerceIn(0f, 1f)
+                    val ratio = ((itemCenter - (vpEnd - edgeZonePx)) / edgeZonePx).coerceIn(0.15f, 1f)
                     maxAutoScrollPx * ratio
                 }
                 else -> 0f
@@ -2288,9 +2323,11 @@ private fun ReorderTracksDialog(
             if (scrollDelta != 0f) {
                 val consumed = reorderListState.scrollBy(scrollDelta)
                 if (consumed != 0f) {
-                    fingerStartTopY -= consumed
                     trySwapActive(activeId, if (consumed > 0f) 1f else -1f)
                 }
+            } else if (activeEdgeDir != 0f) {
+                // Keep swapping into position #1 or the last slot even after scroll hits the boundary
+                trySwapActive(activeId, activeEdgeDir)
             }
             delay(16L)
         }
@@ -2347,7 +2384,7 @@ private fun ReorderTracksDialog(
                                 maxLines = 1
                             )
                             Text(
-                                text = "${draft.size} tracks · ${if (hasChanges) "Unsaved changes" else "Drag grip or use arrows"}",
+                                text = "${draft.size} tracks · ${if (hasChanges) "Unsaved changes" else "Hold row or drag grip"}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (hasChanges) cs.primary else cs.onSurfaceVariant,
                                 maxLines = 1,
@@ -2526,6 +2563,17 @@ private fun ReorderTracksDialog(
                                     color = if (isDragging) cs.primary else cardHairlineColor(),
                                     shape = shape
                                 )
+                                .pointerInput(track.id) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = { startReorderDrag(track.id) },
+                                        onDragEnd = { endReorderDrag() },
+                                        onDragCancel = { endReorderDrag() },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            updateReorderDrag(track.id, dragAmount.y)
+                                        }
+                                    )
+                                }
                                 .padding(start = 8.dp, end = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
@@ -2631,41 +2679,12 @@ private fun ReorderTracksDialog(
                                     .background(if (isDragging) cs.primaryContainer else cs.surfaceContainerHigh)
                                     .pointerInput(track.id) {
                                         detectDragGestures(
-                                            onDragStart = {
-                                                if (latestDraft.size < 2) return@detectDragGestures
-                                                val curInfo = reorderListState.layoutInfo.visibleItemsInfo
-                                                    .firstOrNull { it.key == "reorder_${track.id}" }
-                                                    ?: return@detectDragGestures
-                                                draggingId = track.id
-                                                fingerStartTopY = curInfo.offset.toFloat()
-                                                fingerDeltaY = 0f
-                                                draggedHeight = curInfo.size.toFloat()
-                                                desiredTopY = curInfo.offset.toFloat()
-                                                swapPendingFromOffset = null
-                                                latestFireHaptic(StudioHaptic.GESTURE_ACTIVATE)
-                                            },
-                                            onDragEnd = {
-                                                draggingId = null
-                                                desiredTopY = 0f
-                                                fingerDeltaY = 0f
-                                                swapPendingFromOffset = null
-                                            },
-                                            onDragCancel = {
-                                                draggingId = null
-                                                desiredTopY = 0f
-                                                fingerDeltaY = 0f
-                                                swapPendingFromOffset = null
-                                            },
+                                            onDragStart = { startReorderDrag(track.id) },
+                                            onDragEnd = { endReorderDrag() },
+                                            onDragCancel = { endReorderDrag() },
                                             onDrag = { change, dragAmount ->
                                                 change.consume()
-                                                if (draggingId != track.id) return@detectDragGestures
-                                                fingerDeltaY += dragAmount.y
-                                                val info = reorderListState.layoutInfo
-                                                val minTop = info.viewportStartOffset.toFloat()
-                                                val maxTop = (info.viewportEndOffset.toFloat() - draggedHeight)
-                                                    .coerceAtLeast(minTop)
-                                                desiredTopY = (fingerStartTopY + fingerDeltaY).coerceIn(minTop, maxTop)
-                                                trySwapActive(track.id, dragAmount.y)
+                                                updateReorderDrag(track.id, dragAmount.y)
                                             }
                                         )
                                     },

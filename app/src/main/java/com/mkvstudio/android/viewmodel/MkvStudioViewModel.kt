@@ -2068,10 +2068,16 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             ) rawOutName else "$rawOutName$defaultExt"
 
-            val targetDir = if (isSplit) {
-                File(storage.outputDir, "split_${System.currentTimeMillis()}").apply { mkdirs() }
-            } else {
-                storage.outputDir.apply { mkdirs() }
+            val directOrigParent = if (shouldOverwrite && state.isDirectFilePath && !state.activeFilePath.isNullOrBlank()) {
+                val origFile = File(state.activeFilePath)
+                origFile.parentFile?.takeIf {
+                    it.exists() && it.canWrite() && !storage.isInsideStagingDir(origFile.absolutePath)
+                }
+            } else null
+            val targetDir = when {
+                isSplit -> File(storage.outputDir, "split_${System.currentTimeMillis()}").apply { mkdirs() }
+                directOrigParent != null -> directOrigParent
+                else -> storage.outputDir.apply { mkdirs() }
             }
             var outFile = if (shouldOverwrite) {
                 val safeOrig = state.activeFileName
