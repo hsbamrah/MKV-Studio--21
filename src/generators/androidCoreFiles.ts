@@ -882,26 +882,56 @@ dependencies {
 </resources>
 `;
 
+  const isCobalt = config.seedTheme === 'cobalt';
+  const iconBgColor = isCobalt ? '#D7E3FF' : palette.light.primaryContainer;
+  const iconBadgeColor = isCobalt ? '#2552B8' : palette.dark.primaryContainer;
+  const iconPlayBackColor = '#ECF2FF';
+  const iconPlayMidColor = '#C4D7FF';
+  const iconPlayDotColor = '#4ADE80';
+
+  const cookiePathCw =
+    'M84.60,54.00 C84.60,56.00 83.15,57.93 81.46,59.46 C79.77,60.99 78.10,62.18 77.47,63.72 ' +
+    'C76.83,65.26 77.17,67.28 77.28,69.56 C77.39,71.84 77.05,74.22 75.64,75.64 ' +
+    'C74.22,77.05 71.84,77.39 69.56,77.28 C67.28,77.17 65.26,76.83 63.72,77.47 ' +
+    'C62.18,78.10 60.99,79.77 59.46,81.46 C57.93,83.15 56.00,84.60 54.00,84.60 ' +
+    'C52.00,84.60 50.07,83.15 48.54,81.46 C47.01,79.77 45.82,78.10 44.28,77.47 ' +
+    'C42.74,76.83 40.72,77.17 38.44,77.28 C36.16,77.39 33.78,77.05 32.36,75.64 ' +
+    'C30.95,74.22 30.61,71.84 30.72,69.56 C30.83,67.28 31.17,65.26 30.53,63.72 ' +
+    'C29.90,62.18 28.23,60.99 26.54,59.46 C24.85,57.93 23.40,56.00 23.40,54.00 ' +
+    'C23.40,52.00 24.85,50.07 26.54,48.54 C28.23,47.01 29.90,45.82 30.53,44.28 ' +
+    'C31.17,42.74 30.83,40.72 30.72,38.44 C30.61,36.16 30.95,33.78 32.36,32.36 ' +
+    'C33.78,30.95 36.16,30.61 38.44,30.72 C40.72,30.83 42.74,31.17 44.28,30.53 ' +
+    'C45.82,29.90 47.01,28.23 48.54,26.54 C50.07,24.85 52.00,23.40 54.00,23.40 ' +
+    'C56.00,23.40 57.93,24.85 59.46,26.54 C60.99,28.23 62.18,29.90 63.72,30.53 ' +
+    'C65.26,31.17 67.28,30.83 69.56,30.72 C71.84,30.61 74.22,30.95 75.64,32.36 ' +
+    'C77.05,33.78 77.39,36.16 77.28,38.44 C77.17,40.72 76.83,42.74 77.47,44.28 ' +
+    'C78.10,45.82 79.77,47.01 81.46,48.54 C83.15,50.07 84.60,52.00 84.60,54.00 Z';
+
+  const playPathCw =
+    'M44.50,44.40 Q44.50,38.00 49.95,41.35 L65.05,50.65 Q70.50,54.00 65.05,57.35 L49.95,66.65 Q44.50,70.00 44.50,63.60 Z';
+  const playPathCcw =
+    'M44.50,63.60 Q44.50,70.00 49.95,66.65 L65.05,57.35 Q70.50,54.00 65.05,50.65 L49.95,41.35 Q44.50,38.00 44.50,44.40 Z';
+  const playBackFoldPath =
+    'M43.00,72.00 L50.50,66.00 C57.80,60.20 61.50,55.80 61.50,51.20 L51.00,40.00 L43.00,36.00 Z';
+  const playFrontFoldPath =
+    'M43.00,36.00 L49.60,40.60 C55.60,45.20 58.60,50.20 58.60,54.20 C58.60,58.60 55.20,63.60 49.20,67.60 L43.00,72.00 Z';
+  const dotPathCw =
+    'M63.40,61.85 C64.92,61.85 66.15,63.08 66.15,64.60 C66.15,66.12 64.92,67.35 63.40,67.35 ' +
+    'C61.88,67.35 60.65,66.12 60.65,64.60 C60.65,63.08 61.88,61.85 63.40,61.85 Z';
+  const dotPathCcw =
+    'M63.40,61.85 C61.88,61.85 60.65,63.08 60.65,64.60 C60.65,66.12 61.88,67.35 63.40,67.35 ' +
+    'C64.92,67.35 66.15,66.12 66.15,64.60 C66.15,63.08 64.92,61.85 63.40,61.85 Z';
+
   const launcherBgXml = `<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:pathData="M0,0h108v108h-108z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:startX="10"
-                android:startY="8"
-                android:endX="98"
-                android:endY="100"
-                android:type="linear">
-                <item android:offset="0.0" android:color="#111827" />
-                <item android:offset="1.0" android:color="#090D16" />
-            </gradient>
-        </aapt:attr>
-    </path>
+    <!-- Soft periwinkle MD3E full-bleed adaptive icon background -->
+    <path
+        android:fillColor="${iconBgColor}"
+        android:pathData="M0,0h108v108h-108z" />
 </vector>
 `;
 
@@ -911,27 +941,31 @@ dependencies {
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Minimal architectural M-Stream monogram (strictly inside 66dp adaptive safe zone) -->
-    <!-- Left white pillar + descending chevron stroke -->
+    <!-- Option 2: MD3E 8-lobed scalloped cookie badge (strictly inside 66dp adaptive safe zone) -->
     <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="7.5"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M34,74 L34,35 L54,56" />
-    <!-- Right luminous accent pillar + ascending chevron stroke -->
+        android:fillColor="${iconBadgeColor}"
+        android:pathData="${cookiePathCw}" />
+    <!-- Layered rounded play glyph representing merged video + audio streams -->
+    <group>
+        <clip-path android:pathData="${playPathCw}" />
+        <path
+            android:fillColor="${iconPlayBackColor}"
+            android:pathData="${playPathCw}" />
+        <path
+            android:fillColor="${iconPlayMidColor}"
+            android:pathData="M43,53 C53,53 60,57 62,67 L43,72 Z" />
+        <path
+            android:fillColor="${iconPlayMidColor}"
+            android:fillAlpha="0.55"
+            android:pathData="${playBackFoldPath}" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="${playFrontFoldPath}" />
+    </group>
+    <!-- Mint audio accent dot tucked at lower right -->
     <path
-        android:fillColor="#00000000"
-        android:strokeColor="${palette.dark.primary}"
-        android:strokeWidth="7.5"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M54,56 L74,35 L74,74" />
-    <!-- Minimalist container stream accent bar centered beneath apex -->
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M48,69.5 C48,67.6 49.6,66 51.5,66 L56.5,66 C58.4,66 60,67.6 60,69.5 L60,71.5 C60,73.4 58.4,75 56.5,75 L51.5,75 C49.6,75 48,73.4 48,71.5 Z" />
+        android:fillColor="${iconPlayDotColor}"
+        android:pathData="${dotPathCw}" />
 </vector>
 `;
 
@@ -941,16 +975,10 @@ dependencies {
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="7.5"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M34,74 L34,35 L54,56 L74,35 L74,74" />
+    <!-- CW outer cookie with CCW play triangle and audio dot cutouts (compatible with both nonZero & evenOdd) -->
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M48,69.5 C48,67.6 49.6,66 51.5,66 L56.5,66 C58.4,66 60,67.6 60,69.5 L60,71.5 C60,73.4 58.4,75 56.5,75 L51.5,75 C49.6,75 48,73.4 48,71.5 Z" />
+        android:pathData="${cookiePathCw} ${playPathCcw} ${dotPathCcw}" />
 </vector>
 `;
 
@@ -960,16 +988,10 @@ dependencies {
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="2.4"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M4.5,18.5 L4.5,6 L12,13.5 L19.5,6 L19.5,18.5" />
+    <!-- Matching compact scalloped cookie silhouette with rounded play cutout -->
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M10.2,17.2 C10.2,16.5 10.8,16 11.5,16 L12.5,16 C13.2,16 13.8,16.5 13.8,17.2 L13.8,18.2 C13.8,18.9 13.2,19.5 12.5,19.5 L11.5,19.5 C10.8,19.5 10.2,18.9 10.2,18.2 Z" />
+        android:pathData="M22.25,12.00 C22.25,12.67 21.73,13.31 21.12,13.81 C20.51,14.31 19.92,14.69 19.71,15.20 C19.51,15.70 19.66,16.38 19.73,17.17 C19.81,17.95 19.72,18.77 19.25,19.25 C18.77,19.72 17.95,19.81 17.17,19.73 C16.38,19.66 15.70,19.51 15.20,19.71 C14.69,19.92 14.31,20.51 13.81,21.12 C13.31,21.73 12.67,22.25 12.00,22.25 C11.33,22.25 10.69,21.73 10.19,21.12 C9.69,20.51 9.31,19.92 8.80,19.71 C8.30,19.51 7.62,19.66 6.83,19.73 C6.05,19.81 5.23,19.72 4.75,19.25 C4.28,18.77 4.19,17.95 4.27,17.17 C4.34,16.38 4.49,15.70 4.29,15.20 C4.08,14.69 3.49,14.31 2.88,13.81 C2.27,13.31 1.75,12.67 1.75,12.00 C1.75,11.33 2.27,10.69 2.88,10.19 C3.49,9.69 4.08,9.31 4.29,8.80 C4.49,8.30 4.34,7.62 4.27,6.83 C4.19,6.05 4.28,5.23 4.75,4.75 C5.23,4.28 6.05,4.19 6.83,4.27 C7.62,4.34 8.30,4.49 8.80,4.29 C9.31,4.08 9.69,3.49 10.19,2.88 C10.69,2.27 11.33,1.75 12.00,1.75 C12.67,1.75 13.31,2.27 13.81,2.88 C14.31,3.49 14.69,4.08 15.20,4.29 C15.70,4.49 16.38,4.34 17.17,4.27 C17.95,4.19 18.77,4.28 19.25,4.75 C19.72,5.23 19.81,6.05 19.73,6.83 C19.66,7.62 19.51,8.30 19.71,8.80 C19.92,9.31 20.51,9.69 21.12,10.19 C21.73,10.69 22.25,11.33 22.25,12.00 Z M9.10,15.10 Q9.10,17.00 10.72,16.00 L15.58,13.00 Q17.20,12.00 15.58,11.00 L10.72,8.00 Q9.10,7.00 9.10,8.90 Z" />
 </vector>
 `;
 
@@ -988,25 +1010,36 @@ dependencies {
     android:viewportWidth="108"
     android:viewportHeight="108">
     <path
-        android:fillColor="#0E1422"
+        android:fillColor="${iconBgColor}"
         android:pathData="M24,0 L84,0 C97.3,0 108,10.7 108,24 L108,84 C108,97.3 97.3,108 84,108 L24,108 C10.7,108 0,97.3 0,84 L0,24 C0,10.7 10.7,0 24,0 Z" />
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="7.5"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M34,74 L34,35 L54,56" />
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="${palette.dark.primary}"
-        android:strokeWidth="7.5"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M54,56 L74,35 L74,74" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M48,69.5 C48,67.6 49.6,66 51.5,66 L56.5,66 C58.4,66 60,67.6 60,69.5 L60,71.5 C60,73.4 58.4,75 56.5,75 L51.5,75 C49.6,75 48,73.4 48,71.5 Z" />
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="1.18"
+        android:scaleY="1.18">
+        <path
+            android:fillColor="${iconBadgeColor}"
+            android:pathData="${cookiePathCw}" />
+        <group>
+            <clip-path android:pathData="${playPathCw}" />
+            <path
+                android:fillColor="${iconPlayBackColor}"
+                android:pathData="${playPathCw}" />
+            <path
+                android:fillColor="${iconPlayMidColor}"
+                android:pathData="M43,53 C53,53 60,57 62,67 L43,72 Z" />
+            <path
+                android:fillColor="${iconPlayMidColor}"
+                android:fillAlpha="0.55"
+                android:pathData="${playBackFoldPath}" />
+            <path
+                android:fillColor="#FFFFFFFF"
+                android:pathData="${playFrontFoldPath}" />
+        </group>
+        <path
+            android:fillColor="${iconPlayDotColor}"
+            android:pathData="${dotPathCw}" />
+    </group>
 </vector>
 `;
 
