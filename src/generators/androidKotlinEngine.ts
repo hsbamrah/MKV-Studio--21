@@ -4293,6 +4293,18 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun setTrackOrder(orderedIds: List<Int>) {
+        if (orderedIds.isEmpty()) return
+        _uiState.update { state ->
+            val byId = state.tracks.associateBy { it.id }
+            val reordered = orderedIds.mapNotNull { byId[it] }
+            val remaining = state.tracks.filterNot { it.id in orderedIds }
+            val combined = reordered + remaining
+            if (combined.size != state.tracks.size) return@update state
+            state.copy(tracks = combined)
+        }
+    }
+
     fun bulkSetTrackSelection(filterType: String?, selected: Boolean) {
         _uiState.update { state ->
             state.copy(

@@ -878,6 +878,7 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -886,9 +887,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -2031,18 +2034,39 @@ fun StudioAccordionCard(
  */
 @Composable
 fun rememberIsAtEndOfList(listState: LazyListState): Boolean {
-    return remember(listState) {
+    var isExpanded by remember(listState) { mutableStateOf(false) }
+    val nearBottom by remember(listState) {
         derivedStateOf {
-            val total = listState.layoutInfo.totalItemsCount
-            total > 0 && !listState.canScrollForward
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            if (total == 0) {
+                Pair(false, true)
+            } else if (!listState.canScrollForward) {
+                Pair(true, false)
+            } else {
+                val last = info.visibleItemsInfo.lastOrNull()
+                val distPx = if (last != null && last.index == total - 1) {
+                    (last.offset + last.size) - info.viewportEndOffset
+                } else {
+                    Int.MAX_VALUE
+                }
+                Pair(distPx <= 24, distPx > 120)
+            }
         }
-    }.value
+    }
+    LaunchedEffect(nearBottom) {
+        when {
+            nearBottom.first && !isExpanded -> isExpanded = true
+            nearBottom.second && isExpanded -> isExpanded = false
+        }
+    }
+    return isExpanded
 }
 
 /**
- * Material 3 Expressive 1.5 Floating Action Dock hovering cleanly above the Detached Floating Pill Nav Bar.
- * Shows JUST the floating pill action button while scrolling, and smoothly expands to the full-width
- * summary dock when reaching the end of the page.
+ * Material 3 Expressive Floating Action Dock hovering cleanly above the Detached Floating Pill Nav Bar.
+ * Uses a single persistent pill shell so the CTA button stays locked at one exact baseline while the
+ * summary label smoothly glides out horizontally with zero shape/height/shadow pop.
  */
 @Composable
 fun StickyActionBar(
@@ -2062,17 +2086,46 @@ fun StickyActionBar(
     val ctaInteraction = remember { MutableInteractionSource() }
     val ctaPressed by ctaInteraction.collectIsPressedAsState()
     val ctaCorner by animateDpAsState(
-        targetValue = if (ctaPressed && enabled) 12.dp else 24.dp,
+        targetValue = if (ctaPressed && enabled) 14.dp else 24.dp,
         animationSpec = ExpressiveMotion.fastSpatial(),
         label = "CtaMorphCorner"
     )
     val ctaScale by animateFloatAsState(
-        targetValue = if (ctaPressed && enabled) 0.95f else 1f,
+        targetValue = if (ctaPressed && enabled) 0.96f else 1f,
         animationSpec = ExpressiveMotion.fastSpatial(),
         label = "CtaMorphScale"
     )
-    val ctaShape = RoundedCornerShape(ctaCorner)
     val showFullDock = expanded || isError
+    val dockStartPad by animateDpAsState(
+        targetValue = if (showFullDock) 16.dp else 5.dp,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "DockStartPad"
+    )
+    val dockBg by animateColorAsState(
+        targetValue = if (showFullDock) cs.surfaceContainerHighest.copy(alpha = 0.97f) else cs.surfaceContainerHighest.copy(alpha = 0f),
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "DockBg"
+    )
+    val dockBorder by animateColorAsState(
+        targetValue = when {
+            !showFullDock -> Color.Transparent
+            isError -> cs.error.copy(alpha = 0.45f)
+            else -> cardHairlineColor()
+        },
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "DockBorder"
+    )
+    val dockShadow by animateDpAsState(
+        targetValue = if (showFullDock) 3.dp else 0.dp,
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "DockShadow"
+    )
+    val ctaShadow by animateDpAsState(
+        targetValue = if (showFullDock) 0.dp else 3.dp,
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "CtaShadow"
+    )
+    val ctaShape = RoundedCornerShape(ctaCorner)
 
     Box(
         modifier = modifier
@@ -2082,32 +2135,34 @@ fun StickyActionBar(
     ) {
         Row(
             modifier = Modifier
-                .animateContentSize(animationSpec = tween(durationMillis = 160))
-                .then(
-                    if (showFullDock) {
-                        Modifier
-                            .fillMaxWidth()
-                            .shadow(elevation = 2.dp, shape = CardShape24)
-                            .clip(CardShape24)
-                            .background(cs.surfaceContainerHighest)
-                            .border(
-                                1.dp,
-                                if (isError) cs.error.copy(alpha = 0.45f) else cardHairlineColor(),
-                                CardShape24
-                            )
-                            .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
-                    } else {
-                        Modifier
-                    }
-                ),
+                .shadow(elevation = dockShadow, shape = CircleShape)
+                .clip(CircleShape)
+                .background(dockBg)
+                .border(1.dp, dockBorder, CircleShape)
+                .animateContentSize(animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing))
+                .padding(start = dockStartPad, end = 5.dp, top = 5.dp, bottom = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (showFullDock) 10.dp else 0.dp, Alignment.End)
+            horizontalArrangement = Arrangement.End
         ) {
-            if (showFullDock) {
-                Column(modifier = Modifier.weight(1f)) {
+            AnimatedVisibility(
+                visible = showFullDock,
+                modifier = Modifier.weight(1f, fill = false),
+                enter = fadeIn(animationSpec = tween(durationMillis = 180, delayMillis = 40)) +
+                    expandHorizontally(
+                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                        expandFrom = Alignment.End
+                    ),
+                exit = fadeOut(animationSpec = tween(durationMillis = 110)) +
+                    shrinkHorizontally(
+                        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                        shrinkTowards = Alignment.End
+                    )
+            ) {
+                Column(modifier = Modifier.padding(end = 12.dp)) {
                     Text(
                         text = summaryTitle,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
                         color = if (isError) cs.error else cs.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -2116,7 +2171,7 @@ fun StickyActionBar(
                         text = summarySubtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = if (isError) cs.error.copy(alpha = 0.85f) else cs.onSurfaceVariant,
-                        maxLines = if (isError) 2 else 1,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -2127,14 +2182,11 @@ fun StickyActionBar(
                         scaleX = ctaScale
                         scaleY = ctaScale
                     }
-                    .then(
-                        if (!showFullDock) Modifier.shadow(elevation = 3.dp, shape = ctaShape)
-                        else Modifier
-                    )
+                    .shadow(elevation = ctaShadow, shape = ctaShape)
                     .clip(ctaShape)
                     .background(
                         when {
-                            !enabled -> cs.surfaceContainer
+                            !enabled -> cs.surfaceContainerHigh
                             isError -> cs.errorContainer
                             else -> cs.primary
                         }
@@ -2155,7 +2207,7 @@ fun StickyActionBar(
                     imageVector = buttonIcon,
                     contentDescription = null,
                     tint = when {
-                        !enabled -> cs.onSurfaceVariant.copy(alpha = 0.5f)
+                        !enabled -> cs.onSurfaceVariant.copy(alpha = 0.55f)
                         isError -> cs.onErrorContainer
                         else -> cs.onPrimary
                     },
@@ -2166,7 +2218,7 @@ fun StickyActionBar(
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = when {
-                        !enabled -> cs.onSurfaceVariant.copy(alpha = 0.5f)
+                        !enabled -> cs.onSurfaceVariant.copy(alpha = 0.55f)
                         isError -> cs.onErrorContainer
                         else -> cs.onPrimary
                     },
@@ -4075,6 +4127,7 @@ fun MkvStudioRoot(
                                     onRemoveTrack = vm::removeTrackById,
                                     onMoveTrack = vm::moveTrackById,
                                     onReorderTrack = vm::reorderTrackById,
+                                    onSetTrackOrder = vm::setTrackOrder,
                                     onBulkSelectTracks = vm::bulkSetTrackSelection,
                                     onKeepDefaultTracks = vm::keepDefaultTracksOnly,
                                     onMeasureTrackSize = vm::calculateTrackSize,
@@ -4938,12 +4991,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -4973,7 +5028,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.delay
 import ${pkg}.data.model.EditableTrack
 import ${pkg}.data.model.RecentFileEntry
 import ${pkg}.data.model.SplitConfig
@@ -5018,6 +5076,7 @@ fun MultiplexerScreen(
     onRemoveTrack: (Int) -> Unit,
     onMoveTrack: (Int, Int) -> Unit,
     onReorderTrack: (Int, Int) -> Unit,
+    onSetTrackOrder: (List<Int>) -> Unit = {},
     onBulkSelectTracks: (String?, Boolean) -> Unit,
     onKeepDefaultTracks: (String?) -> Unit,
     onMeasureTrackSize: (Int) -> Unit,
@@ -5050,6 +5109,7 @@ fun MultiplexerScreen(
     }
 
     var editingTrackId by remember(state.activeFilePath) { mutableStateOf<Int?>(null) }
+    var showReorderPage by remember(state.activeFilePath) { mutableStateOf(false) }
     var trackFilter by remember(state.activeFilePath) { mutableStateOf<String?>(null) }
     var titleDrawerOpen by remember { mutableStateOf(false) }
     var appendExpanded by remember { mutableStateOf(false) }
@@ -5143,7 +5203,7 @@ fun MultiplexerScreen(
                 start = 14.dp,
                 end = 14.dp,
                 top = 8.dp,
-                bottom = bottomNavInset + 18.dp
+                bottom = bottomNavInset + 92.dp
             ),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
@@ -5512,11 +5572,17 @@ fun MultiplexerScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "$selectedCount of \${state.tracks.size} selected · Tap track to edit",
+                                text = "$selectedCount of \${state.tracks.size} selected · Tap to edit",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant
+                                color = cs.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(9.dp)
+                            ) {
                                 Text(
                                     text = "All",
                                     style = MaterialTheme.typography.labelMedium,
@@ -5535,6 +5601,32 @@ fun MultiplexerScreen(
                                     color = cs.tertiary,
                                     modifier = Modifier.clickable { onKeepDefaultTracks(trackFilter) }
                                 )
+                                if (state.tracks.size > 1) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(cs.secondaryContainer)
+                                            .expressivePressClickable(pressedScale = 0.94f) {
+                                                showReorderPage = true
+                                            }
+                                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = StudioIcons.DragHandle,
+                                            contentDescription = "Reorder tracks",
+                                            tint = cs.onSecondaryContainer,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = "Reorder",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = cs.onSecondaryContainer
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -5761,11 +5853,11 @@ fun MultiplexerScreen(
                                                 val list = latestFilteredTracks
                                                 val curIdx = list.indexOfFirst { it.id == track.id }
                                                 if (curIdx < 0) return@detectDragGestures
-                                                val desiredCenterY = clampedTop + curInfo.size / 2f
-                                                if (curIdx < list.lastIndex) {
+                                                val desiredBottomY = clampedTop + curInfo.size.toFloat()
+                                                if (dragAmount.y > 0f && curIdx < list.lastIndex) {
                                                     val next = list[curIdx + 1]
                                                     val nextInfo = visibleItems.firstOrNull { it.key == "mux_track_\${next.id}" }
-                                                    if (nextInfo != null && desiredCenterY > nextInfo.offset + nextInfo.size * 0.55f) {
+                                                    if (nextInfo != null && desiredBottomY > nextInfo.offset + nextInfo.size * 0.55f) {
                                                         val firstIdx = listState.firstVisibleItemIndex
                                                         val firstOff = listState.firstVisibleItemScrollOffset
                                                         trackSwapPendingFromOffset = curInfo.offset
@@ -5775,10 +5867,10 @@ fun MultiplexerScreen(
                                                         return@detectDragGestures
                                                     }
                                                 }
-                                                if (curIdx > 0) {
+                                                if (dragAmount.y < 0f && curIdx > 0) {
                                                     val prev = list[curIdx - 1]
                                                     val prevInfo = visibleItems.firstOrNull { it.key == "mux_track_\${prev.id}" }
-                                                    if (prevInfo != null && desiredCenterY < prevInfo.offset + prevInfo.size * 0.45f) {
+                                                    if (prevInfo != null && clampedTop < prevInfo.offset + prevInfo.size * 0.45f) {
                                                         val firstIdx = listState.firstVisibleItemIndex
                                                         val firstOff = listState.firstVisibleItemScrollOffset
                                                         trackSwapPendingFromOffset = curInfo.offset
@@ -6437,102 +6529,50 @@ fun MultiplexerScreen(
                 }
             }
 
-            // 9. Inline Expressive Mux Action Card at the end of the LazyColumn (Option A — zero overlay overlap)
-            item(key = "mux_action_card") {
-                val muxBtnLabel = when {
-                    lowSpaceWarning -> "Low Storage"
-                    effectiveOverwrite -> "Mux & Overwrite"
-                    state.appendedFiles.isNotEmpty() -> "Mux & Join"
-                    else -> "Start Mux"
-                }
-                val muxSummaryTitle = if (estimatedOutputBytes > 0L) {
-                    "~\${formatBytes(estimatedOutputBytes)} · $selectedCount/\${state.tracks.size} tracks"
-                } else {
-                    "$selectedCount/\${state.tracks.size} tracks selected"
-                }
-                val muxSummarySub = when {
-                    lowSpaceWarning -> "Needs \${formatBytes(requiredBytes)} free"
-                    effectiveOverwrite -> "Replaces \${state.activeFileName}"
-                    isSplitActive -> "Split mode: \${state.splitConfig.mode.label}"
-                    else -> state.outputFileName
-                }
-                val actionEnabled = hasInputLoaded && selectedCount > 0 && !lowSpaceWarning
-                val btnBg = when {
-                    !actionEnabled && lowSpaceWarning -> cs.errorContainer
-                    !actionEnabled -> cs.surfaceContainerHighest
-                    else -> cs.primary
-                }
-                val btnFg = when {
-                    !actionEnabled && lowSpaceWarning -> cs.onErrorContainer
-                    !actionEnabled -> cs.onSurfaceVariant.copy(alpha = 0.55f)
-                    else -> cs.onPrimary
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(CardShape24)
-                        .background(cs.surfaceContainerHigh)
-                        .border(1.dp, cardHairlineColor(), CardShape24)
-                        .padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(1.dp)
-                    ) {
-                        Text(
-                            text = muxSummaryTitle,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (lowSpaceWarning) cs.error else cs.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = muxSummarySub,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(btnBg)
-                            .then(
-                                if (actionEnabled) {
-                                    Modifier.expressivePressClickable(pressedScale = 0.96f) {
-                                        onStartMux()
-                                    }
-                                } else {
-                                    Modifier
-                                }
-                            )
-                            .padding(horizontal = 18.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        Icon(
-                            imageVector = StudioIcons.Play,
-                            contentDescription = null,
-                            tint = btnFg,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = muxBtnLabel,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = btnFg,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
         }
+
+        val muxBtnLabel = when {
+            lowSpaceWarning -> "Low Storage"
+            effectiveOverwrite -> "Mux & Overwrite"
+            state.appendedFiles.isNotEmpty() -> "Mux & Join"
+            else -> "Start Mux"
+        }
+        val muxSummaryTitle = if (estimatedOutputBytes > 0L) {
+            "~\${formatBytes(estimatedOutputBytes)} · $selectedCount/\${state.tracks.size} tracks"
+        } else {
+            "$selectedCount/\${state.tracks.size} tracks selected"
+        }
+        val muxSummarySub = when {
+            lowSpaceWarning -> "Needs \${formatBytes(requiredBytes)} free"
+            effectiveOverwrite -> "Replaces \${state.activeFileName}"
+            isSplitActive -> "Split mode: \${state.splitConfig.mode.label}"
+            else -> state.outputFileName
+        }
+
+        val isAtBottom = rememberIsAtEndOfList(listState)
+        StickyActionBar(
+            summaryTitle = muxSummaryTitle,
+            summarySubtitle = muxSummarySub,
+            buttonLabel = muxBtnLabel,
+            buttonIcon = StudioIcons.Play,
+            enabled = hasInputLoaded && selectedCount > 0 && !lowSpaceWarning,
+            isError = lowSpaceWarning,
+            bottomClearance = bottomNavInset,
+            expanded = isAtBottom,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            onClick = onStartMux
+        )
+    }
+
+    if (showReorderPage && state.tracks.isNotEmpty()) {
+        ReorderTracksDialog(
+            tracks = state.tracks,
+            onDismiss = { showReorderPage = false },
+            onSaveOrder = { orderedIds ->
+                onSetTrackOrder(orderedIds)
+                showReorderPage = false
+            }
+        )
     }
 
     // Track Properties Editor Bottom Sheet with Quick ISO Language Chips
@@ -7117,6 +7157,508 @@ private fun WelcomeCanvas(
                         }
                     }
                 }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReorderTracksDialog(
+    tracks: List<EditableTrack>,
+    onDismiss: () -> Unit,
+    onSaveOrder: (List<Int>) -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val sp = LocalStreamPalette.current
+    val fireHaptic = rememberStudioHaptic()
+    val density = LocalDensity.current
+
+    val initialIds = remember(tracks) { tracks.map { it.id } }
+    var draft by remember(tracks) { mutableStateOf(tracks) }
+    val hasChanges by remember {
+        derivedStateOf { draft.map { it.id } != initialIds }
+    }
+
+    val reorderListState = rememberLazyListState()
+    var draggingId by remember { mutableStateOf<Int?>(null) }
+    var desiredTopY by remember { mutableFloatStateOf(0f) }
+    var fingerStartTopY by remember { mutableFloatStateOf(0f) }
+    var fingerDeltaY by remember { mutableFloatStateOf(0f) }
+    var draggedHeight by remember { mutableFloatStateOf(0f) }
+    var swapPendingFromOffset by remember { mutableStateOf<Int?>(null) }
+    val latestDraft by rememberUpdatedState(draft)
+    val latestFireHaptic by rememberUpdatedState(fireHaptic)
+
+    val edgeZonePx = remember(density) { with(density) { 76.dp.toPx() } }
+    val maxAutoScrollPx = remember(density) { with(density) { 18.dp.toPx() } }
+
+    fun moveDraftItem(fromIdx: Int, toIdx: Int) {
+        if (fromIdx !in draft.indices || toIdx !in draft.indices || fromIdx == toIdx) return
+        val copy = draft.toMutableList()
+        val item = copy.removeAt(fromIdx)
+        copy.add(toIdx, item)
+        draft = copy
+    }
+
+    fun trySwapActive(activeId: Int, directionY: Float) {
+        val visibleItems = reorderListState.layoutInfo.visibleItemsInfo
+        val curInfo = visibleItems.firstOrNull { it.key == "reorder_\$activeId" } ?: return
+        if (swapPendingFromOffset != null) {
+            if (curInfo.offset == swapPendingFromOffset) return
+            swapPendingFromOffset = null
+        }
+        val list = latestDraft
+        val curIdx = list.indexOfFirst { it.id == activeId }
+        if (curIdx < 0) return
+        val desiredBottomY = desiredTopY + curInfo.size.toFloat()
+        if (directionY >= 0f && curIdx < list.lastIndex) {
+            val next = list[curIdx + 1]
+            val nextInfo = visibleItems.firstOrNull { it.key == "reorder_\${next.id}" }
+            if (nextInfo != null && desiredBottomY > nextInfo.offset + nextInfo.size * 0.55f) {
+                val firstIdx = reorderListState.firstVisibleItemIndex
+                val firstOff = reorderListState.firstVisibleItemScrollOffset
+                swapPendingFromOffset = curInfo.offset
+                val copy = list.toMutableList()
+                val item = copy.removeAt(curIdx)
+                copy.add(curIdx + 1, item)
+                draft = copy
+                reorderListState.requestScrollToItem(firstIdx, firstOff)
+                latestFireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
+                return
+            }
+        }
+        if (directionY <= 0f && curIdx > 0) {
+            val prev = list[curIdx - 1]
+            val prevInfo = visibleItems.firstOrNull { it.key == "reorder_\${prev.id}" }
+            if (prevInfo != null && desiredTopY < prevInfo.offset + prevInfo.size * 0.45f) {
+                val firstIdx = reorderListState.firstVisibleItemIndex
+                val firstOff = reorderListState.firstVisibleItemScrollOffset
+                swapPendingFromOffset = curInfo.offset
+                val copy = list.toMutableList()
+                val item = copy.removeAt(curIdx)
+                copy.add(curIdx - 1, item)
+                draft = copy
+                reorderListState.requestScrollToItem(firstIdx, firstOff)
+                latestFireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
+            }
+        }
+    }
+
+    // Smooth auto-scroll while dragging near top or bottom of a long track list
+    LaunchedEffect(draggingId) {
+        val activeId = draggingId ?: return@LaunchedEffect
+        while (draggingId == activeId) {
+            val info = reorderListState.layoutInfo
+            val vpStart = info.viewportStartOffset.toFloat()
+            val vpEnd = info.viewportEndOffset.toFloat()
+            val itemCenter = desiredTopY + draggedHeight / 2f
+            val scrollDelta = when {
+                itemCenter < vpStart + edgeZonePx && reorderListState.canScrollBackward -> {
+                    val ratio = ((vpStart + edgeZonePx - itemCenter) / edgeZonePx).coerceIn(0f, 1f)
+                    -maxAutoScrollPx * ratio
+                }
+                itemCenter > vpEnd - edgeZonePx && reorderListState.canScrollForward -> {
+                    val ratio = ((itemCenter - (vpEnd - edgeZonePx)) / edgeZonePx).coerceIn(0f, 1f)
+                    maxAutoScrollPx * ratio
+                }
+                else -> 0f
+            }
+            if (scrollDelta != 0f) {
+                val consumed = reorderListState.scrollBy(scrollDelta)
+                if (consumed != 0f) {
+                    fingerStartTopY -= consumed
+                    trySwapActive(activeId, if (consumed > 0f) 1f else -1f)
+                }
+            }
+            delay(16L)
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = cs.surface
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Pinned full-screen header
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(cs.surfaceContainerLow)
+                        .statusBarsPadding()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(cs.surfaceContainerHigh)
+                                .border(1.dp, cardHairlineColor(), CircleShape)
+                                .expressivePressClickable(pressedScale = 0.90f) { onDismiss() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = StudioIcons.Close,
+                                contentDescription = "Close",
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Reorder Tracks",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = cs.onSurface,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = "\${draft.size} tracks · \${if (hasChanges) "Unsaved changes" else "Drag grip or use arrows"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (hasChanges) cs.primary else cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (hasChanges) cs.primary else cs.surfaceContainerHigh)
+                                .then(
+                                    if (hasChanges) {
+                                        Modifier.expressivePressClickable(pressedScale = 0.94f) {
+                                            fireHaptic(StudioHaptic.CONFIRM)
+                                            onSaveOrder(draft.map { it.id })
+                                        }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = StudioIcons.Check,
+                                contentDescription = null,
+                                tint = if (hasChanges) cs.onPrimary else cs.onSurfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Save",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (hasChanges) cs.onPrimary else cs.onSurfaceVariant.copy(alpha = 0.55f)
+                            )
+                        }
+                    }
+
+                    // Quick sort helpers
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(cs.secondaryContainer)
+                                .expressivePressClickable(pressedScale = 0.95f) {
+                                    val orderRank = mapOf("video" to 0, "audio" to 1, "subtitles" to 2)
+                                    draft = draft.sortedBy { orderRank[it.type] ?: 3 }
+                                    fireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = "Group: Video · Audio · Subs",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = cs.onSecondaryContainer
+                            )
+                        }
+                        if (hasChanges) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(cs.surfaceContainerHigh)
+                                    .border(1.dp, cardHairlineColor(), CircleShape)
+                                    .expressivePressClickable(pressedScale = 0.95f) {
+                                        val byId = draft.associateBy { it.id }
+                                        draft = initialIds.mapNotNull { byId[it] }
+                                        fireHaptic(StudioHaptic.TOGGLE_OFF)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = StudioIcons.Refresh,
+                                    contentDescription = "Reset order",
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "Reset",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = cs.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = cardHairlineColor(), thickness = 1.dp)
+                }
+
+                // Compact uniform-height track list for effortless reordering (10-14 rows visible at once)
+                LazyColumn(
+                    state = reorderListState,
+                    userScrollEnabled = draggingId == null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .navigationBarsPadding(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    itemsIndexed(
+                        items = draft,
+                        key = { _, track -> "reorder_\${track.id}" },
+                        contentType = { _, _ -> "reorder_row" }
+                    ) { idx, track ->
+                        val isDragging = draggingId == track.id
+                        val shape = segmentedItemShape(idx, draft.size, outer = 18.dp, inner = 5.dp)
+                        val iconTint = when (track.type) {
+                            "video" -> sp.videoFg
+                            "audio" -> sp.audioFg
+                            else -> sp.subtitleFg
+                        }
+                        val iconBg = when (track.type) {
+                            "video" -> sp.videoBg
+                            "audio" -> sp.audioBg
+                            else -> sp.subtitleBg
+                        }
+                        val iconVec = when (track.type) {
+                            "video" -> StudioIcons.Video
+                            "audio" -> StudioIcons.Audio
+                            else -> StudioIcons.Subtitles
+                        }
+                        val shortCodec = remember(track.codec) {
+                            val c = track.codec.trim()
+                            val u = c.uppercase()
+                            when {
+                                "HEVC" in u || "H.265" in u -> "HEVC"
+                                "AVC" in u || "H.264" in u -> "H.264"
+                                "SUBSTATION" in u -> "SSA"
+                                "SUBRIP" in u || u == "SRT" -> "SRT"
+                                "HDMV PGS" in u || "PGS" in u -> "PGS"
+                                "MPEG-4P2" in u -> "MPEG-4"
+                                else -> c.substringBefore('/').trim().take(10)
+                            }
+                        }
+                        val flagsText = buildString {
+                            append(shortCodec)
+                            append(" · ")
+                            append(track.language.uppercase())
+                            if (track.defaultTrack) append(" · DEFAULT")
+                            else if (track.forcedTrack) append(" · FORCED")
+                            if (track.isExternal) append(" · EXT")
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(58.dp)
+                                .zIndex(if (isDragging) 2f else 0f)
+                                .graphicsLayer {
+                                    if (isDragging) {
+                                        val curItem = reorderListState.layoutInfo.visibleItemsInfo
+                                            .firstOrNull { it.key == "reorder_\${track.id}" }
+                                        translationY = if (curItem != null) {
+                                            desiredTopY - curItem.offset.toFloat()
+                                        } else 0f
+                                        scaleX = 1.015f
+                                        scaleY = 1.015f
+                                    }
+                                }
+                                .alpha(if (track.selectedForMux) 1f else 0.58f)
+                                .clip(shape)
+                                .background(if (isDragging) cs.surfaceContainerHighest else cs.surfaceContainer)
+                                .border(
+                                    width = if (isDragging) 1.5.dp else 1.dp,
+                                    color = if (isDragging) cs.primary else cardHairlineColor(),
+                                    shape = shape
+                                )
+                                .padding(start = 8.dp, end = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(26.dp)
+                                    .height(26.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(cs.surfaceContainerHigh),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "\${idx + 1}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = StudioMonoFont,
+                                    fontWeight = FontWeight.Bold,
+                                    color = cs.onSurface
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(iconBg),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = iconVec,
+                                    contentDescription = null,
+                                    tint = iconTint,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(1.dp)
+                            ) {
+                                Text(
+                                    text = track.name.ifBlank { "\${shortCodec} #\${track.sourceTrackId}" },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = cs.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = flagsText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = StudioMonoFont,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(if (idx > 0) cs.surfaceContainerHigh else Color.Transparent)
+                                    .then(
+                                        if (idx > 0) {
+                                            Modifier.clickable {
+                                                moveDraftItem(idx, idx - 1)
+                                                fireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
+                                            }
+                                        } else Modifier
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = StudioIcons.ArrowUp,
+                                    contentDescription = "Move up",
+                                    tint = if (idx > 0) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.28f),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(if (idx < draft.lastIndex) cs.surfaceContainerHigh else Color.Transparent)
+                                    .then(
+                                        if (idx < draft.lastIndex) {
+                                            Modifier.clickable {
+                                                moveDraftItem(idx, idx + 1)
+                                                fireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
+                                            }
+                                        } else Modifier
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = StudioIcons.ArrowDown,
+                                    contentDescription = "Move down",
+                                    tint = if (idx < draft.lastIndex) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.28f),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 34.dp, height = 42.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isDragging) cs.primaryContainer else cs.surfaceContainerHigh)
+                                    .pointerInput(track.id) {
+                                        detectDragGestures(
+                                            onDragStart = {
+                                                if (latestDraft.size < 2) return@detectDragGestures
+                                                val curInfo = reorderListState.layoutInfo.visibleItemsInfo
+                                                    .firstOrNull { it.key == "reorder_\${track.id}" }
+                                                    ?: return@detectDragGestures
+                                                draggingId = track.id
+                                                fingerStartTopY = curInfo.offset.toFloat()
+                                                fingerDeltaY = 0f
+                                                draggedHeight = curInfo.size.toFloat()
+                                                desiredTopY = curInfo.offset.toFloat()
+                                                swapPendingFromOffset = null
+                                                latestFireHaptic(StudioHaptic.GESTURE_ACTIVATE)
+                                            },
+                                            onDragEnd = {
+                                                draggingId = null
+                                                desiredTopY = 0f
+                                                fingerDeltaY = 0f
+                                                swapPendingFromOffset = null
+                                            },
+                                            onDragCancel = {
+                                                draggingId = null
+                                                desiredTopY = 0f
+                                                fingerDeltaY = 0f
+                                                swapPendingFromOffset = null
+                                            },
+                                            onDrag = { change, dragAmount ->
+                                                change.consume()
+                                                if (draggingId != track.id) return@detectDragGestures
+                                                fingerDeltaY += dragAmount.y
+                                                val info = reorderListState.layoutInfo
+                                                val minTop = info.viewportStartOffset.toFloat()
+                                                val maxTop = (info.viewportEndOffset.toFloat() - draggedHeight)
+                                                    .coerceAtLeast(minTop)
+                                                desiredTopY = (fingerStartTopY + fingerDeltaY).coerceIn(minTop, maxTop)
+                                                trySwapActive(track.id, dragAmount.y)
+                                            }
+                                        )
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = StudioIcons.DragHandle,
+                                    contentDescription = "Drag to reorder",
+                                    tint = if (isDragging) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

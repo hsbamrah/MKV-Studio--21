@@ -7,6 +7,7 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -15,9 +16,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -1160,18 +1163,39 @@ fun StudioAccordionCard(
  */
 @Composable
 fun rememberIsAtEndOfList(listState: LazyListState): Boolean {
-    return remember(listState) {
+    var isExpanded by remember(listState) { mutableStateOf(false) }
+    val nearBottom by remember(listState) {
         derivedStateOf {
-            val total = listState.layoutInfo.totalItemsCount
-            total > 0 && !listState.canScrollForward
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            if (total == 0) {
+                Pair(false, true)
+            } else if (!listState.canScrollForward) {
+                Pair(true, false)
+            } else {
+                val last = info.visibleItemsInfo.lastOrNull()
+                val distPx = if (last != null && last.index == total - 1) {
+                    (last.offset + last.size) - info.viewportEndOffset
+                } else {
+                    Int.MAX_VALUE
+                }
+                Pair(distPx <= 24, distPx > 120)
+            }
         }
-    }.value
+    }
+    LaunchedEffect(nearBottom) {
+        when {
+            nearBottom.first && !isExpanded -> isExpanded = true
+            nearBottom.second && isExpanded -> isExpanded = false
+        }
+    }
+    return isExpanded
 }
 
 /**
- * Material 3 Expressive 1.5 Floating Action Dock hovering cleanly above the Detached Floating Pill Nav Bar.
- * Shows JUST the floating pill action button while scrolling, and smoothly expands to the full-width
- * summary dock when reaching the end of the page.
+ * Material 3 Expressive Floating Action Dock hovering cleanly above the Detached Floating Pill Nav Bar.
+ * Uses a single persistent pill shell so the CTA button stays locked at one exact baseline while the
+ * summary label smoothly glides out horizontally with zero shape/height/shadow pop.
  */
 @Composable
 fun StickyActionBar(
@@ -1191,17 +1215,46 @@ fun StickyActionBar(
     val ctaInteraction = remember { MutableInteractionSource() }
     val ctaPressed by ctaInteraction.collectIsPressedAsState()
     val ctaCorner by animateDpAsState(
-        targetValue = if (ctaPressed && enabled) 12.dp else 24.dp,
+        targetValue = if (ctaPressed && enabled) 14.dp else 24.dp,
         animationSpec = ExpressiveMotion.fastSpatial(),
         label = "CtaMorphCorner"
     )
     val ctaScale by animateFloatAsState(
-        targetValue = if (ctaPressed && enabled) 0.95f else 1f,
+        targetValue = if (ctaPressed && enabled) 0.96f else 1f,
         animationSpec = ExpressiveMotion.fastSpatial(),
         label = "CtaMorphScale"
     )
-    val ctaShape = RoundedCornerShape(ctaCorner)
     val showFullDock = expanded || isError
+    val dockStartPad by animateDpAsState(
+        targetValue = if (showFullDock) 16.dp else 5.dp,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "DockStartPad"
+    )
+    val dockBg by animateColorAsState(
+        targetValue = if (showFullDock) cs.surfaceContainerHighest.copy(alpha = 0.97f) else cs.surfaceContainerHighest.copy(alpha = 0f),
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "DockBg"
+    )
+    val dockBorder by animateColorAsState(
+        targetValue = when {
+            !showFullDock -> Color.Transparent
+            isError -> cs.error.copy(alpha = 0.45f)
+            else -> cardHairlineColor()
+        },
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "DockBorder"
+    )
+    val dockShadow by animateDpAsState(
+        targetValue = if (showFullDock) 3.dp else 0.dp,
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "DockShadow"
+    )
+    val ctaShadow by animateDpAsState(
+        targetValue = if (showFullDock) 0.dp else 3.dp,
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "CtaShadow"
+    )
+    val ctaShape = RoundedCornerShape(ctaCorner)
 
     Box(
         modifier = modifier
@@ -1211,32 +1264,34 @@ fun StickyActionBar(
     ) {
         Row(
             modifier = Modifier
-                .animateContentSize(animationSpec = tween(durationMillis = 160))
-                .then(
-                    if (showFullDock) {
-                        Modifier
-                            .fillMaxWidth()
-                            .shadow(elevation = 2.dp, shape = CardShape24)
-                            .clip(CardShape24)
-                            .background(cs.surfaceContainerHighest)
-                            .border(
-                                1.dp,
-                                if (isError) cs.error.copy(alpha = 0.45f) else cardHairlineColor(),
-                                CardShape24
-                            )
-                            .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
-                    } else {
-                        Modifier
-                    }
-                ),
+                .shadow(elevation = dockShadow, shape = CircleShape)
+                .clip(CircleShape)
+                .background(dockBg)
+                .border(1.dp, dockBorder, CircleShape)
+                .animateContentSize(animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing))
+                .padding(start = dockStartPad, end = 5.dp, top = 5.dp, bottom = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (showFullDock) 10.dp else 0.dp, Alignment.End)
+            horizontalArrangement = Arrangement.End
         ) {
-            if (showFullDock) {
-                Column(modifier = Modifier.weight(1f)) {
+            AnimatedVisibility(
+                visible = showFullDock,
+                modifier = Modifier.weight(1f, fill = false),
+                enter = fadeIn(animationSpec = tween(durationMillis = 180, delayMillis = 40)) +
+                    expandHorizontally(
+                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                        expandFrom = Alignment.End
+                    ),
+                exit = fadeOut(animationSpec = tween(durationMillis = 110)) +
+                    shrinkHorizontally(
+                        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                        shrinkTowards = Alignment.End
+                    )
+            ) {
+                Column(modifier = Modifier.padding(end = 12.dp)) {
                     Text(
                         text = summaryTitle,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
                         color = if (isError) cs.error else cs.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1245,7 +1300,7 @@ fun StickyActionBar(
                         text = summarySubtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = if (isError) cs.error.copy(alpha = 0.85f) else cs.onSurfaceVariant,
-                        maxLines = if (isError) 2 else 1,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -1256,14 +1311,11 @@ fun StickyActionBar(
                         scaleX = ctaScale
                         scaleY = ctaScale
                     }
-                    .then(
-                        if (!showFullDock) Modifier.shadow(elevation = 3.dp, shape = ctaShape)
-                        else Modifier
-                    )
+                    .shadow(elevation = ctaShadow, shape = ctaShape)
                     .clip(ctaShape)
                     .background(
                         when {
-                            !enabled -> cs.surfaceContainer
+                            !enabled -> cs.surfaceContainerHigh
                             isError -> cs.errorContainer
                             else -> cs.primary
                         }
@@ -1284,7 +1336,7 @@ fun StickyActionBar(
                     imageVector = buttonIcon,
                     contentDescription = null,
                     tint = when {
-                        !enabled -> cs.onSurfaceVariant.copy(alpha = 0.5f)
+                        !enabled -> cs.onSurfaceVariant.copy(alpha = 0.55f)
                         isError -> cs.onErrorContainer
                         else -> cs.onPrimary
                     },
@@ -1295,7 +1347,7 @@ fun StickyActionBar(
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = when {
-                        !enabled -> cs.onSurfaceVariant.copy(alpha = 0.5f)
+                        !enabled -> cs.onSurfaceVariant.copy(alpha = 0.55f)
                         isError -> cs.onErrorContainer
                         else -> cs.onPrimary
                     },

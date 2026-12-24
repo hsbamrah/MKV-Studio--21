@@ -1056,6 +1056,7 @@ fun MkvStudioRoot(
                                     onRemoveTrack = vm::removeTrackById,
                                     onMoveTrack = vm::moveTrackById,
                                     onReorderTrack = vm::reorderTrackById,
+                                    onSetTrackOrder = vm::setTrackOrder,
                                     onBulkSelectTracks = vm::bulkSetTrackSelection,
                                     onKeepDefaultTracks = vm::keepDefaultTracksOnly,
                                     onMeasureTrackSize = vm::calculateTrackSize,
