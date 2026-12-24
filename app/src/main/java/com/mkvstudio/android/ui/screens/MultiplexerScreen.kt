@@ -1576,7 +1576,6 @@ fun MultiplexerScreen(
             else -> state.outputFileName
         }
 
-        val isAtBottom = rememberIsAtEndOfList(listState)
         StickyActionBar(
             summaryTitle = muxSummaryTitle,
             summarySubtitle = muxSummarySub,
@@ -1585,7 +1584,6 @@ fun MultiplexerScreen(
             enabled = hasInputLoaded && selectedCount > 0 && !lowSpaceWarning,
             isError = lowSpaceWarning,
             bottomClearance = bottomNavInset,
-            expanded = isAtBottom,
             modifier = Modifier.align(Alignment.BottomCenter),
             onClick = onStartMux
         )

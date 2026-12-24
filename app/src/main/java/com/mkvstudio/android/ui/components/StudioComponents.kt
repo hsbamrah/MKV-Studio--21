@@ -83,6 +83,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -90,6 +91,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mkvstudio.android.R
 import com.mkvstudio.android.ui.theme.ExpressiveMotion
 import com.mkvstudio.android.ui.theme.LocalHapticsEnabled
 import com.mkvstudio.android.ui.theme.LocalStreamPalette
@@ -323,61 +325,35 @@ fun formatElapsedMs(ms: Long): String {
 fun cardHairlineColor(): Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.36f)
 
 /**
- * Minimal architectural M-Stream logo mark matching the adaptive launcher icon (drawWithCache for zero per-frame allocations).
+ * Renders the exact Option 2 Scalloped Cookie Play adaptive launcher icon everywhere in the app.
  */
 @Composable
 fun StudioLogoMark(
     size: Dp = 30.dp,
     modifier: Modifier = Modifier
 ) {
-    val accent = MaterialTheme.colorScheme.primary
+    val badgeShape = RoundedCornerShape(size * 0.28f)
     Box(
         modifier = modifier
             .size(size)
-            .drawWithCache {
-                val w = this.size.width
-                val h = this.size.height
-                val radius = CornerRadius(w * (8.5f / 32f), w * (8.5f / 32f))
-                val bgBrush = Brush.linearGradient(
-                    colors = listOf(Color(0xFF151C2B), Color(0xFF090D16)),
-                    start = Offset.Zero,
-                    end = Offset(w, h)
-                )
-                val borderStroke = Stroke(width = w * (1f / 32f))
-                val mStroke = Stroke(
-                    width = w * (3.1f / 32f),
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round
-                )
-                val mPath = Path().apply {
-                    moveTo(w * (8.5f / 32f), h * (21.5f / 32f))
-                    lineTo(w * (8.5f / 32f), h * (9.2f / 32f))
-                    lineTo(w * (16f / 32f), h * (16.2f / 32f))
-                    lineTo(w * (23.5f / 32f), h * (9.2f / 32f))
-                    lineTo(w * (23.5f / 32f), h * (21.5f / 32f))
-                }
-                val barY = h * (25.2f / 32f)
-                val barStart = Offset(w * (10f / 32f), barY)
-                val barEnd = Offset(w * (22f / 32f), barY)
-                val barWidth = w * (2.4f / 32f)
-                onDrawBehind {
-                    drawRoundRect(brush = bgBrush, cornerRadius = radius)
-                    drawRoundRect(
-                        color = Color.White.copy(alpha = 0.14f),
-                        cornerRadius = radius,
-                        style = borderStroke
-                    )
-                    drawPath(path = mPath, color = Color(0xFFF8FAFC), style = mStroke)
-                    drawLine(
-                        color = accent,
-                        start = barStart,
-                        end = barEnd,
-                        strokeWidth = barWidth,
-                        cap = StrokeCap.Round
-                    )
-                }
-            }
-    )
+            .clip(badgeShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.ic_launcher_background),
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop
+        )
+        Image(
+            painter = painterResource(id = R.drawable.ic_launcher_foreground),
+            contentDescription = null,
+            modifier = Modifier
+                .fillMaxSize()
+                .scale(1.42f),
+            contentScale = ContentScale.Fit
+        )
+    }
 }
 
 /**
@@ -1193,9 +1169,8 @@ fun rememberIsAtEndOfList(listState: LazyListState): Boolean {
 }
 
 /**
- * Material 3 Expressive Floating Action Dock hovering cleanly above the Detached Floating Pill Nav Bar.
- * Uses a single persistent pill shell so the CTA button stays locked at one exact baseline while the
- * summary label smoothly glides out horizontally with zero shape/height/shadow pop.
+ * Fixed Material 3 Expressive floating action button hovering cleanly above the nav bar.
+ * Never expands or shifts on scroll so it stays predictable and lightweight on every screen.
  */
 @Composable
 fun StickyActionBar(
@@ -1208,7 +1183,7 @@ fun StickyActionBar(
     modifier: Modifier = Modifier,
     isError: Boolean = false,
     bottomClearance: Dp = 0.dp,
-    expanded: Boolean = true
+    @Suppress("UNUSED_PARAMETER") expanded: Boolean = false
 ) {
     val cs = MaterialTheme.colorScheme
     val fireHaptic = rememberStudioHaptic()
@@ -1224,133 +1199,110 @@ fun StickyActionBar(
         animationSpec = ExpressiveMotion.fastSpatial(),
         label = "CtaMorphScale"
     )
-    val showFullDock = expanded || isError
-    val dockStartPad by animateDpAsState(
-        targetValue = if (showFullDock) 16.dp else 5.dp,
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-        label = "DockStartPad"
-    )
-    val dockBg by animateColorAsState(
-        targetValue = if (showFullDock) cs.surfaceContainerHighest.copy(alpha = 0.97f) else cs.surfaceContainerHighest.copy(alpha = 0f),
-        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-        label = "DockBg"
-    )
-    val dockBorder by animateColorAsState(
-        targetValue = when {
-            !showFullDock -> Color.Transparent
-            isError -> cs.error.copy(alpha = 0.45f)
-            else -> cardHairlineColor()
-        },
-        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-        label = "DockBorder"
-    )
-    val dockShadow by animateDpAsState(
-        targetValue = if (showFullDock) 3.dp else 0.dp,
-        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-        label = "DockShadow"
-    )
-    val ctaShadow by animateDpAsState(
-        targetValue = if (showFullDock) 0.dp else 3.dp,
-        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-        label = "CtaShadow"
-    )
     val ctaShape = RoundedCornerShape(ctaCorner)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 12.dp, end = 12.dp, bottom = bottomClearance + 4.dp),
+            .padding(start = 12.dp, end = 12.dp, bottom = bottomClearance + 9.dp),
         contentAlignment = Alignment.CenterEnd
     ) {
-        Row(
-            modifier = Modifier
-                .shadow(elevation = dockShadow, shape = CircleShape)
-                .clip(CircleShape)
-                .background(dockBg)
-                .border(1.dp, dockBorder, CircleShape)
-                .animateContentSize(animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing))
-                .padding(start = dockStartPad, end = 5.dp, top = 5.dp, bottom = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.End
-        ) {
-            AnimatedVisibility(
-                visible = showFullDock,
-                modifier = Modifier.weight(1f, fill = false),
-                enter = fadeIn(animationSpec = tween(durationMillis = 180, delayMillis = 40)) +
-                    expandHorizontally(
-                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                        expandFrom = Alignment.End
-                    ),
-                exit = fadeOut(animationSpec = tween(durationMillis = 110)) +
-                    shrinkHorizontally(
-                        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                        shrinkTowards = Alignment.End
-                    )
+        if (isError) {
+            Row(
+                modifier = Modifier
+                    .shadow(elevation = 3.dp, shape = CircleShape)
+                    .clip(CircleShape)
+                    .background(cs.surfaceContainerHighest.copy(alpha = 0.97f))
+                    .border(1.dp, cs.error.copy(alpha = 0.45f), CircleShape)
+                    .padding(start = 16.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(modifier = Modifier.padding(end = 12.dp)) {
+                Column(modifier = Modifier.weight(1f, fill = false)) {
                     Text(
                         text = summaryTitle,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = if (isError) cs.error else cs.onSurface,
+                        color = cs.error,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = summarySubtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (isError) cs.error.copy(alpha = 0.85f) else cs.onSurfaceVariant,
+                        color = cs.error.copy(alpha = 0.85f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                Row(
+                    modifier = Modifier
+                        .graphicsLayer {
+                            scaleX = ctaScale
+                            scaleY = ctaScale
+                        }
+                        .clip(ctaShape)
+                        .background(if (!enabled) cs.surfaceContainerHigh else cs.errorContainer)
+                        .clickable(
+                            interactionSource = ctaInteraction,
+                            indication = LocalIndication.current,
+                            enabled = enabled
+                        ) {
+                            fireHaptic(StudioHaptic.REJECT)
+                            onClick()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = buttonIcon,
+                        contentDescription = null,
+                        tint = if (!enabled) cs.onSurfaceVariant.copy(alpha = 0.55f) else cs.onErrorContainer,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = buttonLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (!enabled) cs.onSurfaceVariant.copy(alpha = 0.55f) else cs.onErrorContainer,
+                        maxLines = 1
+                    )
+                }
             }
+        } else {
             Row(
                 modifier = Modifier
                     .graphicsLayer {
                         scaleX = ctaScale
                         scaleY = ctaScale
                     }
-                    .shadow(elevation = ctaShadow, shape = ctaShape)
+                    .shadow(elevation = 3.dp, shape = ctaShape)
                     .clip(ctaShape)
-                    .background(
-                        when {
-                            !enabled -> cs.surfaceContainerHigh
-                            isError -> cs.errorContainer
-                            else -> cs.primary
-                        }
-                    )
+                    .background(if (!enabled) cs.surfaceContainerHigh else cs.primary)
                     .clickable(
                         interactionSource = ctaInteraction,
                         indication = LocalIndication.current,
                         enabled = enabled
                     ) {
-                        fireHaptic(if (isError) StudioHaptic.REJECT else StudioHaptic.CONFIRM)
+                        fireHaptic(StudioHaptic.CONFIRM)
                         onClick()
                     }
-                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 Icon(
                     imageVector = buttonIcon,
                     contentDescription = null,
-                    tint = when {
-                        !enabled -> cs.onSurfaceVariant.copy(alpha = 0.55f)
-                        isError -> cs.onErrorContainer
-                        else -> cs.onPrimary
-                    },
+                    tint = if (!enabled) cs.onSurfaceVariant.copy(alpha = 0.55f) else cs.onPrimary,
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
                     text = buttonLabel,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
-                    color = when {
-                        !enabled -> cs.onSurfaceVariant.copy(alpha = 0.55f)
-                        isError -> cs.onErrorContainer
-                        else -> cs.onPrimary
-                    },
+                    color = if (!enabled) cs.onSurfaceVariant.copy(alpha = 0.55f) else cs.onPrimary,
                     maxLines = 1
                 )
             }

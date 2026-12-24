@@ -1173,7 +1173,6 @@ fun HeaderEditorScreen(
             }
         }
 
-        val isAtBottom = rememberIsAtEndOfList(listState)
         StickyActionBar(
             summaryTitle = if (totalEdits > 0) "$totalEdits pending change${if (totalEdits == 1) "" else "s"}" else "No unsaved changes",
             summarySubtitle = when {
@@ -1196,7 +1195,6 @@ fun HeaderEditorScreen(
             buttonIcon = StudioIcons.Zap,
             enabled = state.isMatroskaContainer,
             bottomClearance = bottomNavInset,
-            expanded = isAtBottom,
             modifier = Modifier.align(Alignment.BottomCenter),
             onClick = onApplyInPlace
         )

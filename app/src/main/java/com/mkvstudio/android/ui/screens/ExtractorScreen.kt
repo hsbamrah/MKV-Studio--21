@@ -333,7 +333,6 @@ fun ExtractorScreen(
             }
         }
 
-        val isAtBottom = rememberIsAtEndOfList(listState)
         StickyActionBar(
             summaryTitle = "$totalSelected asset${if (totalSelected == 1) "" else "s"} selected",
             summarySubtitle = if (state.isMatroskaContainer) "Demux with mkvextract" else "Requires Matroska container",
@@ -341,7 +340,6 @@ fun ExtractorScreen(
             buttonIcon = StudioIcons.Download,
             enabled = state.isMatroskaContainer && totalSelected > 0,
             bottomClearance = bottomNavInset,
-            expanded = isAtBottom,
             modifier = Modifier.align(Alignment.BottomCenter),
             onClick = {
                 onExtract(
