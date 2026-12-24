@@ -671,7 +671,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                     cType.contains("WebM", ignoreCase = true)
 
                 val durSec = ((info.container.properties.duration ?: 0.0) / 1_000_000_000.0).toLong()
-                val tracks = info.tracks.mapIndexed { idx, t ->
+                val rawTracks = info.tracks.mapIndexed { idx, t ->
                     val normalizedType = MkvCommandBuilder.normalizeTrackType(
                         probedType = t.type,
                         codec = t.codec,
@@ -711,6 +711,13 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                         isSizeEstimated = isEst
                     )
                 }
+
+                val attachmentBytesTotal = info.attachments.sumOf { it.size.coerceAtLeast(0L) }
+                val (tracks, hadImplausibleTagSizes) = sanitizeTrackSizesAgainstFile(
+                    tracks = rawTracks,
+                    fileSizeBytes = staged.sizeBytes,
+                    attachmentsBytes = attachmentBytesTotal
+                )
 
                 val attachments = info.attachments.map { a ->
                     EditableAttachment(
@@ -797,9 +804,9 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                     _uiState.update { it.copy(availableStorageBytes = avail, cacheUsageBytes = cacheBytes) }
                 }
 
-                // Auto-measure exact stream sizes only when instant (MP4 stsz or files <= 150 MB);
-                // large multi-GB MKVs avoid saturating CPU/IO for minutes on open (tap any track's Size chip to scan on demand).
-                val canAutoScanSizes = !isMkv || staged.sizeBytes <= 150L * 1024L * 1024L
+                // Auto-measure exact stream sizes when instant (MP4 stsz), file <= 256 MB,
+                // or header tags contained implausible sizes (e.g. stale BPS/NUMBER_OF_BYTES from a re-encode).
+                val canAutoScanSizes = !isMkv || hadImplausibleTagSizes || staged.sizeBytes <= 256L * 1024L * 1024L
                 if (canAutoScanSizes && tracks.any { it.sizeBytes == null || it.isSizeEstimated }) {
                     calculateTrackSizesForSource(
                         sourcePath = staged.file.absolutePath,
@@ -1320,6 +1327,42 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private fun sanitizeTrackSizesAgainstFile(
+        tracks: List<EditableTrack>,
+        fileSizeBytes: Long,
+        attachmentsBytes: Long = 0L
+    ): Pair<List<EditableTrack>, Boolean> {
+        if (fileSizeBytes <= 0L || tracks.isEmpty()) return tracks to false
+        val maxPlausible = (fileSizeBytes - attachmentsBytes.coerceAtLeast(0L))
+            .coerceAtLeast(fileSizeBytes / 2L)
+            .coerceAtLeast(1L) * 105L / 100L
+        val totalKnown = tracks.sumOf { (it.sizeBytes ?: 0L).coerceAtLeast(0L) }
+        val anyTooBig = tracks.any { (it.sizeBytes ?: 0L) > maxPlausible }
+        if (!anyTooBig && totalKnown <= maxPlausible) return tracks to false
+
+        var sanitized = tracks.map { t ->
+            val sz = t.sizeBytes ?: 0L
+            when {
+                sz > maxPlausible -> t.copy(sizeBytes = null, isSizeEstimated = false)
+                sz > 0L && totalKnown > maxPlausible -> t.copy(isSizeEstimated = true)
+                else -> t
+            }
+        }
+        // If only 1 track was cleared and the remaining known sizes fit inside the file, show a sane residual estimate immediately
+        val unknown = sanitized.filter { it.sizeBytes == null || it.sizeBytes <= 0L }
+        if (unknown.size == 1) {
+            val knownSum = sanitized.sumOf { (it.sizeBytes ?: 0L).coerceAtLeast(0L) }
+            val remainder = fileSizeBytes - knownSum - attachmentsBytes.coerceAtLeast(0L)
+            if (remainder > 0L) {
+                val missingId = unknown.first().id
+                sanitized = sanitized.map { t ->
+                    if (t.id == missingId) t.copy(sizeBytes = remainder, isSizeEstimated = true) else t
+                }
+            }
+        }
+        return sanitized to true
+    }
+
     private fun resolveInitialTrackSize(
         props: MkvTrackProperties,
         containerDurationSec: Long
@@ -1438,13 +1481,13 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
 
                     // Residual fallback: if only 1 track in this file still lacks a size, compute remainder
                     val updatedSource = updatedTracks.filter { it.sourcePath == sourcePath }
+                    val fileLen = File(sourcePath).length()
+                    val attSum = if (sourcePath == s.activeFilePath) {
+                        s.attachments.filterNot { it.isExternal }.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+                    } else 0L
                     val unknownTracks = updatedSource.filter { it.sizeBytes == null || it.sizeBytes <= 0L }
                     if (unknownTracks.size == 1) {
-                        val fileLen = File(sourcePath).length()
-                        val knownSum = updatedSource.sumOf { it.sizeBytes ?: 0L }
-                        val attSum = if (sourcePath == s.activeFilePath) {
-                            s.attachments.filterNot { it.isExternal }.sumOf { it.sizeBytes }
-                        } else 0L
+                        val knownSum = updatedSource.sumOf { (it.sizeBytes ?: 0L).coerceAtLeast(0L) }
                         val remainder = fileLen - knownSum - attSum
                         if (remainder > 0L) {
                             val missingId = unknownTracks.first().id
@@ -1454,6 +1497,16 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                                 } else t
                             }
                         }
+                    }
+
+                    // Final guard: ensure no stale tag size survives if it exceeds the actual file size on disk
+                    val sanitizedSource = sanitizeTrackSizesAgainstFile(
+                        tracks = updatedTracks.filter { it.sourcePath == sourcePath },
+                        fileSizeBytes = fileLen,
+                        attachmentsBytes = attSum
+                    ).first.associateBy { it.id }
+                    updatedTracks = updatedTracks.map { t ->
+                        if (t.sourcePath == sourcePath) sanitizedSource[t.id] ?: t else t
                     }
 
                     s.copy(tracks = updatedTracks)
@@ -1913,8 +1966,15 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 val segUidVal = info.container.properties.segmentUid.orEmpty()
                 val prevUidVal = info.container.properties.prevSegmentUid.orEmpty()
                 val nextUidVal = info.container.properties.nextSegmentUid.orEmpty()
-                val origHeadersMap = refreshedInternal.associate { tr -> tr.id to snapshotTrack(tr) }
                 val fLen = withContext(Dispatchers.IO) { File(filePath).length() }
+                val effectiveSizeBytes = if (fLen > 0L) fLen else cur.fileSizeBytes
+                val refreshedInternalAttachBytes = info.attachments.sumOf { it.size.coerceAtLeast(0L) }
+                val (sanitizedInternal, _) = sanitizeTrackSizesAgainstFile(
+                    tracks = refreshedInternal,
+                    fileSizeBytes = effectiveSizeBytes,
+                    attachmentsBytes = refreshedInternalAttachBytes
+                )
+                val origHeadersMap = sanitizedInternal.associate { tr -> tr.id to snapshotTrack(tr) }
                 val refreshedTagsCount = info.globalTags.sumOf { it.numEntries }
                 val extractedGlobalTags = if (refreshedTagsCount > 0) {
                     val tagFile = File(storage.stagingDir, "reloaded_tags_${System.currentTimeMillis()}.xml")
@@ -1937,7 +1997,7 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
                         originalTrackHeaders = origHeadersMap,
                         globalTagsCount = refreshedTagsCount,
                         sourceChapterCount = info.chapters.sumOf { it.numEntries },
-                        tracks = refreshedInternal + extTracks,
+                        tracks = sanitizedInternal + extTracks,
                         attachments = refreshedAttachments,
                         propEditAttachmentOps = emptyList(),
                         deleteAttachmentIds = emptySet(),

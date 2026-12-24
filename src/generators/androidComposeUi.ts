@@ -2446,12 +2446,13 @@ fun TrackSizeButton(
         else -> cs.onSecondaryContainer
     }
 
+    val isImplausible = hasSize && containerSizeBytes > 0L && sizeBytes!! > (containerSizeBytes * 105L) / 100L
     val label = when {
         isCalculating -> "Sizing..."
         hasSize -> {
-            val prefix = if (isEstimated) "~" else ""
+            val prefix = if (isEstimated || isImplausible) "~" else ""
             val formatted = "$prefix\${formatBytes(sizeBytes!!)}"
-            if (showShare && containerSizeBytes > 0L) {
+            if (showShare && containerSizeBytes > 0L && !isImplausible) {
                 val pct = ((sizeBytes * 100.0) / containerSizeBytes).coerceIn(0.0, 100.0)
                 val pctStr = if (pct < 1.0 && pct > 0.0) "<1%" else String.format(Locale.US, "%.0f%%", pct)
                 "$formatted · $pctStr"
@@ -2467,7 +2468,7 @@ fun TrackSizeButton(
             .clip(RoundedCornerShape(8.dp))
             .background(bg)
             .clickable(enabled = !isCalculating) {
-                if (!hasSize || isEstimated) {
+                if (!hasSize || isEstimated || isImplausible) {
                     onMeasureSize()
                 } else {
                     showShare = !showShare

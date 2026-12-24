@@ -19,12 +19,12 @@ on:
       build_type:
         description: 'APK variant to build (uploads directly to GitHub Release; no Actions artifacts)'
         required: true
-        default: 'debug'
+        default: 'all'
         type: choice
         options:
+          - all
           - debug
           - release
-          - all
 
 permissions:
   contents: write
@@ -119,18 +119,19 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Build Debug APK (default — uploaded directly to GitHub Release)
+      - name: Build Debug APK
         if: \${{ github.event.inputs.build_type != 'release' }}
         run: gradle assembleDebug --stacktrace
 
-      - name: Build Optimized Release APK (manual release/all dispatch only)
-        if: \${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.build_type == 'release' || github.event.inputs.build_type == 'all') }}
+      - name: Build Optimized Release APK (R8-minified, random signing key if no secret set)
+        if: \${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.event.inputs.build_type != 'debug' }}
         env:
           KEYSTORE_BASE64: \${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: \${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: \${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: \${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          trap 'rm -f app/release-keystore.jks app/random-release.jks' EXIT
           ${
             config.includeSigningStep
               ? `if [ -n "$KEYSTORE_BASE64" ]; then
@@ -142,10 +143,45 @@ jobs:
               -Pandroid.injected.signing.key.password="$KEY_PASSWORD" \\
               --stacktrace
           else
-            echo "No release keystore secrets configured; signing R8-optimized release APK with installable debug key."
-            gradle assembleRelease --stacktrace
+            RAND_PASS="$(openssl rand -hex 16)"
+            RAND_ALIAS="mkvstudio-$(openssl rand -hex 4)"
+            echo "No release keystore secrets configured; generating random RSA release signing key."
+            keytool -genkeypair -noprompt \\
+              -keystore app/random-release.jks \\
+              -storetype JKS \\
+              -keyalg RSA \\
+              -keysize 2048 \\
+              -validity 10000 \\
+              -alias "$RAND_ALIAS" \\
+              -storepass "$RAND_PASS" \\
+              -keypass "$RAND_PASS" \\
+              -dname "CN=MKV Studio, OU=Release, O=MKV Studio, L=Local, ST=NA, C=US"
+            gradle assembleRelease \\
+              -Pandroid.injected.signing.store.file="$PWD/app/random-release.jks" \\
+              -Pandroid.injected.signing.store.password="$RAND_PASS" \\
+              -Pandroid.injected.signing.key.alias="$RAND_ALIAS" \\
+              -Pandroid.injected.signing.key.password="$RAND_PASS" \\
+              --stacktrace
           fi`
-              : `gradle assembleRelease --stacktrace`
+              : `RAND_PASS="$(openssl rand -hex 16)"
+          RAND_ALIAS="mkvstudio-$(openssl rand -hex 4)"
+          echo "Generating random RSA release signing key."
+          keytool -genkeypair -noprompt \\
+            -keystore app/random-release.jks \\
+            -storetype JKS \\
+            -keyalg RSA \\
+            -keysize 2048 \\
+            -validity 10000 \\
+            -alias "$RAND_ALIAS" \\
+            -storepass "$RAND_PASS" \\
+            -keypass "$RAND_PASS" \\
+            -dname "CN=MKV Studio, OU=Release, O=MKV Studio, L=Local, ST=NA, C=US"
+          gradle assembleRelease \\
+            -Pandroid.injected.signing.store.file="$PWD/app/random-release.jks" \\
+            -Pandroid.injected.signing.store.password="$RAND_PASS" \\
+            -Pandroid.injected.signing.key.alias="$RAND_ALIAS" \\
+            -Pandroid.injected.signing.key.password="$RAND_PASS" \\
+            --stacktrace`
           }
 
       - name: Log Version & Changelog Summary

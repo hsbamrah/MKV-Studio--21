@@ -346,7 +346,10 @@ class MkvBinaryRunner(private val context: Context) {
                 // 1. Matroska / WebM (magic bytes 0x1A 0x45 0xDF 0xA3 or hint)
                 if (isMatroskaHint || hasEbmlMagic(inputFile)) {
                     val mkvResult = scanMatroskaTrackSizes(filePath)
-                    if (mkvResult.byTrackNumber.isNotEmpty()) {
+                    val fileLen = inputFile.length()
+                    val mkvSum = mkvResult.byTrackNumber.values.sumOf { it.coerceAtLeast(0L) }
+                    val plausible = fileLen <= 0L || mkvSum <= (fileLen * 105L) / 100L
+                    if (mkvResult.byTrackNumber.isNotEmpty() && plausible) {
                         return@runCatching mkvResult
                     }
                 }
@@ -403,11 +406,13 @@ class MkvBinaryRunner(private val context: Context) {
                 while (true) {
                     ctx.ensureActive()
                     val line = reader.readLine() ?: break
-                    if (!line.contains("size", ignoreCase = true)) continue
+                    if (!line.contains("frame", ignoreCase = true) || !line.contains("size", ignoreCase = true)) continue
                     val match = frameRegex.find(line) ?: continue
                     val trackNum = match.groupValues[1].toIntOrNull() ?: continue
                     val bytes = match.groupValues[2].toLongOrNull() ?: continue
-                    totals[trackNum] = (totals[trackNum] ?: 0L) + bytes
+                    if (bytes > 0L) {
+                        totals[trackNum] = (totals[trackNum] ?: 0L) + bytes
+                    }
                 }
             }
             proc.waitFor()
