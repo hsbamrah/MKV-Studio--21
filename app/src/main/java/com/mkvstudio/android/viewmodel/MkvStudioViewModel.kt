@@ -611,6 +611,13 @@ class MkvStudioViewModel(application: Application) : AndroidViewModel(applicatio
 
         val attachmentBytes = state.attachments.filter { it.enabled }.sumOf { it.sizeBytes.coerceAtLeast(0L) }
         val appendedBytes = state.appendedFiles.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+        val isUnmodifiedContainer = externalSelected.isEmpty() &&
+            state.appendedFiles.isEmpty() &&
+            state.attachments.none { it.isExternal && it.enabled } &&
+            state.attachments.none { !it.isExternal && !it.enabled } &&
+            primarySelected.size == state.tracks.count { !it.isExternal } &&
+            state.fileSizeBytes > 0L
+        if (isUnmodifiedContainer) return state.fileSizeBytes
         val rawTotal = primaryBytes + externalBytesBySource + attachmentBytes + appendedBytes
         return if (rawTotal > 0L) (rawTotal * 1.02).toLong() else 0L
     }

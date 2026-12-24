@@ -314,4 +314,13 @@ object StudioIcons {
             "M15 19h0.01"
         )
     }
+
+    val MoreHoriz: ImageVector by lazy {
+        lucideIcon(
+            "MoreHoriz",
+            "M5 12h0.01",
+            "M12 12h0.01",
+            "M19 12h0.01"
+        )
+    }
 }

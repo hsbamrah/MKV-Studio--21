@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -156,13 +157,21 @@ fun MultiplexerScreen(
         if (trackFilter == null) state.tracks else state.tracks.filter { it.type == trackFilter }
     }
     var draggingTrackId by remember(state.activeFilePath) { mutableStateOf<Int?>(null) }
-    var trackDragOffsetY by remember(state.activeFilePath) { mutableFloatStateOf(0f) }
-    val trackItemHeights = remember(state.activeFilePath) { HashMap<Int, Int>() }
+    var trackDesiredTopY by remember(state.activeFilePath) { mutableFloatStateOf(0f) }
+    var trackFingerStartTopY by remember(state.activeFilePath) { mutableFloatStateOf(0f) }
+    var trackFingerDeltaY by remember(state.activeFilePath) { mutableFloatStateOf(0f) }
+    var trackStackMinTopY by remember(state.activeFilePath) { mutableFloatStateOf(0f) }
+    var trackStackMaxBottomY by remember(state.activeFilePath) { mutableFloatStateOf(0f) }
+    var trackDraggedHeight by remember(state.activeFilePath) { mutableFloatStateOf(0f) }
+    var trackSwapPendingFromOffset by remember(state.activeFilePath) { mutableStateOf<Int?>(null) }
     val latestFilteredTracks by rememberUpdatedState(filteredTracks)
     val latestOnReorderTrack by rememberUpdatedState(onReorderTrack)
 
+    val density = LocalDensity.current
+    val appendGapPx = remember(density) { with(density) { 2.5.dp.toPx() } }
     var draggingAppendId by remember(state.activeFilePath) { mutableStateOf<String?>(null) }
     var appendDragOffsetY by remember(state.activeFilePath) { mutableFloatStateOf(0f) }
+    var appendSwapPendingFromIdx by remember(state.activeFilePath) { mutableStateOf<Int?>(null) }
     val appendItemHeights = remember(state.activeFilePath) { HashMap<String, Int>() }
     val latestAppendedFiles by rememberUpdatedState(state.appendedFiles)
     val latestOnReorderAppendedFile by rememberUpdatedState(onReorderAppendedFile)
@@ -195,9 +204,6 @@ fun MultiplexerScreen(
     val audioBytes = remember(state.tracks) { state.tracks.filter { it.type == "audio" }.sumOf { it.sizeBytes ?: 0L } }
     val subBytes = remember(state.tracks) { state.tracks.filter { it.type == "subtitles" }.sumOf { it.sizeBytes ?: 0L } }
     val attBytes = remember(state.attachments) { state.attachments.sumOf { it.sizeBytes } }
-    val totalRefBytes = remember(state.fileSizeBytes, state.tracks) {
-        state.fileSizeBytes.coerceAtLeast(state.tracks.sumOf { it.sizeBytes ?: 0L })
-    }
     val fullIndexById = remember(state.tracks) {
         state.tracks.withIndex().associate { (i, t) -> t.id to i }
     }
@@ -205,12 +211,13 @@ fun MultiplexerScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
+            userScrollEnabled = draggingTrackId == null && draggingAppendId == null,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 14.dp,
                 end = 14.dp,
                 top = 8.dp,
-                bottom = bottomNavInset + 92.dp
+                bottom = bottomNavInset + 18.dp
             ),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
@@ -262,9 +269,10 @@ fun MultiplexerScreen(
                             }
                             Box(
                                 modifier = Modifier
-                                    .size(24.dp)
+                                    .size(26.dp)
                                     .clip(CircleShape)
-                                    .background(cs.errorContainer.copy(alpha = 0.78f))
+                                    .background(cs.surfaceContainerHigh)
+                                    .border(1.dp, cardHairlineColor(), CircleShape)
                                     .expressivePressClickable(pressedScale = 0.88f) {
                                         onClearInput()
                                     },
@@ -273,8 +281,8 @@ fun MultiplexerScreen(
                                 Icon(
                                     imageVector = StudioIcons.Close,
                                     contentDescription = "Remove input",
-                                    tint = cs.onErrorContainer,
-                                    modifier = Modifier.size(12.dp)
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier.size(13.dp)
                                 )
                             }
                         }
@@ -398,7 +406,7 @@ fun MultiplexerScreen(
                 var moreActionsOpen by remember { mutableStateOf(false) }
                 val fireHaptic = rememberStudioHaptic()
                 val moreAngle by animateFloatAsState(
-                    targetValue = if (moreActionsOpen) 45f else 0f,
+                    targetValue = if (moreActionsOpen) 90f else 0f,
                     animationSpec = ExpressiveMotion.fastSpatial(),
                     label = "MoreAngle"
                 )
@@ -458,12 +466,17 @@ fun MultiplexerScreen(
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                        // Detached Expressive squircle-to-circle morphing + More toggle
+                        // Detached Expressive squircle-to-circle morphing More toggle
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(RoundedCornerShape(moreRadius))
-                                .background(if (moreActionsOpen) cs.primary else cs.primaryContainer)
+                                .background(if (moreActionsOpen) cs.primaryContainer else cs.surfaceContainerHigh)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (moreActionsOpen) cs.primary.copy(alpha = 0.35f) else cardHairlineColor(),
+                                    shape = RoundedCornerShape(moreRadius)
+                                )
                                 .expressivePressClickable(pressedScale = 0.92f) {
                                     fireHaptic(if (moreActionsOpen) StudioHaptic.TOGGLE_OFF else StudioHaptic.TOGGLE_ON)
                                     moreActionsOpen = !moreActionsOpen
@@ -471,11 +484,11 @@ fun MultiplexerScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = StudioIcons.Plus,
+                                imageVector = StudioIcons.MoreHoriz,
                                 contentDescription = "More actions",
-                                tint = if (moreActionsOpen) cs.onPrimary else cs.onPrimaryContainer,
+                                tint = if (moreActionsOpen) cs.onPrimaryContainer else cs.onSurfaceVariant,
                                 modifier = Modifier
-                                    .size(18.dp)
+                                    .size(20.dp)
                                     .rotate(moreAngle)
                             )
                         }
@@ -610,19 +623,19 @@ fun MultiplexerScreen(
             ) { idx, track ->
                 val fullIdx = fullIndexById[track.id] ?: -1
                 val isDragging = draggingTrackId == track.id
-                val proportion = if (track.sizeBytes != null && track.sizeBytes > 0L && totalRefBytes > 0L) {
-                    (track.sizeBytes.toFloat() / totalRefBytes.toFloat()).coerceIn(0.015f, 1f)
-                } else 0f
                 val cardShape = segmentedItemShape(idx, filteredTracks.size, outer = 22.dp, inner = 5.dp)
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .zIndex(if (isDragging) 1f else 0f)
-                        .onSizeChanged { trackItemHeights[track.id] = it.height }
                         .graphicsLayer {
                             if (isDragging) {
-                                translationY = trackDragOffsetY
+                                val curItem = listState.layoutInfo.visibleItemsInfo
+                                    .firstOrNull { it.key == "mux_track_${track.id}" }
+                                translationY = if (curItem != null) {
+                                    trackDesiredTopY - curItem.offset.toFloat()
+                                } else 0f
                                 scaleX = 1.02f
                                 scaleY = 1.02f
                             }
@@ -683,7 +696,20 @@ fun MultiplexerScreen(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                MicroChip(label = track.codec.take(18), monospace = true)
+                                val shortCodecLabel = remember(track.codec) {
+                                    val c = track.codec.trim()
+                                    val u = c.uppercase()
+                                    when {
+                                        "HEVC" in u || "H.265" in u -> "HEVC"
+                                        "AVC" in u || "H.264" in u -> "H.264"
+                                        "SUBSTATION" in u -> "SSA"
+                                        "SUBRIP" in u || u == "SRT" -> "SRT"
+                                        "HDMV PGS" in u || "PGS" in u -> "PGS"
+                                        "MPEG-4P2" in u -> "MPEG-4"
+                                        else -> c.substringBefore('/').trim().take(12)
+                                    }
+                                }
+                                MicroChip(label = shortCodecLabel, monospace = true)
                                 MicroChip(label = track.language.uppercase(), monospace = true)
                                 track.pixelDimensions?.let { MicroChip(label = it, monospace = true) }
                                 track.audioChannels?.let { ch ->
@@ -759,41 +785,80 @@ fun MultiplexerScreen(
                                     .pointerInput(track.id) {
                                         detectDragGestures(
                                             onDragStart = {
+                                                val list = latestFilteredTracks
+                                                if (list.size < 2) return@detectDragGestures
+                                                val visibleItems = listState.layoutInfo.visibleItemsInfo
+                                                val curInfo = visibleItems.firstOrNull { it.key == "mux_track_${track.id}" }
+                                                    ?: return@detectDragGestures
+                                                val trackKeys = list.map { "mux_track_${it.id}" }.toSet()
+                                                val visibleTracks = visibleItems.filter { it.key in trackKeys }
+                                                if (visibleTracks.isEmpty()) return@detectDragGestures
                                                 draggingTrackId = track.id
-                                                trackDragOffsetY = 0f
+                                                trackFingerStartTopY = curInfo.offset.toFloat()
+                                                trackFingerDeltaY = 0f
+                                                trackDraggedHeight = curInfo.size.toFloat()
+                                                trackStackMinTopY = visibleTracks.minOf { it.offset }.toFloat()
+                                                trackStackMaxBottomY = visibleTracks.maxOf { it.offset + it.size }.toFloat()
+                                                trackDesiredTopY = curInfo.offset.toFloat()
+                                                trackSwapPendingFromOffset = null
                                                 latestFireHaptic(StudioHaptic.GESTURE_ACTIVATE)
                                             },
                                             onDragEnd = {
                                                 draggingTrackId = null
-                                                trackDragOffsetY = 0f
+                                                trackDesiredTopY = 0f
+                                                trackFingerDeltaY = 0f
+                                                trackSwapPendingFromOffset = null
                                             },
                                             onDragCancel = {
                                                 draggingTrackId = null
-                                                trackDragOffsetY = 0f
+                                                trackDesiredTopY = 0f
+                                                trackFingerDeltaY = 0f
+                                                trackSwapPendingFromOffset = null
                                             },
                                             onDrag = { change, dragAmount ->
                                                 change.consume()
-                                                trackDragOffsetY += dragAmount.y
+                                                if (draggingTrackId != track.id) return@detectDragGestures
+                                                trackFingerDeltaY += dragAmount.y
+                                                val maxTop = (trackStackMaxBottomY - trackDraggedHeight)
+                                                    .coerceAtLeast(trackStackMinTopY)
+                                                val clampedTop = (trackFingerStartTopY + trackFingerDeltaY)
+                                                    .coerceIn(trackStackMinTopY, maxTop)
+                                                trackDesiredTopY = clampedTop
+
+                                                val visibleItems = listState.layoutInfo.visibleItemsInfo
+                                                val curInfo = visibleItems.firstOrNull { it.key == "mux_track_${track.id}" }
+                                                    ?: return@detectDragGestures
+                                                if (trackSwapPendingFromOffset != null) {
+                                                    if (curInfo.offset == trackSwapPendingFromOffset) return@detectDragGestures
+                                                    trackSwapPendingFromOffset = null
+                                                }
                                                 val list = latestFilteredTracks
                                                 val curIdx = list.indexOfFirst { it.id == track.id }
-                                                if (curIdx >= 0) {
-                                                    val curH = (trackItemHeights[track.id] ?: 160).toFloat()
-                                                    if (trackDragOffsetY > 0f && curIdx < list.lastIndex) {
-                                                        val next = list[curIdx + 1]
-                                                        val nextH = (trackItemHeights[next.id] ?: curH.toInt()).toFloat()
-                                                        if (trackDragOffsetY > nextH * 0.52f) {
-                                                            latestOnReorderTrack(track.id, next.id)
-                                                            latestFireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
-                                                            trackDragOffsetY -= nextH
-                                                        }
-                                                    } else if (trackDragOffsetY < 0f && curIdx > 0) {
-                                                        val prev = list[curIdx - 1]
-                                                        val prevH = (trackItemHeights[prev.id] ?: curH.toInt()).toFloat()
-                                                        if (trackDragOffsetY < -prevH * 0.52f) {
-                                                            latestOnReorderTrack(track.id, prev.id)
-                                                            latestFireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
-                                                            trackDragOffsetY += prevH
-                                                        }
+                                                if (curIdx < 0) return@detectDragGestures
+                                                val desiredCenterY = clampedTop + curInfo.size / 2f
+                                                if (curIdx < list.lastIndex) {
+                                                    val next = list[curIdx + 1]
+                                                    val nextInfo = visibleItems.firstOrNull { it.key == "mux_track_${next.id}" }
+                                                    if (nextInfo != null && desiredCenterY > nextInfo.offset + nextInfo.size * 0.55f) {
+                                                        val firstIdx = listState.firstVisibleItemIndex
+                                                        val firstOff = listState.firstVisibleItemScrollOffset
+                                                        trackSwapPendingFromOffset = curInfo.offset
+                                                        latestOnReorderTrack(track.id, next.id)
+                                                        listState.requestScrollToItem(firstIdx, firstOff)
+                                                        latestFireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
+                                                        return@detectDragGestures
+                                                    }
+                                                }
+                                                if (curIdx > 0) {
+                                                    val prev = list[curIdx - 1]
+                                                    val prevInfo = visibleItems.firstOrNull { it.key == "mux_track_${prev.id}" }
+                                                    if (prevInfo != null && desiredCenterY < prevInfo.offset + prevInfo.size * 0.45f) {
+                                                        val firstIdx = listState.firstVisibleItemIndex
+                                                        val firstOff = listState.firstVisibleItemScrollOffset
+                                                        trackSwapPendingFromOffset = curInfo.offset
+                                                        latestOnReorderTrack(track.id, prev.id)
+                                                        listState.requestScrollToItem(firstIdx, firstOff)
+                                                        latestFireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
                                                     }
                                                 }
                                             }
@@ -824,23 +889,6 @@ fun MultiplexerScreen(
                                     )
                                 }
                             }
-                        }
-                    }
-
-                    // 2.5dp visual size proportion bar along bottom edge
-                    if (proportion > 0f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(2.5.dp)
-                                .background(cs.surfaceContainerLow)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .fillMaxWidth(proportion)
-                                    .background(streamAccentColor(track.type).copy(alpha = 0.85f))
-                            )
                         }
                     }
                 }
@@ -949,41 +997,61 @@ fun MultiplexerScreen(
                                                 .pointerInput(part.id) {
                                                     detectDragGestures(
                                                         onDragStart = {
+                                                            if (latestAppendedFiles.size < 2) return@detectDragGestures
                                                             draggingAppendId = part.id
                                                             appendDragOffsetY = 0f
+                                                            appendSwapPendingFromIdx = null
                                                             latestFireHaptic(StudioHaptic.GESTURE_ACTIVATE)
                                                         },
                                                         onDragEnd = {
                                                             draggingAppendId = null
                                                             appendDragOffsetY = 0f
+                                                            appendSwapPendingFromIdx = null
                                                         },
                                                         onDragCancel = {
                                                             draggingAppendId = null
                                                             appendDragOffsetY = 0f
+                                                            appendSwapPendingFromIdx = null
                                                         },
                                                         onDrag = { change, dragAmount ->
                                                             change.consume()
-                                                            appendDragOffsetY += dragAmount.y
+                                                            if (draggingAppendId != part.id) return@detectDragGestures
                                                             val list = latestAppendedFiles
                                                             val curIdx = list.indexOfFirst { it.id == part.id }
-                                                            if (curIdx >= 0) {
-                                                                val curH = (appendItemHeights[part.id] ?: 96).toFloat()
-                                                                if (appendDragOffsetY > 0f && curIdx < list.lastIndex) {
-                                                                    val next = list[curIdx + 1]
-                                                                    val nextH = (appendItemHeights[next.id] ?: curH.toInt()).toFloat()
-                                                                    if (appendDragOffsetY > nextH * 0.52f) {
-                                                                        latestOnReorderAppendedFile(part.id, next.id)
-                                                                        latestFireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
-                                                                        appendDragOffsetY -= nextH
-                                                                    }
-                                                                } else if (appendDragOffsetY < 0f && curIdx > 0) {
-                                                                    val prev = list[curIdx - 1]
-                                                                    val prevH = (appendItemHeights[prev.id] ?: curH.toInt()).toFloat()
-                                                                    if (appendDragOffsetY < -prevH * 0.52f) {
-                                                                        latestOnReorderAppendedFile(part.id, prev.id)
-                                                                        latestFireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
-                                                                        appendDragOffsetY += prevH
-                                                                    }
+                                                            if (curIdx < 0) return@detectDragGestures
+                                                            if (appendSwapPendingFromIdx != null) {
+                                                                if (curIdx == appendSwapPendingFromIdx) {
+                                                                    appendDragOffsetY += dragAmount.y
+                                                                    return@detectDragGestures
+                                                                }
+                                                                appendSwapPendingFromIdx = null
+                                                            }
+                                                            val curH = (appendItemHeights[part.id] ?: 96).toFloat()
+                                                            val aboveSpan = (0 until curIdx).sumOf { i ->
+                                                                ((appendItemHeights[list[i].id] ?: curH.toInt()) + appendGapPx).toDouble()
+                                                            }.toFloat()
+                                                            val belowSpan = ((curIdx + 1)..list.lastIndex).sumOf { i ->
+                                                                ((appendItemHeights[list[i].id] ?: curH.toInt()) + appendGapPx).toDouble()
+                                                            }.toFloat()
+                                                            appendDragOffsetY = (appendDragOffsetY + dragAmount.y)
+                                                                .coerceIn(-aboveSpan, belowSpan)
+                                                            if (appendDragOffsetY > 0f && curIdx < list.lastIndex) {
+                                                                val next = list[curIdx + 1]
+                                                                val nextStep = (appendItemHeights[next.id] ?: curH.toInt()).toFloat() + appendGapPx
+                                                                if (appendDragOffsetY > nextStep * 0.55f) {
+                                                                    appendSwapPendingFromIdx = curIdx
+                                                                    latestOnReorderAppendedFile(part.id, next.id)
+                                                                    latestFireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
+                                                                    appendDragOffsetY -= nextStep
+                                                                }
+                                                            } else if (appendDragOffsetY < 0f && curIdx > 0) {
+                                                                val prev = list[curIdx - 1]
+                                                                val prevStep = (appendItemHeights[prev.id] ?: curH.toInt()).toFloat() + appendGapPx
+                                                                if (appendDragOffsetY < -prevStep * 0.55f) {
+                                                                    appendSwapPendingFromIdx = curIdx
+                                                                    latestOnReorderAppendedFile(part.id, prev.id)
+                                                                    latestFireHaptic(StudioHaptic.SEGMENT_FREQUENT_TICK)
+                                                                    appendDragOffsetY += prevStep
                                                                 }
                                                             }
                                                         }
@@ -1289,7 +1357,7 @@ fun MultiplexerScreen(
                 item(key = "accordion_pro_cli") {
                     StudioAccordionCard(
                         title = "Pro CLI & Custom Flags",
-                        badge = if (state.customMuxCliArgs.isNotBlank()) "Custom flags" else "Preview",
+                        badge = if (state.customMuxCliArgs.isNotBlank()) "Custom" else "Default",
                         icon = StudioIcons.Terminal,
                         expanded = proCliExpanded || state.customMuxCliArgs.isNotBlank(),
                         onToggle = { proCliExpanded = !proCliExpanded },
@@ -1442,40 +1510,103 @@ fun MultiplexerScreen(
                     }
                 }
             }
-        }
 
-        // Floating Expressive Action Dock (single full-pill CTA, no extra chevron dropdown)
-        val muxBtnLabel = when {
-            lowSpaceWarning -> "Low Storage"
-            effectiveOverwrite -> "Mux & Overwrite"
-            state.appendedFiles.isNotEmpty() -> "Mux & Join"
-            else -> "Start Mux"
-        }
-        val muxSummaryTitle = if (estimatedOutputBytes > 0L) {
-            "~${formatBytes(estimatedOutputBytes)} · $selectedCount/${state.tracks.size} tracks"
-        } else {
-            "$selectedCount/${state.tracks.size} tracks selected"
-        }
-        val muxSummarySub = when {
-            lowSpaceWarning -> "Needs ${formatBytes(requiredBytes)} free"
-            effectiveOverwrite -> "Replaces ${state.activeFileName}"
-            isSplitActive -> "Split mode: ${state.splitConfig.mode.label}"
-            else -> state.outputFileName
-        }
+            // 9. Inline Expressive Mux Action Card at the end of the LazyColumn (Option A — zero overlay overlap)
+            item(key = "mux_action_card") {
+                val muxBtnLabel = when {
+                    lowSpaceWarning -> "Low Storage"
+                    effectiveOverwrite -> "Mux & Overwrite"
+                    state.appendedFiles.isNotEmpty() -> "Mux & Join"
+                    else -> "Start Mux"
+                }
+                val muxSummaryTitle = if (estimatedOutputBytes > 0L) {
+                    "~${formatBytes(estimatedOutputBytes)} · $selectedCount/${state.tracks.size} tracks"
+                } else {
+                    "$selectedCount/${state.tracks.size} tracks selected"
+                }
+                val muxSummarySub = when {
+                    lowSpaceWarning -> "Needs ${formatBytes(requiredBytes)} free"
+                    effectiveOverwrite -> "Replaces ${state.activeFileName}"
+                    isSplitActive -> "Split mode: ${state.splitConfig.mode.label}"
+                    else -> state.outputFileName
+                }
+                val actionEnabled = hasInputLoaded && selectedCount > 0 && !lowSpaceWarning
+                val btnBg = when {
+                    !actionEnabled && lowSpaceWarning -> cs.errorContainer
+                    !actionEnabled -> cs.surfaceContainerHighest
+                    else -> cs.primary
+                }
+                val btnFg = when {
+                    !actionEnabled && lowSpaceWarning -> cs.onErrorContainer
+                    !actionEnabled -> cs.onSurfaceVariant.copy(alpha = 0.55f)
+                    else -> cs.onPrimary
+                }
 
-        val isAtBottom = rememberIsAtEndOfList(listState)
-        StickyActionBar(
-            summaryTitle = muxSummaryTitle,
-            summarySubtitle = muxSummarySub,
-            buttonLabel = muxBtnLabel,
-            buttonIcon = StudioIcons.Play,
-            enabled = hasInputLoaded && selectedCount > 0 && !lowSpaceWarning,
-            isError = lowSpaceWarning,
-            bottomClearance = bottomNavInset,
-            expanded = isAtBottom,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            onClick = onStartMux
-        )
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CardShape24)
+                        .background(cs.surfaceContainerHigh)
+                        .border(1.dp, cardHairlineColor(), CardShape24)
+                        .padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
+                        Text(
+                            text = muxSummaryTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (lowSpaceWarning) cs.error else cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = muxSummarySub,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(btnBg)
+                            .then(
+                                if (actionEnabled) {
+                                    Modifier.expressivePressClickable(pressedScale = 0.96f) {
+                                        onStartMux()
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .padding(horizontal = 18.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Icon(
+                            imageVector = StudioIcons.Play,
+                            contentDescription = null,
+                            tint = btnFg,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = muxBtnLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = btnFg,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
     }
 
     // Track Properties Editor Bottom Sheet with Quick ISO Language Chips
