@@ -65,6 +65,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mkvstudio.android.data.model.AdvancedMkvSettings
@@ -557,15 +559,26 @@ fun MkvStudioRoot(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                val mkvMergeVerRaw = state.toolVersions[MkvTool.MKVMERGE]
+                                val mkvToolNixLabel = remember(mkvMergeVerRaw) {
+                                    val raw = mkvMergeVerRaw.orEmpty().trim()
+                                    val verMatch = Regex("""(?i)(?:^|\s|v)(\d+(?:\.\d+)+)""").find(raw)?.groupValues?.getOrNull(1)
+                                    val cleanFallback = "104.0"
+                                    when {
+                                        verMatch != null -> "MKVToolNix v$verMatch"
+                                        raw.equals("Not installed", ignoreCase = true) -> "MKVToolNix · Not installed"
+                                        else -> "MKVToolNix v$cleanFallback"
+                                    }
+                                }
                                 Text(
                                     text = if (state.activeFilePath != null) {
                                         state.activeFileName
                                     } else {
-                                        "Matroska Toolkit · ARM64"
+                                        mkvToolNixLabel
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = cs.onSurfaceVariant,
-                                    maxLines = 2,
+                                    maxLines = if (state.activeFilePath != null) 2 else 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -600,29 +613,31 @@ fun MkvStudioRoot(
                                         modifier = Modifier.size(17.dp)
                                     )
                                 }
-                                Row(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(cs.secondaryContainer)
-                                        .expressivePressClickable(pressedScale = 0.94f) {
-                                            openContainerLauncher.launch(arrayOf("*/*"))
-                                        }
-                                        .padding(horizontal = 13.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = StudioIcons.FolderOpen,
-                                        contentDescription = "Open MKV",
-                                        tint = cs.onSecondaryContainer,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = "Open",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = cs.onSecondaryContainer,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                if (state.activeFilePath != null) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(cs.secondaryContainer)
+                                            .expressivePressClickable(pressedScale = 0.94f) {
+                                                openContainerLauncher.launch(arrayOf("*/*"))
+                                            }
+                                            .padding(horizontal = 13.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = StudioIcons.FolderOpen,
+                                            contentDescription = "Open MKV",
+                                            tint = cs.onSecondaryContainer,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = "Open",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = cs.onSecondaryContainer,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
                             }
                         },
@@ -802,7 +817,7 @@ fun MkvStudioRoot(
                                 .fillMaxWidth()
                                 .shadow(elevation = 3.dp, shape = CircleShape)
                                 .clip(CircleShape)
-                                .background(cs.surfaceContainerHighest)
+                                .background(cs.surfaceContainer)
                                 .border(1.dp, cardHairlineColor(), CircleShape)
                                 .padding(horizontal = 6.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -821,7 +836,7 @@ fun MkvStudioRoot(
                                     label = "NavIconScale"
                                 )
                                 val iconTint by animateColorAsState(
-                                    targetValue = if (active) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                                    targetValue = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
                                     animationSpec = tween(150),
                                     label = "NavIconTint"
                                 )
@@ -859,7 +874,7 @@ fun MkvStudioRoot(
                                                     shape = CircleShape
                                                     clip = true
                                                 }
-                                                .background(cs.secondaryContainer)
+                                                .background(cs.primaryContainer)
                                         )
                                         Icon(
                                             imageVector = destinationIcon(dest),
@@ -1328,48 +1343,65 @@ private fun SettingsBottomSheet(
     var advancedExpanded by remember { mutableStateOf(false) }
     var changelogExpanded by remember { mutableStateOf(false) }
 
-    ModalBottomSheet(
+    Dialog(
         onDismissRequest = onDismiss,
-        containerColor = cs.surfaceContainerLow,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = {
-            BottomSheetDefaults.DragHandle(color = cs.onSurfaceVariant.copy(alpha = 0.35f))
-        }
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = cs.surface
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Settings",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = cs.onSurface
-                )
-                Box(
+            Column(modifier = Modifier.fillMaxSize()) {
+                Column(
                     modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(cs.surfaceContainerHigh)
-                        .expressivePressClickable(pressedScale = 0.90f) { onDismiss() },
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .background(cs.surfaceContainerLow)
+                        .statusBarsPadding()
                 ) {
-                    Icon(
-                        imageVector = StudioIcons.Close,
-                        contentDescription = "Close Settings",
-                        tint = cs.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Settings",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = cs.onSurface
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(cs.surfaceContainerHigh)
+                                .border(1.dp, cardHairlineColor(), CircleShape)
+                                .expressivePressClickable(pressedScale = 0.90f) { onDismiss() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = StudioIcons.Close,
+                                contentDescription = "Close Settings",
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = cardHairlineColor(), thickness = 1.dp)
                 }
-            }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .navigationBarsPadding()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
 
             // 1. Appearance (Theme Mode + Android 17 Contrast Level + Tri-Tone Accent Swatches)
             Column(
@@ -1866,6 +1898,8 @@ private fun SettingsBottomSheet(
             }
 
             Spacer(modifier = Modifier.height(10.dp))
+                }
+            }
         }
     }
 }

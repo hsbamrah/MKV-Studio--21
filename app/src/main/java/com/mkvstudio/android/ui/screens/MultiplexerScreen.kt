@@ -1890,54 +1890,59 @@ private fun WelcomeCanvas(
     onRemoveRecent: (String) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 18.dp, end = 18.dp, top = 20.dp, bottom = bottomNavInset + 22.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Spacer(modifier = Modifier.height(6.dp))
-
-        // Hero Open Card with subtle tonal accent wash, rotating SoftBurst Halo & capability chips
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val minContentHeight = maxHeight
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heroAccentCard(shape = CardShape24)
-                .padding(horizontal = 22.dp, vertical = 26.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .heightIn(min = minContentHeight)
+                .verticalScroll(rememberScrollState())
+                .padding(start = 18.dp, end = 18.dp, top = 20.dp, bottom = bottomNavInset + 22.dp),
+            verticalArrangement = if (recentFiles.isEmpty()) Arrangement.Center else Arrangement.spacedBy(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            ExpressiveSoftBurstBadge(
-                containerColor = cs.primaryContainer.copy(alpha = 0.55f),
-                contentColor = cs.primary,
-                size = 82.dp,
-                rotateSlowly = false
-            ) {
-                StudioLogoMark(size = 48.dp)
+            if (recentFiles.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(6.dp))
             }
-            Text(
-                text = "Open a Media Container",
-                style = MaterialTheme.typography.displaySmall,
-                color = cs.onSurface,
-                textAlign = TextAlign.Center
-            )
-            Text(
-                text = "Losslessly remux MKV, WebM, or MP4 streams, edit headers in-place, embed cover art, and extract tracks directly on-device.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = cs.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
 
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+            // Hero Open Card with subtle tonal accent wash, rotating SoftBurst Halo & capability chips
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heroAccentCard(shape = CardShape24)
+                    .padding(horizontal = 22.dp, vertical = 26.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                MicroChip(label = "Lossless Remux", emphasized = true)
-                MicroChip(label = "In-Place Edit", emphasized = true)
-                MicroChip(label = "Stream Extract", emphasized = true)
-            }
+                ExpressiveSoftBurstBadge(
+                    containerColor = cs.primaryContainer.copy(alpha = 0.55f),
+                    contentColor = cs.primary,
+                    size = 82.dp,
+                    rotateSlowly = false
+                ) {
+                    StudioLogoMark(size = 48.dp)
+                }
+                Text(
+                    text = "Open a Media Container",
+                    style = MaterialTheme.typography.displaySmall,
+                    color = cs.onSurface,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = "Losslessly remux MKV, WebM, or MP4 streams, edit headers in-place, embed cover art, and extract tracks directly on-device.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    MicroChip(label = "Lossless Remux", emphasized = false)
+                    MicroChip(label = "In-Place Edit", emphasized = false)
+                    MicroChip(label = "Stream Extract", emphasized = false)
+                }
 
             Spacer(modifier = Modifier.height(2.dp))
 
@@ -2054,6 +2059,7 @@ private fun WelcomeCanvas(
                             }
                         }
                     }
+                }
                 }
             }
         }
